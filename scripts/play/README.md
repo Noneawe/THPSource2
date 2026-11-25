@@ -44,7 +44,7 @@ they are tracked now.
 
 | Script | Does |
 |---|---|
-| `perf/same_frames.py DIR_A DIR_B` | the pixels that differ between two runs' `frame_NNNNN.png` (exit 1 if any): a rendering speed-up that must not move a pixel, checked by replaying one input with the old and the new build (`w4/run.py`, same frames, e.g. with `OT_MSAA=4 OT_ALPHA_TO_COVERAGE=1 OT_AMBIENT_OCCLUSION=high` as well) |
+| `perf/same_frames.py DIR_A DIR_B [--except X0,Y0,X1,Y1]` | the pixels that differ between two runs' `frame_NNNNN.png` (exit 1 if any; their box is printed): a rendering speed-up that must not move a pixel, checked by replaying one input with the old and the new build, or with `OT_GL_BATCH=0` on the same build (`w4/run.py`, same frames, e.g. with `OT_MSAA=4 OT_ALPHA_TO_COVERAGE=1 OT_AMBIENT_OCCLUSION=high`, `OT_TEXTURE_FILTER=smooth OT_ANISOTROPY=16 OT_HUD_FILTER=sharp OT_INTERNAL_RESOLUTION=960`, `OT_INTERNAL_RESOLUTION=psx` as well). With `OT_FPS` on, the counter's digits differ between any two runs: `--except 600,0,639,20` at 640 x 480 |
 
 ## Reconstruction (porting a retail function: `docs/working/RECONSTRUCTION.md`)
 

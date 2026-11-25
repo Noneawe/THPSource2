@@ -107,9 +107,9 @@ typedef struct OtHalVideoStats {
     /* Where a frame's time goes (the FPS log's split lines). The counts are always kept; the times only with time_draws. */
     uint64_t present_us;   /* time_draws: microseconds in video_present before the swap (the occlusion at the present, the dither, the scaling to the window), in all */
     uint64_t ao_us;        /* time_draws: microseconds of CPU in the ambient occlusion passes, in all (inside draw_us, present_us or a clear, wherever the pass ran) */
-    uint32_t atmo_draws;   /* draws in the atmosphere's program (each one switches to it and back) */
-    uint32_t atmo_lamp_draws; /* ... of those, draws that sent the lamp lists and the camera to the program */
-    uint32_t atmo_sky_draws;  /* ... of those, draws that sent the sky band */
+    uint32_t atmo_draws;   /* the game's draws in the atmosphere's program */
+    uint32_t atmo_lamp_draws; /* GL calls in it lit by the lamps (a run of draws is one call: gl_draws) */
+    uint32_t atmo_sky_draws;  /* GL calls in it that sent the sky band (a sky draw is a call of its own) */
     uint32_t program_switches; /* glUseProgram calls made by draws */
     uint32_t lit_harvests; /* draws of a lit texture searched for lamps */
     uint32_t lamps;        /* lamps found in this level so far (now) */
@@ -120,6 +120,7 @@ typedef struct OtHalVideoStats {
     uint64_t gpu_us;       /* time_draws: GPU microseconds from the frame's start to just before the swap, in all; a GPU that waits for commands counts that wait too */
     uint64_t gpu_ao_us;    /* time_draws: GPU microseconds in the ambient occlusion passes, in all */
     uint64_t gpu_present_us; /* time_draws: GPU microseconds in the present's passes (dither, scaling to the window), in all */
+    uint32_t gl_draws;     /* GL draw calls of the game's draws: a run of draws with the same state is one (draws counts the game's) */
 } OtHalVideoStats;
 const OtHalVideoStats *ot_hal_sdl_video_stats(void);
 

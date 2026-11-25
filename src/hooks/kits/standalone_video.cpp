@@ -280,16 +280,17 @@ void draw_fps() {
         g_fps = static_cast<std::uint32_t>(static_cast<double>(g_frames_counted) / elapsed + 0.5);
         if (g_log_fps) {
             // G6: the backend's draws, vertices and the time in video_draw and in the swap, per frame over this half second
-            static std::uint64_t last_draws = 0, last_vertices = 0, last_draw_us = 0, last_swap_us = 0;
+            static std::uint64_t last_draws = 0, last_gl_draws = 0, last_vertices = 0, last_draw_us = 0, last_swap_us = 0;
             static std::uint32_t last_ao = 0, last_ao_late = 0;
             const OtHalVideoStats* stats = ot_hal_sdl_video_stats();
             const double frames = static_cast<double>(g_frames_counted);
             if (stats->draws < last_draws || stats->draw_us < last_draw_us) {
-                last_draws = last_vertices = last_draw_us = last_swap_us = 0;   // the backend was restarted (a mode change): its counters began again
+                last_draws = last_gl_draws = last_vertices = last_draw_us = last_swap_us = 0;   // the backend was restarted (a mode change): its counters began again
                 last_ao = last_ao_late = 0;
             }
-            std::printf("video: fps %u (frames %.2f to %.2f ms) | per frame: %.0f draws, %.0f vertices, %.3f ms in draw, %.3f ms in swap", static_cast<unsigned>(g_fps),
+            std::printf("video: fps %u (frames %.2f to %.2f ms) | per frame: %.0f draws (%.0f GL calls), %.0f vertices, %.3f ms in draw, %.3f ms in swap", static_cast<unsigned>(g_fps),
                         g_frame_shortest * 1000.0, g_frame_longest * 1000.0, static_cast<double>(stats->draws - last_draws) / frames,
+                        static_cast<double>(stats->gl_draws - last_gl_draws) / frames,
                         static_cast<double>(stats->vertices - last_vertices) / frames, static_cast<double>(stats->draw_us - last_draw_us) / 1000.0 / frames,
                         static_cast<double>(stats->swap_us - last_swap_us) / 1000.0 / frames);
             if (stats->ao_passes != 0) {   // ambient occlusion: the passes per frame, and how many of them were followed by more world draws in the same frame
@@ -323,7 +324,7 @@ void draw_fps() {
                         per_gpu != 0.0 ? static_cast<double>(stats->gpu_ao_us - last_gpu_ao_us) / per_gpu : 0.0,
                         per_gpu != 0.0 ? static_cast<double>(stats->gpu_present_us - last_gpu_present_us) / per_gpu : 0.0, static_cast<unsigned>(gpu_frames),
                         static_cast<unsigned>(stats->gpu_dropped - last_gpu_dropped));
-            std::printf("video: atmosphere per frame: %.0f draws in its program (%.0f with the lamp lists, %.0f with the sky band), %.0f program switches, %.1f lamp searches; "
+            std::printf("video: atmosphere per frame: %.0f draws in its program (%.0f GL calls lit by the lamps, %.0f with the sky band), %.0f program switches, %.1f lamp searches; "
                         "%u lamps found, %u lighting the scene; %.1f paletted re-uploads\n",
                         static_cast<double>(stats->atmo_draws - last_atmo) / frames, static_cast<double>(stats->atmo_lamp_draws - last_atmo_lamp) / frames,
                         static_cast<double>(stats->atmo_sky_draws - last_atmo_sky) / frames, static_cast<double>(stats->program_switches - last_switches) / frames,
@@ -349,6 +350,7 @@ void draw_fps() {
             }
             std::fflush(stdout);
             last_draws = stats->draws;
+            last_gl_draws = stats->gl_draws;
             last_vertices = stats->vertices;
             last_draw_us = stats->draw_us;
             last_swap_us = stats->swap_us;

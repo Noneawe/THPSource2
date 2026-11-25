@@ -321,9 +321,9 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   frame's input and update: a high-resolution waitable timer, then a yield, to the deadline; the frame accumulator is set to it exactly and the clock resumes from it. The
   window's messages are taken after the wait, so the keyboard state the input poll reads is current (SDL's own message loop is off; pads are read at the poll). A loop that
   draws nothing (the menus' limiters, loading) waits for the next whole tick from its third delivery since a scene. 30 keeps retail's order and `Sleep(1)`. `OT_FPS=log`
-  prints the shortest and longest frame of each half second (`video: fps 120 (frames 7.10 to 9.60 ms)`), then where the frame's time went (`video: frame split`: the game's
+  prints the shortest and longest frame of each half second (`video: fps 120 (frames 7.10 to 9.60 ms)`) with the game's draws a frame and the GL calls they became (batched: `docs/HAL.md`; `OT_GL_BATCH=0` one call each), then where the frame's time went (`video: frame split`: the game's
   update less the limiter's wait, the game's drawing, the backend's calls by kind, the present and swap, and the GPU's own time from timestamp queries read a few frames
-  late, idle gaps included) and the atmosphere's per-frame counts (`video: atmosphere per frame`: draws in its program, program switches, lamp searches, lamps), and the window line is followed by the desktop's refresh rate
+  late, idle gaps included) and the atmosphere's per-frame counts (`video: atmosphere per frame`: draws in its program, GL calls lit by the lamps, program switches, lamp searches, lamps), and the window line is followed by the desktop's refresh rate
   and the vertical sync setting. The launcher warns under the frame rate when vertical sync is not off and the display's refresh is not a whole multiple of the rate
   (`frame_rate_judders`: 120 or 60 on a 144 Hz display).
 - **Rumble.** `PCInput_ActuatorOn` / `Off` (the game's calls, which retail makes through DirectInput) go to the HAL's pad: PARTYMOD's mapping

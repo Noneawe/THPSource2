@@ -278,7 +278,24 @@ preferred backend, OpenGL 3.3 the fallback.
   the window). It honours the Direct3D conventions the stream needs: pixel
   centres on integers, w = 1/rhw, first-vertex flat shading, reversed depth.
   SDL_GPU needs offline-compiled shaders, so the stated GL 3.3 fallback came
-  first.
+  first. **Draws are batched** (2026-11-25): `draw_impl` does a draw's CPU
+  work (the occlusion's bookkeeping, a paletted re-upload, a mip chain, the
+  sky band, the lamps) and queues its vertices, onto the last run when the GL
+  state is the same (texture, sampler or filter and wrap, blend, depth, flags,
+  mode, coverage, sharp size, program), a fan cut into triangles
+  `(i+1, i+2, 0)` (the first-vertex convention's provoking vertex first, the
+  order the driver itself cuts a fan in). `flush_draws` uploads the queue
+  once and replays the runs in the game's order, setting only the state that
+  changed from one run to the next. A sky draw (its band uniform grows with
+  each one), a strip and lines are runs of their own. Every other entry point
+  that draws, reads the target, changes a texture or a scene's look, or a
+  scissor that changes, flushes first; so do a paletted re-upload and a mip
+  build. `OT_GL_BATCH=0` draws each draw in its own call at once (the A/B for
+  a picture check: `scripts/play/perf/same_frames.py`). The FPS log's first
+  line shows the game's draws and the GL calls they became. What still
+  breaks most runs is the texture: in a New York replay about four in five
+  breaks are a texture change, so a long view's GL calls are about half its
+  draws; fewer would need textures in arrays.
 - **Image oracle.** `src/hal/oracle/d3d7_stream.cpp` replays a recorded frame
   onto any `OtHalVideoBackend` (host-tested with a recording backend);
   `opentony_video_replay.exe` does it with the SDL backend under Wine;

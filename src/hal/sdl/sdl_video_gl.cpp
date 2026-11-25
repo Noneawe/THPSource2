@@ -538,6 +538,8 @@ struct Texture {
     uint8_t lit;
     uint8_t lit_offset;       // 0..255 from the key: this texture's lights come on a little before or after the rest at dusk
     float lit_rgb[3];         // the mean colour of its bright texels (the colour of the light it throws on what is near it)
+    GLint set_filter;         // the filter and wrap last set on the GL texture by a draw (0: not set); only flush_draws sets them
+    GLint set_wrap;
 };
 
 struct Palette {
@@ -731,6 +733,37 @@ const int32_t kPackMaxSide = 1024; // a larger picture is refused (a 256 x 256 t
 void set_error(const char *text) {
     OT_SDL(SDL_strlcpy)(g_error, text, sizeof(g_error));
 }
+
+// Draw batching (2026-11-25, fix 2 of the long views: OPEN_ITEMS). A long view is 4,000-5,000 of the game's polygons a frame, 3-64 vertices each; one GL call each (a
+// buffer upload and about 15 state calls) took 1.5 ms of the main thread. draw_impl does a draw's CPU work and queues its vertices: onto the last run when its GL state
+// is the same (one triangle list: a fan is cut into triangles), else as a new run. flush_draws uploads the queue once and replays the runs in the order the draws came
+// (the game's painter's order is the picture; GL keeps the order of the triangles within a call), setting only the state that changed from one run to the next. A sky
+// draw (each one widens the sky band its own uniform shows), a strip and lines are a run of their own. Whatever draws otherwise, reads the target, changes a texture
+// or changes the state a queued draw is drawn with flushes first. OT_GL_BATCH=0: each draw in its own call, at once.
+struct DrawRun {
+    OtHalDrawState state;  // the run's (every draw in it has the same)
+    uint32_t topology;     // OT_HAL_TRIANGLES for a run that can grow
+    int32_t mode;          // u_mode
+    int32_t sampler;       // the sampler object's index (texture detail on), or -1: the texture's own filter and wrap
+    GLint filter;
+    GLint wrap;
+    float sharp_width;     // u_sharp
+    float sharp_height;
+    bool textured;
+    bool coverage;         // alpha-to-coverage
+    bool atmosphere;       // in the atmosphere's program
+    bool open;             // a later draw with the same state may join
+    uint32_t first;        // its vertices in the queue
+    uint32_t count;
+};
+DrawRun *g_runs = 0;           // the runs queued since the last flush, in the game's order
+uint32_t g_run_count = 0;
+uint32_t g_run_room = 0;
+OtHalVertex *g_queue = 0;      // their vertices, uploaded at the flush in one buffer
+uint32_t g_queued = 0;
+uint32_t g_queue_room = 0;
+int g_batching = 1;            // OT_GL_BATCH=0 turns it off (read at video_init)
+void flush_draws();
 
 // the plain program current again after a run of atmosphere draws
 void leave_atmosphere() {
@@ -1395,8 +1428,12 @@ float world_lod_bias() {
 }
 
 // The six samplers for the options' anisotropy (1 = trilinear, 2..16 = that many taps up to the driver's limit) and LOD bias
+bool samplers_current() {
+    return g_samplers_made && g_sampler_anisotropy == g_options.anisotropy && g_sampler_bias == world_lod_bias();
+}
+
 void ensure_samplers() {
-    if (g_samplers_made && g_sampler_anisotropy == g_options.anisotropy && g_sampler_bias == world_lod_bias()) {
+    if (samplers_current()) {
         return;
     }
     check_anisotropy();
@@ -1578,6 +1615,9 @@ bool is_cutout(Texture &texture) {
 
 // A rectangle in mode pixels (top-left origin) as the target's scissor
 void scissor_mode(int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (g_run_count != 0 && (x != g_scissor[0] || y != g_scissor[1] || w != g_scissor[2] || h != g_scissor[3])) {
+        flush_draws();   // the queued draws are clipped to the scissor they came with
+    }
     g_scissor[0] = x;
     g_scissor[1] = y;
     g_scissor[2] = w;
@@ -1615,6 +1655,7 @@ void ao_apply() {
     if (!g_ao_pending) {
         return;
     }
+    flush_draws();   // the world draws queued are part of what the pass darkens
     leave_atmosphere();
     g_ao_pending = false;
     if (!g_ao_ready) {
@@ -1754,6 +1795,13 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
     gl.glEnableVertexAttribArray(1);
     gl.glEnableVertexAttribArray(2);
     gl.glProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
+    {
+        const char *batch = getenv("OT_GL_BATCH");
+        g_batching = (batch != 0 && strcmp(batch, "0") == 0) ? 0 : 1;
+        if (g_batching == 0) {
+            printf("video: draws not batched (OT_GL_BATCH=0)\n");
+        }
+    }
     gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
     gl.glDepthFunc(GL_LEQUAL);
@@ -1848,6 +1896,14 @@ void OT_HAL_CALL video_shutdown(void) {
     if (g_context == 0) {
         return;
     }
+    g_run_count = 0;   // nothing is shown after this
+    g_queued = 0;
+    OT_SDL(SDL_free)(g_runs);
+    OT_SDL(SDL_free)(g_queue);
+    g_runs = 0;
+    g_queue = 0;
+    g_run_room = 0;
+    g_queue_room = 0;
     leave_atmosphere();
     for (uint32_t index = 1; index < kMaxTextures; ++index) {
         if (g_textures[index].name != 0) {
@@ -1919,6 +1975,7 @@ void OT_HAL_CALL video_shutdown(void) {
 }
 
 int OT_HAL_CALL video_set_mode(const OtHalVideoMode *mode) {
+    flush_draws();
     leave_atmosphere();   // the plain program's uniform below
     g_mode = *mode;
     if (!create_wanted_target()) {
@@ -2189,6 +2246,7 @@ bool pack_replace_timed(Texture &texture, const OtHalRect *area, const void *pix
 }
 
 OtHalHandle OT_HAL_CALL video_texture_create(const OtHalTextureDesc *desc) {
+    flush_draws();   // the texture bound below
     for (uint32_t index = 1; index < kMaxTextures; ++index) {
         Texture &texture = g_textures[index];
         if (texture.name != 0) {
@@ -2209,6 +2267,8 @@ OtHalHandle OT_HAL_CALL video_texture_create(const OtHalTextureDesc *desc) {
         texture.cutout = 0;
         texture.lit = 0;
         texture.lit_offset = 0;
+        texture.set_filter = 0;
+        texture.set_wrap = 0;
         if (desc->format == OT_HAL_PIXEL_INDEX8 || desc->format == OT_HAL_PIXEL_INDEX4) {
             texture.indices = static_cast<uint8_t *>(OT_SDL(SDL_malloc)(static_cast<size_t>(desc->width) * desc->height));
         }
@@ -2322,6 +2382,7 @@ void OT_HAL_CALL video_texture_update(OtHalHandle handle, const OtHalRect *area,
     if (handle == 0 || handle >= kMaxTextures || g_textures[handle].name == 0) {
         return;
     }
+    flush_draws();   // the queued draws are of the texels before this
     Texture &texture = g_textures[handle];
     if (g_lit_watch && area->x == 0 && area->y == 0 && area->w == texture.width && area->h == texture.height) {
         lit_classify(texture, pixels, pitch);
@@ -2370,6 +2431,7 @@ void OT_HAL_CALL video_texture_destroy(OtHalHandle handle) {
     if (handle == 0 || handle >= kMaxTextures || g_textures[handle].name == 0) {
         return;
     }
+    flush_draws();
     pack_release(g_textures[handle], false);
     gl.glDeleteTextures(1, &g_textures[handle].name);
     if (g_textures[handle].indices != 0) {
@@ -2408,6 +2470,7 @@ void OT_HAL_CALL video_palette_destroy(OtHalHandle handle) {
 }
 
 void OT_HAL_CALL video_begin_frame(void) {
+    flush_draws();
     leave_atmosphere();   // a target remade here may build the occlusion's programs, which end on the plain one
     // a target that follows the window, or whose options changed, is remade between frames
     int32_t width = 0;
@@ -2429,6 +2492,7 @@ void OT_HAL_CALL video_begin_frame(void) {
 }
 
 void OT_HAL_CALL video_clear(uint32_t flags, uint32_t color, float depth, const OtHalRect *area) {
+    flush_draws();
     GLbitfield mask = 0;
     if (g_ao_pending && (flags & OT_HAL_CLEAR_DEPTH)) {
         ao_apply(); // the world drawn so far is about to lose its depth: its occlusion is made now
@@ -2590,9 +2654,57 @@ bool build_atmosphere_program() {
     return true;
 }
 
-// The lit texture of this draw and the lamps (W4). A lit texture is one on the list, drawn as a world draw of a level; its lights come on by the scene's `on` with a stagger from
+// The state a replay of the queued runs has set (flush_draws): a GL call is made only when its value changes. Unknown at the start of each replay, since other work
+// between replays (the occlusion, the present, uploads, a clear, a program built) changes GL state. A blend factor, function or uniform of -1 / ~0u / kUnset is unknown.
+const float kUnset = -1e30f;
+struct ReplayState {
+    GLuint texture;
+    bool texture_known;
+    GLuint sampler;        // bound to unit 0 (0 none)
+    bool sampler_known;
+    int blend, depth_test, depth_mask;
+    GLenum blend_src, blend_dst, blend_eq, depth_func;
+    int plain_mode, plain_perspective, plain_flat, plain_alpha_test;   // the plain program's uniforms
+    float plain_alpha_ref;
+    int atmo_mode, atmo_perspective, atmo_flat, atmo_alpha_test, atmo_coverage, atmo_lamps, atmo_sky;   // the atmosphere program's
+    float atmo_alpha_ref, atmo_lamp_gain;
+    float atmo_lit[4];
+};
+
+void replay_reset(ReplayState &c) {
+    c.texture = 0;
+    c.texture_known = false;
+    c.sampler = 0;
+    c.sampler_known = false;
+    c.blend = c.depth_test = c.depth_mask = -1;
+    c.blend_src = c.blend_dst = c.blend_eq = c.depth_func = ~0u;
+    c.plain_mode = c.plain_perspective = c.plain_flat = c.plain_alpha_test = -1;
+    c.plain_alpha_ref = kUnset;
+    c.atmo_mode = c.atmo_perspective = c.atmo_flat = c.atmo_alpha_test = c.atmo_coverage = c.atmo_lamps = c.atmo_sky = -1;
+    c.atmo_alpha_ref = c.atmo_lamp_gain = kUnset;
+    for (float &value : c.atmo_lit) {
+        value = kUnset;
+    }
+}
+
+// a uniform of the current program, set when it differs from what the replay last gave it
+void uniform_int(GLint location, int value, int &known) {
+    if (known != value) {
+        known = value;
+        gl.glUniform1i(location, value);
+    }
+}
+
+void uniform_float(GLint location, float value, float &known) {
+    if (known != value) {
+        known = value;
+        gl.glUniform1f(location, value);
+    }
+}
+
+// The lit texture of this run and the lamps (W4). A lit texture is one on the list, drawn as a world draw of a level; its lights come on by the scene's `on` with a stagger from
 // its key; the lamps are given to the world and the skater, and only to a draw that is projected (a pixel's place in the world needs its depth).
-void set_atmosphere_lights(const OtHalDrawState *state) {
+void set_atmosphere_lights(const OtHalDrawState *state, ReplayState &c) {
     const int cls = static_cast<int>((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT);
     float lit[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (g_lit_watch && cls == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE && state->texture < kMaxTextures && g_textures[state->texture].lit) {
@@ -2604,11 +2716,14 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
         lit[2] = g_atmo_look.lit[2];
         lit[3] = (state->flags & OT_HAL_DRAW_BLEND) ? 2.0f : 1.0f;
     }
-    gl.glUniform4f(g_atmo_lit, lit[0], lit[1], lit[2], lit[3]);
+    if (lit[0] != c.atmo_lit[0] || lit[1] != c.atmo_lit[1] || lit[2] != c.atmo_lit[2] || lit[3] != c.atmo_lit[3]) {
+        memcpy(c.atmo_lit, lit, sizeof(lit));
+        gl.glUniform4f(g_atmo_lit, lit[0], lit[1], lit[2], lit[3]);
+    }
     const int lamps = (cls != OT_HAL_ATMOSPHERE_SKY && (state->flags & OT_HAL_DRAW_PERSPECTIVE) && g_atmo_look.projection[0] > 0.0f) ? g_lamps_shown : 0;
     const int sky = (cls == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f && g_atmo_look.projection[0] > 0.0f) ? 1 : 0;
-    gl.glUniform1i(g_atmo_lamps, lamps);
-    gl.glUniform1i(g_atmo_sky_on, sky);
+    uniform_int(g_atmo_lamps, lamps, c.atmo_lamps);
+    uniform_int(g_atmo_sky_on, sky, c.atmo_sky);
     g_stats.atmo_lamp_draws += lamps > 0 ? 1u : 0u;
     g_stats.atmo_sky_draws += sky != 0 ? 1u : 0u;
     g_stats.lamps = static_cast<uint32_t>(g_lamp_count);
@@ -2624,13 +2739,13 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
         gl.glUniform4f(g_atmo_proj, g_atmo_look.projection[0], g_atmo_look.projection[1], g_atmo_look.projection[2], g_atmo_look.projection[3]);
         gl.glUniform4f(g_atmo_screen, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), static_cast<float>(target_w), static_cast<float>(target_h));
     }
-    if (sky) {
+    if (sky) {   // a sky draw is a run of its own, and the band has grown since the last one
         gl.glUniform4fv(g_atmo_sky_h, 1, g_atmo_look.sky_horizon);
         gl.glUniform4fv(g_atmo_sky_z, 1, g_atmo_look.sky_zenith);
         gl.glUniform4fv(g_atmo_sky_band, kSkyBins / 2, g_sky_band);
     }
     if (lamps > 0) {
-        gl.glUniform1f(g_atmo_lamp_gain, cls == OT_HAL_ATMOSPHERE_SKATER ? 0.6f : 1.0f);
+        uniform_float(g_atmo_lamp_gain, cls == OT_HAL_ATMOSPHERE_SKATER ? 0.6f : 1.0f, c.atmo_lamp_gain);
         if (g_atmo_lamps_sent != g_atmo_scene_serial) {
             g_atmo_lamps_sent = g_atmo_scene_serial;
             gl.glUniform4fv(g_atmo_lamp_pos, kLampsShown, g_lamp_pos);
@@ -2639,16 +2754,20 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
     }
 }
 
-// The draw's state in the atmosphere program, which the caller made current. The grade and the fog are held by the program between draws and set again only when the
+// The run's state in the atmosphere program, which the caller made current. The grade and the fog are held by the program between draws and set again only when the
 // scene's grade changed or the class did.
-void set_atmosphere_uniforms(const OtHalDrawState *state, int mode, bool coverage) {
-    gl.glUniform1i(g_atmo_mode, mode);
-    set_atmosphere_lights(state);
-    gl.glUniform4f(g_atmo_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1.0f : 0.0f, 0.0f);
-    gl.glUniform1i(g_atmo_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0);
-    gl.glUniform1i(g_atmo_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0);
-    gl.glUniform1f(g_atmo_alpha_ref, state->alpha_ref / 255.0f);
-    gl.glUniform1i(g_atmo_coverage, coverage ? 1 : 0);
+void set_atmosphere_uniforms(const OtHalDrawState *state, int mode, bool coverage, ReplayState &c) {
+    uniform_int(g_atmo_mode, mode, c.atmo_mode);
+    set_atmosphere_lights(state, c);
+    const int perspective = (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1 : 0;
+    if (c.atmo_perspective != perspective) {
+        c.atmo_perspective = perspective;
+        gl.glUniform4f(g_atmo_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), perspective ? 1.0f : 0.0f, 0.0f);
+    }
+    uniform_int(g_atmo_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0, c.atmo_flat);
+    uniform_int(g_atmo_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0, c.atmo_alpha_test);
+    uniform_float(g_atmo_alpha_ref, state->alpha_ref / 255.0f, c.atmo_alpha_ref);
+    uniform_int(g_atmo_coverage, coverage ? 1 : 0, c.atmo_coverage);
     const int cls = static_cast<int>((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT);
     const int clamped = cls > 2 ? 0 : cls;
     if (g_atmo_look_dirty || g_atmo_class_set != clamped) {
@@ -2803,6 +2922,187 @@ void lit_harvest(const Texture &texture, uint32_t topology, const OtHalVertex *v
     }
 }
 
+// Whether two queued draws are drawn with the same GL state (a run's state is its first draw's)
+bool same_run(const DrawRun &a, const DrawRun &b) {
+    return a.state.texture == b.state.texture && a.state.flags == b.state.flags && a.state.src_factor == b.state.src_factor && a.state.dst_factor == b.state.dst_factor &&
+           a.state.blend_op == b.state.blend_op && a.state.alpha_ref == b.state.alpha_ref && a.state.fog_color == b.state.fog_color && a.topology == b.topology &&
+           a.mode == b.mode && a.sampler == b.sampler && a.filter == b.filter && a.wrap == b.wrap && a.sharp_width == b.sharp_width && a.sharp_height == b.sharp_height &&
+           a.textured == b.textured && a.coverage == b.coverage && a.atmosphere == b.atmosphere;
+}
+
+// Room for `more` items in a growing array holding `used`; false when it could not be made
+template <typename T>
+bool grow(T *&items, uint32_t &room, uint32_t used, uint32_t more) {
+    if (used + more <= room) {
+        return true;
+    }
+    uint32_t wanted = room < 1024u ? 1024u : room * 2u;
+    while (wanted < used + more) {
+        wanted *= 2u;
+    }
+    T *grown = static_cast<T *>(OT_SDL(SDL_malloc)(static_cast<size_t>(wanted) * sizeof(T)));
+    if (grown == 0) {
+        return false;
+    }
+    if (used != 0) {
+        memcpy(grown, items, static_cast<size_t>(used) * sizeof(T));
+    }
+    OT_SDL(SDL_free)(items);
+    items = grown;
+    room = wanted;
+    return true;
+}
+
+// One queued run's GL state, set where it differs from what the replay set last (the calls draw_impl made for every draw before the runs)
+void apply_run(const DrawRun &run, ReplayState &c) {
+    const OtHalDrawState *state = &run.state;
+    if (run.textured) {
+        Texture &texture = g_textures[state->texture];
+        if (!c.texture_known || c.texture != texture.name) {
+            c.texture_known = true;
+            c.texture = texture.name;
+            gl.glBindTexture(GL_TEXTURE_2D, texture.name);
+        }
+        if (run.sampler >= 0) {
+            if (!samplers_current()) {
+                ensure_samplers();
+                c.sampler_known = false;
+            }
+            const GLuint sampler = g_samplers[run.sampler];
+            if (!g_sampler_bound || !c.sampler_known || c.sampler != sampler) {
+                gl.glBindSampler(0, sampler);
+                g_sampler_bound = true;
+                c.sampler_known = true;
+                c.sampler = sampler;
+            }
+        } else {
+            if (g_sampler_bound) {
+                gl.glBindSampler(0, 0);
+                g_sampler_bound = false;
+                c.sampler_known = true;
+                c.sampler = 0;
+            }
+            if (texture.set_filter != run.filter) {
+                texture.set_filter = run.filter;
+                gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, run.filter);
+                gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, run.filter);
+            }
+            if (texture.set_wrap != run.wrap) {
+                texture.set_wrap = run.wrap;
+                gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, run.wrap);
+                gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, run.wrap);
+            }
+        }
+    }
+    // a run of the atmosphere (a level's world, graded per pixel) is drawn with its own program, which stays current over the runs of such draws; a plain run makes the
+    // plain one current again and sets the plain one's uniforms (each program keeps its own)
+    if (!run.atmosphere) {
+        leave_atmosphere();
+        if (g_options.sharp_2d && (run.sharp_width != g_sharp_width || run.sharp_height != g_sharp_height)) {
+            g_sharp_width = run.sharp_width;
+            g_sharp_height = run.sharp_height;
+            gl.glUniform2f(g_uniform_sharp, run.sharp_width, run.sharp_height);
+        }
+        uniform_int(g_uniform_mode, run.mode, c.plain_mode);
+        const int perspective = (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1 : 0;
+        if (c.plain_perspective != perspective) {
+            c.plain_perspective = perspective;
+            gl.glUniform4f(g_uniform_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), perspective ? 1.0f : 0.0f, 0.0f);
+        }
+        uniform_int(g_uniform_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0, c.plain_flat);
+        uniform_int(g_uniform_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0, c.plain_alpha_test);
+        uniform_float(g_uniform_alpha_ref, state->alpha_ref / 255.0f, c.plain_alpha_ref);
+    }
+    if (g_options.alpha_to_coverage && g_samples != 0) {
+        if (g_coverage_state != (run.coverage ? 1 : 0)) {
+            g_coverage_state = run.coverage ? 1 : 0;
+            if (run.coverage) {
+                gl.glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            } else {
+                gl.glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            }
+        }
+        if (!run.atmosphere && g_plain_coverage != g_coverage_state) {   // the atmosphere's program takes its u_coverage with its runs (set_atmosphere_uniforms)
+            g_plain_coverage = g_coverage_state;
+            gl.glUniform1i(g_uniform_coverage, g_plain_coverage);
+        }
+    }
+    if ((state->flags & OT_HAL_DRAW_BLEND) && !run.coverage) {
+        if (c.blend != 1) {
+            c.blend = 1;
+            gl.glEnable(GL_BLEND);
+        }
+        const GLenum source = gl_factor(state->src_factor);
+        const GLenum destination = gl_factor(state->dst_factor);
+        if (c.blend_src != source || c.blend_dst != destination) {
+            c.blend_src = source;
+            c.blend_dst = destination;
+            gl.glBlendFuncSeparate(source, destination, source, destination);
+        }
+        const GLenum equation = state->blend_op == OT_HAL_BLEND_OP_SUBTRACT       ? GL_FUNC_SUBTRACT
+                                : state->blend_op == OT_HAL_BLEND_OP_REV_SUBTRACT ? GL_FUNC_REVERSE_SUBTRACT
+                                                                                  : GL_FUNC_ADD;
+        if (c.blend_eq != equation) {
+            c.blend_eq = equation;
+            gl.glBlendEquation(equation);
+        }
+    } else if (c.blend != 0) {
+        c.blend = 0;
+        gl.glDisable(GL_BLEND);
+    }
+    if (state->flags & OT_HAL_DRAW_DEPTH_TEST) {
+        if (c.depth_test != 1) {
+            c.depth_test = 1;
+            gl.glEnable(GL_DEPTH_TEST);
+        }
+        const GLenum function = (state->flags & OT_HAL_DRAW_DEPTH_GREATER) ? GL_GEQUAL : GL_LEQUAL;
+        if (c.depth_func != function) {
+            c.depth_func = function;
+            gl.glDepthFunc(function);
+        }
+    } else if (c.depth_test != 0) {
+        c.depth_test = 0;
+        gl.glDisable(GL_DEPTH_TEST);
+    }
+    const int depth_mask = (state->flags & OT_HAL_DRAW_DEPTH_WRITE) ? 1 : 0;
+    if (c.depth_mask != depth_mask) {
+        c.depth_mask = depth_mask;
+        gl.glDepthMask(depth_mask ? GL_TRUE : GL_FALSE);
+    }
+    if (run.atmosphere) {
+        if (!g_atmo_current) {
+            gl.glUseProgram(g_atmo_program);
+            g_atmo_current = true;
+            ++g_stats.program_switches;
+        }
+        set_atmosphere_uniforms(state, run.mode, run.coverage, c);
+    }
+}
+
+// The queued runs to the GPU, in the order they came: their vertices in one upload, then each run's state (only what changed) and one call
+void flush_draws() {
+    if (g_run_count == 0) {
+        return;
+    }
+    const uint32_t runs = g_run_count;
+    g_run_count = 0;
+    gl.glBindFramebuffer(GL_FRAMEBUFFER, g_framebuffer);
+    gl.glActiveTexture(GL_TEXTURE0);
+    gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
+    gl.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(g_queued * sizeof(OtHalVertex)), g_queue, GL_STREAM_DRAW);
+    g_queued = 0;
+    ReplayState c;
+    replay_reset(c);
+    for (uint32_t index = 0; index < runs; ++index) {
+        const DrawRun &run = g_runs[index];
+        apply_run(run, c);
+        gl.glDrawArrays(gl_topology(run.topology), static_cast<GLint>(run.first), static_cast<GLsizei>(run.count));
+        ++g_stats.gl_draws;
+    }
+}
+
+// A draw of the game: its CPU side now (the occlusion's bookkeeping, a paletted re-upload, a mip chain, the sky band, the lamps), its GL state worked out, and its vertices
+// queued: onto the last run when the state is the same, else as a new run (see DrawRun)
 void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex *vertices, uint32_t count) {
     if (count == 0) {
         return;
@@ -2834,7 +3134,7 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
                 g_ao_rect[3] = g_scissor[1] + g_scissor[3] > g_ao_rect[3] ? g_scissor[1] + g_scissor[3] : g_ao_rect[3];
             }
         } else if (g_ao_pending) {
-            ao_apply();
+            ao_apply();   // the queued world draws are flushed first
         }
     }
     if (const uint32_t widened = widen_lines(topology, vertices, count)) {
@@ -2842,16 +3142,17 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
         vertices = g_line_quads;
         count = widened;
     }
-    gl.glBindFramebuffer(GL_FRAMEBUFFER, g_framebuffer);
-    int mode = 0;
-    bool coverage = false;
-    float sharp_width = 0.0f;   // sharp 2D: this draw's texture size, or 0
-    float sharp_height = 0.0f;
+    DrawRun run;
+    memset(&run, 0, sizeof(run));
+    run.state = *state;
+    run.sampler = -1;
     if (state->texture != OT_HAL_INVALID_HANDLE && state->texture < kMaxTextures &&
         g_textures[state->texture].name != 0) {
         Texture &texture = g_textures[state->texture];
+        run.textured = true;
         if (texture.indices != 0 && texture.palette < kMaxPalettes &&
             g_palettes[texture.palette].version != texture.palette_version) {
+            flush_draws();   // the queued draws of this texture are of its old texels
             upload_indexed(texture);
             ++g_stats.indexed_uploads;
         }
@@ -2870,8 +3171,6 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
                        texture.height, texture.replaced ? "replaced" : "missed", flat ? "2d" : "world");
             }
         }
-        gl.glActiveTexture(GL_TEXTURE0);
-        gl.glBindTexture(GL_TEXTURE_2D, texture.name);
         const GLint filter = g_options.texture_filter == OT_HAL_SDL_FILTER_NEAREST  ? GL_NEAREST
                              : g_options.texture_filter == OT_HAL_SDL_FILTER_LINEAR ? GL_LINEAR
                              : (state->flags & OT_HAL_DRAW_FILTER)                  ? GL_LINEAR
@@ -2886,9 +3185,15 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
         if (g_options.anisotropy > 0) {
             // A world draw (a vertex with a reciprocal depth other than 1: the 2D layer is laid out in screen pixels with every one exactly 1) that filters
             // samples the mip chain, built when the texture is first drawn after a change; everything else keeps the draw's own nearest or linear.
+            if (!samplers_current()) {
+                flush_draws();   // the queued draws keep the samplers they were worked out with
+            }
             ensure_samplers();
             const bool mipped = world && filter == GL_LINEAR;
             if (mipped && texture.mips_dirty) {
+                flush_draws();   // the queued draws of this texture sample its old chain
+                gl.glActiveTexture(GL_TEXTURE0);
+                gl.glBindTexture(GL_TEXTURE_2D, texture.name);   // build_mips works on the bound texture
                 const uint64_t start = OT_SDL(SDL_GetPerformanceCounter)();
                 build_mips(texture);
                 texture.mips_dirty = 0;
@@ -2896,107 +3201,87 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
                 g_mip_ticks += OT_SDL(SDL_GetPerformanceCounter)() - start;
                 g_stats.mip_us = g_mip_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
             }
-            gl.glBindSampler(0, g_samplers[(mipped ? 4 : filter == GL_LINEAR ? 2 : 0) + (wrap == GL_REPEAT ? 1 : 0)]);
-            g_sampler_bound = true;
+            run.sampler = (mipped ? 4 : filter == GL_LINEAR ? 2 : 0) + (wrap == GL_REPEAT ? 1 : 0);
         } else {
-            if (g_sampler_bound) {
-                gl.glBindSampler(0, 0);
-                g_sampler_bound = false;
-            }
-            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
-            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+            run.filter = filter;
+            run.wrap = wrap;
         }
         // alpha-to-coverage: a cut-out drawn as a world draw with plain alpha blending (the game never uses the alpha test: a fence is blended from its alpha bit)
         // and untinted alpha becomes coverage instead, which the multisampling antialiases
         if (g_options.alpha_to_coverage && g_samples != 0 && world && (state->flags & OT_HAL_DRAW_BLEND) && state->src_factor == OT_HAL_FACTOR_SRC_ALPHA &&
-            state->dst_factor == OT_HAL_FACTOR_INV_SRC_ALPHA && !(state->flags & OT_HAL_DRAW_ALPHA_TEST) && is_cutout(texture)) {
-            coverage = true;
-            for (uint32_t k = 0; k < count && coverage; ++k) {
-                coverage = (vertices[k].color >> 24) == 0xffu;
+            state->dst_factor == OT_HAL_FACTOR_INV_SRC_ALPHA && !(state->flags & OT_HAL_DRAW_ALPHA_TEST)) {
+            if (texture.cutout == 0) {
+                gl.glActiveTexture(GL_TEXTURE0);
+                gl.glBindTexture(GL_TEXTURE_2D, texture.name);   // is_cutout reads the bound texture
+            }
+            if (is_cutout(texture)) {
+                run.coverage = true;
+                for (uint32_t k = 0; k < count && run.coverage; ++k) {
+                    run.coverage = (vertices[k].color >> 24) == 0xffu;
+                }
             }
         }
         // sharp 2D: a 2D draw (every reciprocal depth exactly 1) that filters keeps whole texels, blending only the last output pixel at each texel edge
         // (a replaced texture keeps its picture's texels: with the logical size it would snap back to the original's and throw the upscale away)
         if (g_options.sharp_2d && !world && filter == GL_LINEAR && texture.width > 0 && texture.height > 0) {
-            sharp_width = static_cast<float>(texture.replaced ? texture.real_width : texture.width);
-            sharp_height = static_cast<float>(texture.replaced ? texture.real_height : texture.height);
+            run.sharp_width = static_cast<float>(texture.replaced ? texture.real_width : texture.width);
+            run.sharp_height = static_cast<float>(texture.replaced ? texture.real_height : texture.height);
         }
-        mode = (state->flags & OT_HAL_DRAW_MODULATE) ? ((state->flags & OT_HAL_DRAW_MODULATE_2X) ? 3 : 2) : 1;
+        run.mode = (state->flags & OT_HAL_DRAW_MODULATE) ? ((state->flags & OT_HAL_DRAW_MODULATE_2X) ? 3 : 2) : 1;
     }
-    // a draw of the atmosphere (a level's world, graded per pixel) is drawn with its own program, which stays current over the run of such draws; a plain draw makes the
-    // plain one current again and sets the plain one's uniforms (each program keeps its own)
-    const bool atmosphere = (state->flags & OT_HAL_DRAW_ATMOSPHERE) != 0 && g_atmo_program != 0 && g_atmo_look_valid;
-    if (!atmosphere) {
-        leave_atmosphere();
-        if (g_options.sharp_2d && (sharp_width != g_sharp_width || sharp_height != g_sharp_height)) {
-            g_sharp_width = sharp_width;
-            g_sharp_height = sharp_height;
-            gl.glUniform2f(g_uniform_sharp, sharp_width, sharp_height);
-        }
-        gl.glUniform1i(g_uniform_mode, mode);
-        gl.glUniform4f(g_uniform_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height),
-            (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1.0f : 0.0f, 0.0f);
-        gl.glUniform1i(g_uniform_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0);
-        gl.glUniform1i(g_uniform_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0);
-        gl.glUniform1f(g_uniform_alpha_ref, state->alpha_ref / 255.0f);
+    run.atmosphere = (state->flags & OT_HAL_DRAW_ATMOSPHERE) != 0 && g_atmo_program != 0 && g_atmo_look_valid;
+    const int cls = static_cast<int>((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT);
+    // a sky draw widens the band its own uniform shows (each one sees the draws before it and itself): it is a run of its own, drawn at once
+    const bool sky = run.atmosphere && cls == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f && g_atmo_look.projection[0] > 0.0f;
+    // with OT_GL_BATCH=0 every draw is drawn as it came, in its own call, at once
+    const bool listed = g_batching == 1 && (topology == OT_HAL_TRIANGLES || topology == OT_HAL_TRIANGLE_FAN);
+    run.topology = listed ? static_cast<uint32_t>(OT_HAL_TRIANGLES) : topology;
+    run.open = listed && !sky;
+    if (sky) {
+        sky_band_add(topology, vertices, count);
     }
-    if (g_options.alpha_to_coverage && g_samples != 0) {
-        if (g_coverage_state != (coverage ? 1 : 0)) {
-            g_coverage_state = coverage ? 1 : 0;
-            if (coverage) {
-                gl.glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-            } else {
-                gl.glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-            }
-        }
-        if (!atmosphere && g_plain_coverage != g_coverage_state) {   // the atmosphere's program takes its u_coverage with every draw (set_atmosphere_uniforms)
-            g_plain_coverage = g_coverage_state;
-            gl.glUniform1i(g_uniform_coverage, g_plain_coverage);
-        }
-    }
-    if ((state->flags & OT_HAL_DRAW_BLEND) && !coverage) {
-        gl.glEnable(GL_BLEND);
-        const GLenum source = gl_factor(state->src_factor);
-        const GLenum destination = gl_factor(state->dst_factor);
-        gl.glBlendFuncSeparate(source, destination, source, destination);
-        gl.glBlendEquation(state->blend_op == OT_HAL_BLEND_OP_SUBTRACT       ? GL_FUNC_SUBTRACT
-                           : state->blend_op == OT_HAL_BLEND_OP_REV_SUBTRACT ? GL_FUNC_REVERSE_SUBTRACT
-                                                                             : GL_FUNC_ADD);
-    } else {
-        gl.glDisable(GL_BLEND);
-    }
-    if (state->flags & OT_HAL_DRAW_DEPTH_TEST) {
-        gl.glEnable(GL_DEPTH_TEST);
-        gl.glDepthFunc((state->flags & OT_HAL_DRAW_DEPTH_GREATER) ? GL_GEQUAL : GL_LEQUAL);
-    } else {
-        gl.glDisable(GL_DEPTH_TEST);
-    }
-    gl.glDepthMask((state->flags & OT_HAL_DRAW_DEPTH_WRITE) ? GL_TRUE : GL_FALSE);
-    gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
-    gl.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(OtHalVertex)), vertices, GL_STREAM_DRAW);
-    if (atmosphere) {
-        if (((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f &&
-            g_atmo_look.projection[0] > 0.0f) {
-            sky_band_add(topology, vertices, count);
-        }
-        if (!g_atmo_current) {
-            gl.glUseProgram(g_atmo_program);
-            g_atmo_current = true;
-            ++g_stats.program_switches;
-        }
-        set_atmosphere_uniforms(state, mode, coverage);
+    if (run.atmosphere) {
         ++g_stats.atmo_draws;
-        if (g_lit_watch && ((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE &&
-            state->texture < kMaxTextures && g_textures[state->texture].lit) {
+        if (g_lit_watch && cls == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE && state->texture < kMaxTextures && g_textures[state->texture].lit) {
             lit_harvest(g_textures[state->texture], topology, vertices, count);
             ++g_stats.lit_harvests;
         }
     }
-    gl.glDrawArrays(gl_topology(topology), 0, static_cast<GLsizei>(count));
     ++g_stats.draws;
     g_stats.vertices += count;
+    const uint32_t queued = !listed                      ? count
+                            : topology == OT_HAL_TRIANGLES ? count - count % 3u
+                                                           : (count >= 3u ? (count - 2u) * 3u : 0u);
+    if (queued == 0) {
+        return;   // a fan of fewer than three vertices draws nothing
+    }
+    const bool join = g_run_count != 0 && g_runs[g_run_count - 1].open && run.open && same_run(g_runs[g_run_count - 1], run);
+    if (!grow(g_queue, g_queue_room, g_queued, queued) || (!join && !grow(g_runs, g_run_room, g_run_count, 1u))) {
+        set_error("video: no memory for the draw queue");
+        return;
+    }
+    OtHalVertex *out = g_queue + g_queued;
+    if (listed && topology == OT_HAL_TRIANGLE_FAN) {
+        // triangle i of the fan as (i + 1, i + 2, 0): under the first vertex convention vertex i + 1 gives a flat draw its colour, and this is the order the driver cuts a fan in
+        for (uint32_t i = 0; i + 2u < count; ++i) {
+            *out++ = vertices[i + 1u];
+            *out++ = vertices[i + 2u];
+            *out++ = vertices[0];
+        }
+    } else {
+        memcpy(out, vertices, static_cast<size_t>(queued) * sizeof(OtHalVertex));
+    }
+    if (join) {
+        g_runs[g_run_count - 1].count += queued;
+    } else {
+        run.first = g_queued;
+        run.count = queued;
+        g_runs[g_run_count++] = run;
+    }
+    g_queued += queued;
+    if (sky || g_batching == 0) {
+        flush_draws();   // the next sky draw widens the band this one is drawn with
+    }
 }
 
 void OT_HAL_CALL video_draw(const OtHalDrawState *state, uint32_t topology, const OtHalVertex *vertices, uint32_t count) {
@@ -3071,6 +3356,7 @@ void read_shown_rectangle(int left, int bottom, int shown_width, int shown_heigh
 }
 
 void OT_HAL_CALL video_present(void) {
+    flush_draws();
     leave_atmosphere();
     SDL_Window *window = ot_hal_sdl_window_get();
     int width = 0;
@@ -3238,6 +3524,7 @@ void OT_HAL_CALL video_present(void) {
 }
 
 int OT_HAL_CALL video_read_back(OtHalImage *image) {
+    flush_draws();
     leave_atmosphere();
     if (g_read_back == 0) {
         return 0;
@@ -3309,6 +3596,7 @@ extern "C" const OtHalVideoBackend ot_hal_sdl_video_gl = {
 // The grade of the scene about to be drawn (video.h, OtHalAtmosphere): the first call builds the atmosphere program, which only draws that carry
 // OT_HAL_DRAW_ATMOSPHERE use. Never called, the backend is what it was.
 extern "C" void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look) {
+    flush_draws();   // the queued draws are of the scene before
     leave_atmosphere();
     if (look == 0 || !build_atmosphere_program()) {
         return;
@@ -3379,6 +3667,7 @@ extern "C" void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look) {
 // The list of lit textures is on (weather.md, W4): `overrides` is the text of the player's Config\Atmosphere\lit_textures.txt (`+<key>` or `-<key>` a line, `#` a comment; 0 = no file).
 // Called before the first texture is uploaded; never called, no texture is looked at.
 extern "C" void ot_hal_sdl_video_gl_lit_textures(const char *overrides) {
+    flush_draws();
     g_lit_watch = true;
     g_lit_override_count = 0;
     for (const char *at = overrides; at != 0 && *at != '\0';) {
@@ -3416,6 +3705,7 @@ extern "C" void ot_hal_sdl_video_gl_hints(void) {
 }
 
 extern "C" void ot_hal_sdl_video_gl_options(const OtHalSdlVideoOptions *options) {
+    flush_draws();   // the queued draws were worked out with the options before
     char pack[sizeof(g_pack_dir)];
     size_t used = 0;
     for (const char *from = options->texture_pack; from != 0 && *from != '\0' && used + 1 < sizeof(pack); ++from) {
