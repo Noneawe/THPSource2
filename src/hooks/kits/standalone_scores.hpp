@@ -9,7 +9,8 @@ namespace opentony::kitdll {
 void scores_each_poll();   // every input poll (from options_each_poll): installs the recorder at the first, then feeds it the game's status, place and cheats
 void scores_shutdown();    // the program ends: a run held for its initials entry is written with the letters it started from
 
-// A finished Goals Speed Run (time_ms set) or Competition Session (judged set), from standalone_challenge.cpp: one line, the remembered initials
+// A finished Goals Speed Run (time_ms set) or competition (judged set: the quick start's or the career's own), from standalone_challenge.cpp: one line, the
+// remembered initials
 struct SessionResult {
     int level = 0;
     int skater = -1;
@@ -22,5 +23,6 @@ struct SessionResult {
 };
 void scores_session(const SessionResult& result);
 bool scores_cheat_on();     // a cheat that keeps a run off the board is on now
+bool scores_recording();    // OT_SCORES_FILE is set: finished runs are written (false before the first poll)
 
 }  // namespace opentony::kitdll

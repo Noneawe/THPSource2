@@ -204,6 +204,8 @@ void scores_shutdown() {
 
 bool scores_cheat_on() { return cheat_on_now(); }
 
+bool scores_recording() { return g_recorder != nullptr; }
+
 void scores_session(const SessionResult& result) {
     if (!g_checked) {
         install();

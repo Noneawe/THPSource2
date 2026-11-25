@@ -52,8 +52,8 @@ The Session tab has four ways in: **Free Skate**, **Single Session**, **Goals Sp
 New York City, Venice Beach or Philadelphia with no goals done and no time limit: the clock counts up (it stops while paused). Clicking it shows how the clock
 stops, and the button you click there starts the run: **All goals** (every goal but the 100% one) or **Goals and cash** (100%: every goal and every cash icon). The
 level loads to its goals screen and waits there, so you can read the goals first: **Play** starts the run (the clock starts then), **Back** returns to the launcher. A
-Competition is three one-minute heats on any level, judged as hard as The
-Bullring, with that level's goals and cash hidden. Neither touches your save.
+Competition is three one-minute heats on any level, with that level's goals and cash hidden. Marseille, Skate Street and The Bullring are judged by their own
+rules, as in the career; every other level is judged as hard as The Bullring. Neither touches your save.
 
 The game's Edit Tricks cannot be reached from a quick start, so Quick Start has its own: the Session tab's **Tricks** row chooses a trick set (or each skater's own), and
 **Edit Tricks...** (or the Tricks tab) opens the editor. A set is the trick on every button combination (Flip tricks, Grab tricks, Lip tricks, Grinds) and up to five specials, any trick of
@@ -61,8 +61,8 @@ the game on any skater; "Start from" fills it with a skater's own tricks. Whoeve
 `Config\TrickSets.ini`; PLAY and your career never use them.
 
 Scores: every career level, single session, speed run and competition you finish is written to `Saves\highscores.tsv` the moment it ends, with no save needed
-(quick starts too; not free skate, and not a run with a cheat on). The High Scores page has three boards: Scores (career levels and single sessions), Speed Runs
-(the fastest times; All goals and 100% apart) and Competitions (the judges' total and your medal). Each shows the best run of every level (click one for that
+(quick starts too, and the career's own contests on Marseille, Skate Street and The Bullring; not free skate, and not a run with a cheat on). The High Scores page has three boards: Scores (career levels and single sessions), Speed Runs
+(the fastest times; All goals and 100% apart) and Competitions (the judges' total and the medal of your place; career contests and quick starts together). Each shows the best run of every level (click one for that
 level's best 20). "Scores in the game" puts your best career and single runs into the
 game's own high score tables (Options > High Scores) as well. The file is plain text: open it in a spreadsheet, or edit it.
 

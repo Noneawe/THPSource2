@@ -1,8 +1,9 @@
 // The score file's recorder (score_recorder.hpp) driven with made-up values, the file read back through the launcher's reader (src/launcher/scores.hpp):
 // which runs are written (clean, cheat on, score 0, two players, one run twice), and the held run of a place in the table (accept with changed letters, the place
-// reset without an accept, another run ending, the program ending).
+// reset without an accept, another run ending, the program ending), and a competition's place and medal.
 #include "score_recorder.hpp"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -280,6 +281,34 @@ void test_merge() {
     CHECK(!sr::entry_of(r));
 }
 
+// A competition's place and medal: the two best heats make a total; the game's order is read once it runs highest first, ties as the game has them
+void test_competition_place() {
+    CHECK(sr::top_two(800, 900, 700) == 1700);
+    CHECK(sr::top_two(500, 500, 500) == 1000);
+    std::array<int, 8> totals = {1500, 1700, 1600, 1400, 1300, 1200, 1100, 1000};
+    // the order before the end screen's sort (the last heat's standings), then sorted
+    CHECK(sr::competition_place(totals, {0, 1, 2, 3, 4, 5, 6, 7}, 0, true) == -1);
+    CHECK(sr::competition_place(totals, {1, 2, 0, 3, 4, 5, 6, 7}, 0, true) == 2);
+    CHECK(sr::competition_place(totals, {1, 2, 0, 3, 4, 5, 6, 7}, 1, true) == 0);
+    CHECK(sr::competition_place(totals, {0, 1, 2, 3, 4, 5, 6, 7}, 0, false) == 2);
+    // a tie: the game's order says who is ahead
+    totals = {1600, 1700, 1600, 1400, 1300, 1200, 1100, 1000};
+    CHECK(sr::competition_place(totals, {1, 2, 0, 3, 4, 5, 6, 7}, 0, true) == 2);
+    CHECK(sr::competition_place(totals, {1, 0, 2, 3, 4, 5, 6, 7}, 0, true) == 1);
+    CHECK(sr::competition_place(totals, {1, 2, 0, 3, 4, 5, 6, 7}, 0, false) == 1);
+    // a participant number out of range, a seat out of range
+    CHECK(sr::competition_place(totals, {1, 9, 0, 3, 4, 5, 6, 7}, 0, true) == -1);
+    CHECK(sr::competition_place(totals, {1, 2, 0, 3, 4, 5, 6, 7}, 8, true) == -1);
+    // last place
+    totals = {900, 1700, 1600, 1400, 1300, 1200, 1100, 1000};
+    CHECK(sr::competition_place(totals, {1, 2, 3, 4, 5, 6, 7, 0}, 0, true) == 7);
+    CHECK(std::string(sr::medal_of_place(0)) == "gold");
+    CHECK(std::string(sr::medal_of_place(1)) == "silver");
+    CHECK(std::string(sr::medal_of_place(2)) == "bronze");
+    CHECK(std::string(sr::medal_of_place(3)) == "none");
+    CHECK(std::string(sr::medal_of_place(-1)) == "none");
+}
+
 }  // namespace
 
 int main() {
@@ -292,6 +321,7 @@ int main() {
     test_sessions(scratch);
     test_unwritable(scratch);
     test_merge();
+    test_competition_place();
     fs::remove_all(scratch);
     if (g_failures != 0) {
         std::fprintf(stderr, "score_recorder_test: %d check(s) failed\n", g_failures);

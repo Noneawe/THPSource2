@@ -34,6 +34,7 @@ they are tracked now.
 | `g9/ride.py`, `g9/replay_shots.py` | ride forward or replay a player's script and keep chosen frames as PNG |
 | `g1/shot.py`, `g1/crop.py` | a level rendered headless (SDL GL under Wine + Xvfb), chosen frames as PNG; crops of them |
 | `qs/run.py NAME LEVEL MODE DELIVERIES [poll:key:hold ...]` | a headless quick start with keys by poll |
+| `qs/career.py NAME DELIVERIES SCORE KEYS` | PLAY's career headless through the real menus (levels unlocked); `ENTERS=4` and `right,right` start Marseille's career contest |
 | `qp/run.py SCRIPT TAG MODE` | a headless quick start replaying a script, frames 300..2400 |
 | `fr/sweep.py`, `fr/trick.py`, `fr/trf.py` | frame-rate checks: parallel sweeps (4 workers, staggered), tricks at 30/60, traffic and platforms per delivery |
 | `g4/census.py`, `sweep.py`, `table.py`; `t1/census.py` | level-of-detail census over levels and its table; texture census (texture dump on) |

@@ -83,7 +83,8 @@ int options_choose_skater(int skater, int look);
 //   challenge_watches         the resolver call a session follows: Game_PrepareVideoMasksWrapper (0x00469900), which every run's object set-up calls before it reads
 //                             which goals and cash the career has
 //   challenge_before_call     that call: the career record is made ready for the run (a speed run starts with no goals, a competition with every goal and the cash)
-//   challenge_each_poll       every input poll: the speed run's clock and its end; the competition's heats and result
+//   challenge_each_poll       every input poll: the speed run's clock and its end; the competition's heats and result (the quick start's,
+//                             and the career's own contests, read only)
 //   challenge_shutdown        the program ends (the quick start's Quit): a result not yet written is
 void challenge_prepare_level();
 bool challenge_watches(std::uint32_t address);

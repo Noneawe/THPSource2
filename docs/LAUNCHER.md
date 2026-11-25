@@ -262,16 +262,22 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   ("100% ..." for the 100% run) comes up as a goal message (`Mess_AddMessage` with the career's style), the line is written (`speedrun` or `speedrun_cash`), and
   2.5 seconds later the word is set to 0 with the byte cleared, so the run ends the game's own way; the career run line that end makes is not written. Retry
   starts again with no goals. **The competition** takes any level 0..12: the level's contest byte (`+0x48`) is set for the session, which gives it the 60-second
-  heats, the competition object and its screens; `Competition::judge_score` judges it as The Bullring (`judge_level` 7: Bullring's thresholds 100000 / 70000 /
-  40000 and its deduction); on a level whose record has no opening shot (`+0x9c..+0xac` all 0: every level that is not a contest but Chopper Drop)
+  heats, the competition object and its screens; `Competition::judge_score` judges the three contests (Marseille, Skate Street, The Bullring) by their own
+  thresholds (`judge_level` -1, as the career does: 50000 / 35000 / 20000, 75000 / 50000 / 25000, 100000 / 70000 / 40000), so a level's board has one set of
+  rules, and every other level, Skate Park too (its contest byte is set, its thresholds 0), as The Bullring (`judge_level` 7); on a level whose record has no opening shot (`+0x9c..+0xac` all 0: every level that is not a contest but Chopper Drop)
   `CameraKit::point_mode` holds the shot where its first frame put it, behind the skater, instead of flying in from the world's origin; and
   `GoalScreens::loading_start`, which has a picture only for the three contests and otherwise leaves the screen's lines unset (the goals screen then read address 0:
   retail's own Skate Park contest would too), shows `loadingg.bmp` with the empty lines. Before each heat the record
   gets all ten goals and every cash icon of the level, so no letter, tape, pickup or cash icon appears and no goal message comes (score goals are not checked on a
   contest, count and gap goals test the goal first); at the first heat the level's medal bits are cleared. The kit reads each heat's trick score (`+0x16c`) when
   the judges' screen comes up (status `0x13` / `0x14`), and at the end screen of the third heat (status `0x17`) the player's three judged heats (`0x0055fe28 +
-  seat * 0x14 + 0x0e`): the total is the two best, the medal the bit the competition gives (or none when the screen is left without one, or the game quits), the
-  score the better trick score of the two counted heats. A cheat on at any poll of either keeps its line out of the file.
+  seat * 0x14 + 0x0e`): the total is the two best, the score the better trick score of the two counted heats, and the medal that of the player's place among the
+  eight (first gold, second silver, third bronze, else none: `GoalScreens::comp_results_display` gives it by place), read from the standings' order (`+0xec`)
+  once it runs highest total first (each rider's total the two best of their heats; the screen sorts it, and an order in place is one the sort leaves alone, so
+  ties come out as the game has them); left or quit before, the place is the number of better totals. A cheat on at any poll of either keeps its line out of the
+  file. **The career's own contests** (PLAY, game mode 1 on a level whose contest byte is set, one player) are followed the same way when no quick start session is
+  on and the score file is set, and only read: the line goes to the same board (`competition`), with the medal of this place whatever the save already holds. A new record starts at
+  another level, or back at the first heat after a written one.
 - **Quick play keeps the save file safe.** With `OT_QUICK_START` the player stays in the level and the save file is never written (`HostOptions::quick_play`, off for PLAY
   and for every gate). The end-of-run menu (`FrontScreens::init`, `0x0044be50`) shows Level Select, Update save file, Save Career and Spend Some Cash (a career's line: the speed run and the competition, which would leave for the shell's screens) greyed (CMenu's own "cannot be
   chosen" byte, `+0x26`: drawn at half brightness, the cursor passes over it), and the replay menus' Save Replay the same. The career's "Save Career?" questions after an
@@ -401,7 +407,7 @@ launcher's own environment (the test `.cmd` files of T2 to T4.5) still wins over
 
 ## True-colour textures
 
-Plan: `docs/post_phase_5/graphics2.md`, G5. The PC port's level textures (`newtex\`, 1,458 files) and some skater parts (`newbmp\`) are 24-bit bitmaps, but `TextureKit`
+Plan: `docs/post_phase_5/graphics2[complete].md`, G5. The PC port's level textures (`newtex\`, 1,458 files) and some skater parts (`newbmp\`) are 24-bit bitmaps, but `TextureKit`
 (`upload_rgb_pixels`, 0x004d9310) writes them into a 16-bit 1555 surface, five bits a channel, and the backend stores that as it is. `core/true_colour.{hpp,cpp}` reads each
 24-bit bitmap of `Data\Unpacked\data\newtex` and `\newbmp` (up to 256 a side, bottom row first, the key colour R > 0xf7, G = 0, B > 0xf7 written as black with alpha 0), builds the
 1555 surface the game builds, takes its key (`src/hal/texture_key_hash.h`: the same hash the dump and the pack use) and writes the bitmap's own 8-bit texels as
@@ -445,9 +451,9 @@ skipped and counted; `#` lines are comments. The file is the player's: they may 
 session) in the level's table of eight: the timer running out, End Run, a quick start's run too. A line is written when the run had one player, a score above 0
 (player `+0x16c` at the call, the number the table got), and no cheat on at any poll in a level (status 0 or 1) since the previous run ended: the cheat list
 `0x0056a374`, entries 3-6 and 9-16 on when `+2` is not 0, entry 8 (Weight) when it is not 100; STUD (max stats) and the skater unlocks are allowed. A second end with
-no play between is ignored (one run, one line). Free skate, contests, two players, the horse game and replays are never recorded. `run.txt` says why a run was not.
-The quick start's speed runs and competitions are written by the kit itself when they finish (`Recorder::session`, with the remembered initials: there is no
-entry screen), and a speed run's own career run ends are not.
+no play between is ignored (one run, one line). Free skate, contests (their judged result is a competition line instead), two players, the horse game and replays are never recorded here. `run.txt` says why a run was not.
+The quick start's speed runs and competitions, and the career's own competitions, are written by the kit itself when they finish (`Recorder::session`, with the
+remembered initials: there is no entry screen), and a speed run's own career run ends are not.
 
 **Initials.** A run that placed is held until the entry screen's accept (status `0x2e`, a second hook before the place `0x0052bf34` is reset), so the line has the
 letters the player chose. If the entry is left another way (the place reset without an accept, the next run ending, the program ending: the window closed, Quit,
@@ -465,7 +471,7 @@ fewer runs do than against the game's random default names; those names stay bel
 **The High Scores page** (`app/main.cpp` `scores_page`, `View::Scores`; the header's gold "High Scores" button or `--page scores`) reads the file when it first opens and again when
 the game returns, and always opens on All. Three boards: Scores (career levels and single sessions together, by trick score; the mode is not shown), Speed Runs
 (by time, the fastest first; a second row chooses "All goals" or "100%", the two kept apart) and Competitions (by the judges' total, then the trick score; the
-medal and the best heat shown). A speed run's open-ended score and a competition's one-minute heats are not on Scores. On each board the level list shows All
+medal and the best heat shown; career contests and quick starts together, each level judged by one set of rules). A speed run's open-ended score and a competition's one-minute heats are not on Scores. On each board the level list shows All
 (the best run of each level, best first; clicking a row shows that level's table and sets the level list to it) or one level's best 20 (the 13 levels, and Custom
 park when the file has one), with a "Back to All" button beside the list. There is no list of recent runs. The runs of the session that just ended are marked "New". "Open Saves folder" opens `Saves\`; there is no delete: the
 file is plain text. The initials are a setting, on the Gameplay tab.

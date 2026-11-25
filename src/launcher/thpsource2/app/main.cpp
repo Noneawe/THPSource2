@@ -2789,7 +2789,7 @@ private:
         if (rows.empty()) {
             const char* empty = kind == sc::Board::Scores ? "No scores yet. Finish a single session or a career level to set one."
                                 : speed                   ? "No speed runs yet. Start a Goals Speed Run from the Quick Start page."
-                                                          : "No competitions yet. Start a Competition from the Quick Start page.";
+                                                          : "No competitions yet. Finish a career contest, or start a Competition from the Quick Start page.";
             ImGui::TextColored(kDim, "%s", none ? empty : "None on this level yet.");
         } else {
             const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
