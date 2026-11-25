@@ -691,12 +691,135 @@ uint32_t g_pack_count = 0;
 bool g_pack_scanned = false;
 uint64_t g_draw_ticks = 0; // time_draws: ticks inside video_draw
 uint64_t g_swap_ticks = 0; // time_draws: ticks inside SDL_GL_SwapWindow
+uint64_t g_present_ticks = 0; // time_draws: ticks inside video_present before the swap
+uint64_t g_ao_ticks = 0;      // time_draws: ticks inside the ambient occlusion passes
+// time_draws: the GPU's own clock (GL 3.3 timestamp queries) at the frame's start, at the present's start, just before the swap and around each occlusion pass. Each frame
+// has a slot of queries; a slot is read when it comes round again, kGpuSlots frames later, and only if the GPU has answered (never waited for: the game would stall on it).
+// Resolved apart from the GL list above: a driver without them still runs, with no GPU numbers.
+struct GpuQueryApi {
+    decltype(&::glGenQueries) gen;
+    decltype(&::glQueryCounter) counter;
+    decltype(&::glGetQueryObjectiv) get_iv;
+    decltype(&::glGetQueryObjectui64v) get_u64;
+};
+GpuQueryApi g_gpu_api = {0, 0, 0, 0};
+const int kGpuSlots = 4;
+const int kGpuAoPairs = 4;
+struct GpuSlot {
+    GLuint query[3 + 2 * kGpuAoPairs]; // 0 the frame's start, 1 the present's start, 2 before the swap, then the occlusion passes' start and end
+    int ao_pairs;
+    bool pending;                      // stamped, not read yet
+};
+GpuSlot g_gpu_slots[kGpuSlots];
+bool g_gpu_tried = false;
+bool g_gpu_ready = false;
+int g_gpu_slot = 0;
+bool g_gpu_open = false;               // the current frame's start is stamped
 uint64_t g_mip_ticks = 0;  // performance-counter ticks spent building mip chains (build_mips), all textures
 uint64_t g_pack_ticks = 0; // performance-counter ticks spent in pack_replace (the folder scan, hashing, decoding, uploading), all uploads
 const int32_t kPackMaxSide = 1024; // a larger picture is refused (a 256 x 256 texture at 4x)
 
 void set_error(const char *text) {
     OT_SDL(SDL_strlcpy)(g_error, text, sizeof(g_error));
+}
+
+// time_draws: the timestamp queries, made at the first frame that wants them
+bool gpu_timer_ready() {
+    if (!g_options.time_draws) {
+        return false;
+    }
+    if (!g_gpu_tried) {
+        g_gpu_tried = true;
+        g_gpu_api.gen = reinterpret_cast<decltype(g_gpu_api.gen)>(OT_SDL(SDL_GL_GetProcAddress)("glGenQueries"));
+        g_gpu_api.counter = reinterpret_cast<decltype(g_gpu_api.counter)>(OT_SDL(SDL_GL_GetProcAddress)("glQueryCounter"));
+        g_gpu_api.get_iv = reinterpret_cast<decltype(g_gpu_api.get_iv)>(OT_SDL(SDL_GL_GetProcAddress)("glGetQueryObjectiv"));
+        g_gpu_api.get_u64 = reinterpret_cast<decltype(g_gpu_api.get_u64)>(OT_SDL(SDL_GL_GetProcAddress)("glGetQueryObjectui64v"));
+        if (g_gpu_api.gen != 0 && g_gpu_api.counter != 0 && g_gpu_api.get_iv != 0 && g_gpu_api.get_u64 != 0) {
+            for (int slot = 0; slot < kGpuSlots; ++slot) {
+                g_gpu_api.gen(3 + 2 * kGpuAoPairs, g_gpu_slots[slot].query);
+                g_gpu_slots[slot].ao_pairs = 0;
+                g_gpu_slots[slot].pending = false;
+            }
+            g_gpu_ready = true;
+        }
+    }
+    return g_gpu_ready;
+}
+
+uint64_t gpu_query_value(GLuint query) {
+    GLuint64 value = 0;
+    g_gpu_api.get_u64(query, GL_QUERY_RESULT, &value);
+    return static_cast<uint64_t>(value);
+}
+
+// a slot stamped kGpuSlots frames ago: its times into the stats if the GPU has answered (its last stamp is the swap's; the earlier ones are answered before it)
+void gpu_collect(GpuSlot &slot) {
+    if (!slot.pending) {
+        return;
+    }
+    slot.pending = false;
+    GLint available = 0;
+    g_gpu_api.get_iv(slot.query[2], GL_QUERY_RESULT_AVAILABLE, &available);
+    if (!available) {
+        ++g_stats.gpu_dropped;
+        return;
+    }
+    const uint64_t start = gpu_query_value(slot.query[0]);
+    const uint64_t present = gpu_query_value(slot.query[1]);
+    const uint64_t end = gpu_query_value(slot.query[2]);
+    g_stats.gpu_us += end > start ? (end - start) / 1000u : 0u;
+    g_stats.gpu_present_us += end > present ? (end - present) / 1000u : 0u;
+    for (int pair = 0; pair < slot.ao_pairs; ++pair) {
+        const uint64_t from = gpu_query_value(slot.query[3 + 2 * pair]);
+        const uint64_t to = gpu_query_value(slot.query[4 + 2 * pair]);
+        g_stats.gpu_ao_us += to > from ? (to - from) / 1000u : 0u;
+    }
+    ++g_stats.gpu_frames;
+}
+
+// the stamps of a frame: its start (the first begin_frame after a present), the present's start, and the end before the swap
+void gpu_frame_start() {
+    if (g_gpu_open || !gpu_timer_ready()) {
+        return;
+    }
+    GpuSlot &slot = g_gpu_slots[g_gpu_slot];
+    gpu_collect(slot);
+    g_gpu_api.counter(slot.query[0], GL_TIMESTAMP);
+    slot.ao_pairs = 0;
+    g_gpu_open = true;
+}
+
+void gpu_present_start() {
+    if (g_gpu_open) {
+        g_gpu_api.counter(g_gpu_slots[g_gpu_slot].query[1], GL_TIMESTAMP);
+    }
+}
+
+void gpu_frame_end() {
+    if (!g_gpu_open) {
+        return;
+    }
+    GpuSlot &slot = g_gpu_slots[g_gpu_slot];
+    g_gpu_api.counter(slot.query[2], GL_TIMESTAMP);
+    slot.pending = true;
+    g_gpu_open = false;
+    g_gpu_slot = (g_gpu_slot + 1) % kGpuSlots;
+}
+
+// an occlusion pass's start (true: its end is to be stamped too) and end
+bool gpu_ao_start() {
+    GpuSlot &slot = g_gpu_slots[g_gpu_slot];
+    if (!g_gpu_open || slot.ao_pairs >= kGpuAoPairs) {
+        return false;
+    }
+    g_gpu_api.counter(slot.query[3 + 2 * slot.ao_pairs], GL_TIMESTAMP);
+    return true;
+}
+
+void gpu_ao_end() {
+    GpuSlot &slot = g_gpu_slots[g_gpu_slot];
+    g_gpu_api.counter(slot.query[4 + 2 * slot.ao_pairs], GL_TIMESTAMP);
+    ++slot.ao_pairs;
 }
 
 bool load_gl() {
@@ -1478,6 +1601,8 @@ void ao_apply() {
     if (!g_ao_ready) {
         return;
     }
+    const uint64_t timed_from = g_options.time_draws ? OT_SDL(SDL_GetPerformanceCounter)() : 0;
+    const bool gpu_timed = g_options.time_draws && gpu_ao_start();
     const int32_t saved[4] = {g_scissor[0], g_scissor[1], g_scissor[2], g_scissor[3]};
     const int32_t half_width = (g_target_width + 1) / 2;
     const int32_t half_height = (g_target_height + 1) / 2;
@@ -1541,6 +1666,13 @@ void ao_apply() {
     scissor_mode(saved[0], saved[1], saved[2], saved[3]);
     ++g_stats.ao_passes;
     g_ao_after_pass = true;
+    if (gpu_timed) {
+        gpu_ao_end();
+    }
+    if (g_options.time_draws) {
+        g_ao_ticks += OT_SDL(SDL_GetPerformanceCounter)() - timed_from;
+        g_stats.ao_us = g_ao_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
+    }
 }
 
 int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
@@ -1612,6 +1744,12 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
     g_mip_ticks = 0;
     g_draw_ticks = 0;
     g_swap_ticks = 0;
+    g_present_ticks = 0;
+    g_ao_ticks = 0;
+    g_gpu_tried = false;   // a new context: the queries are made again at the first frame
+    g_gpu_ready = false;
+    g_gpu_open = false;
+    g_gpu_slot = 0;
     g_samplers_made = false;
     g_sampler_bound = false;
     g_anisotropy_checked = false;
@@ -2262,6 +2400,7 @@ void OT_HAL_CALL video_begin_frame(void) {
     gl.glBindFramebuffer(GL_FRAMEBUFFER, g_framebuffer);
     ++g_stats.frames;
     g_ao_after_pass = false;
+    gpu_frame_start();
 }
 
 void OT_HAL_CALL video_clear(uint32_t flags, uint32_t color, float depth, const OtHalRect *area) {
@@ -2442,6 +2581,10 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
     const int sky = (cls == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f && g_atmo_look.projection[0] > 0.0f) ? 1 : 0;
     gl.glUniform1i(g_atmo_lamps, lamps);
     gl.glUniform1i(g_atmo_sky_on, sky);
+    g_stats.atmo_lamp_draws += lamps > 0 ? 1u : 0u;
+    g_stats.atmo_sky_draws += sky != 0 ? 1u : 0u;
+    g_stats.lamps = static_cast<uint32_t>(g_lamp_count);
+    g_stats.lamps_shown = static_cast<uint32_t>(g_lamps_shown);
     if (lamps > 0 || sky) {
         const int32_t target_w = g_target_width != 0 ? g_target_width : g_mode.width;
         const int32_t target_h = g_target_height != 0 ? g_target_height : g_mode.height;
@@ -2676,6 +2819,7 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
         if (texture.indices != 0 && texture.palette < kMaxPalettes &&
             g_palettes[texture.palette].version != texture.palette_version) {
             upload_indexed(texture);
+            ++g_stats.indexed_uploads;
         }
         if (texture.replaced || (g_options.texture_pack_log && texture.hashed)) {
             // a 2D draw (every reciprocal depth exactly 1) that uses a picture from the pack: the HUD and the menus are meant to stay original, so the stats line counts these
@@ -2798,9 +2942,12 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
         }
         gl.glUseProgram(g_atmo_program);
         set_atmosphere_uniforms(state, mode, coverage);
+        ++g_stats.atmo_draws;
+        g_stats.program_switches += 2;   // to the atmosphere's program and back after the draw
         if (g_lit_watch && ((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE &&
             state->texture < kMaxTextures && g_textures[state->texture].lit) {
             lit_harvest(g_textures[state->texture], topology, vertices, count);
+            ++g_stats.lit_harvests;
         }
     }
     gl.glDrawArrays(gl_topology(topology), 0, static_cast<GLsizei>(count));
@@ -2889,6 +3036,7 @@ void OT_HAL_CALL video_present(void) {
     if (window == 0) {
         return;
     }
+    const uint64_t present_from = g_options.time_draws ? OT_SDL(SDL_GetPerformanceCounter)() : 0;
     if (!OT_SDL(SDL_GetWindowSizeInPixels)(window, &width, &height)) {
         OT_SDL(SDL_GetWindowSize)(window, &width, &height);
     }
@@ -2899,6 +3047,9 @@ void OT_HAL_CALL video_present(void) {
     int shown_height = 0;
     shown_rectangle(width, height, &left, &bottom, &shown_width, &shown_height);
     ao_apply(); // a frame with no 2D layer after the world (the HUD hidden)
+    if (!g_capturing) {
+        gpu_present_start();
+    }
     // alpha-to-coverage is left on when the frame's last draw was a cut-out (a frame with no 2D layer after the world, e.g. the HUD hidden): the present's own draw
     // (downsample, sharp) would take its alpha as coverage and draw nothing, a black window
     if (g_coverage_state == 1) {
@@ -3030,7 +3181,10 @@ void OT_HAL_CALL video_present(void) {
         return;
     }
     if (g_options.time_draws) {
+        gpu_frame_end();
         const uint64_t start = OT_SDL(SDL_GetPerformanceCounter)();
+        g_present_ticks += start - present_from;
+        g_stats.present_us = g_present_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
         OT_SDL(SDL_GL_SwapWindow)(window);
         g_swap_ticks += OT_SDL(SDL_GetPerformanceCounter)() - start;
         g_stats.swap_us = g_swap_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();

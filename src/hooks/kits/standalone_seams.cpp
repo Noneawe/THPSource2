@@ -60,9 +60,16 @@ std::uint64_t now_micros() { return platform_realtime() ? wall_micros() : g_cloc
 // Realtime with a frame rate set: wait until the wall clock reaches `deadline` (microseconds of wall_micros). A high-resolution waitable timer to 1 ms before it (about 0.5 ms
 // accurate), then a yield to it; measured 0 to 1 us late. CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (0x2) is Windows 10 1803: without it, Sleep(1) while more than 4 ms remain, then
 // the yield.
+std::uint64_t g_limiter_wait_micros = 0;   // the time spent in wait_until, in all (ot_standalone_limiter_wait_us: the FPS log's frame split)
+
 void wait_until(std::uint64_t deadline) {
     static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x2, TIMER_ALL_ACCESS);
-    for (std::uint64_t at = wall_micros(); at < deadline; at = wall_micros()) {
+    const std::uint64_t began = wall_micros();
+    struct Count {
+        std::uint64_t began;
+        ~Count() { g_limiter_wait_micros += wall_micros() - began; }
+    } count{began};
+    for (std::uint64_t at = began; at < deadline; at = wall_micros()) {
         if (deadline - at > 1500 && timer != nullptr) {
             LARGE_INTEGER due;
             due.QuadPart = -static_cast<LONGLONG>((deadline - at - 1000) * 10);   // 100 ns units, relative
@@ -592,6 +599,9 @@ bool call_seam(std::uint32_t address, const std::vector<std::uint32_t>& args, co
 }
 
 }  // namespace opentony::kitdll
+
+// The microseconds the frame limiter has waited (wait_until), in all: the video DLL's FPS log takes it out of the game's own time
+extern "C" __declspec(dllexport) std::uint64_t __cdecl ot_standalone_limiter_wait_us() { return opentony::kitdll::g_limiter_wait_micros; }
 
 // 7c: write `size` bytes from `base` to `path` after the `tick`-th Game_FrameTick (its timer delivery included), then end the process: the standalone's memory image,
 // for the comparison with the session probe's at the same delivery (tony/standalone_frame.py)
