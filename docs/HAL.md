@@ -429,7 +429,7 @@ preferred backend, OpenGL 3.3 the fallback.
     duration of its Lock (`ot_ddraw_primary_suppress_refresh`) so it still
     sees Bink's write, not the backend's frame.
   - *Not yet*: the software renderer (permanent, see
-    `docs/phases/PHASE_3_SUMMARY.md` Housekeeping item 5).
+    `docs/Original Decomp Plans [complete].md/PHASE_3_SUMMARY.md` Housekeeping item 5).
 - **The standalone's draw path** (milestone 7c, `PHASE_5_SUMMARY.md` "7c result").
   A program with no retail image has no hook adapter to walk the ordering
   table, so `src/runtime/draw_kit.*` (`DrawKit`) is the same walk on the

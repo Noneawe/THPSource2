@@ -5,7 +5,7 @@
 Read `docs/WORKING.md` at the start of every session: how a session runs, which doc a task needs (`docs/working/FEATURES.md` for
 launcher, graphics, sound, options and mods; `docs/working/RECONSTRUCTION.md` for ported functions), gates, shipping to the test install,
 and committing. Then read `AGENTS.local.md` if it exists (untracked, per machine): where this machine keeps the person's plans and project
-log, the test install, and any local rules. A prompt like "do milestone W2 of weather.md" means `post_phase_5\weather.md` in that plans
+log, the test install, and any local rules. A prompt like "do milestone W2 of weather.md" means `plans\weather.md` in that plans
 folder, that milestone only. Reusable helper scripts are in `scripts/play/` (index in its README).
 
 Commands from the Windows tools into WSL: put anything with `$`, quotes, loops, pipes or heredocs in a script file and run

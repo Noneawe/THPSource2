@@ -3,7 +3,7 @@
 For changes to `src/runtime/` ports and their fixtures, a standalone `FATAL` that names an unported function, and a recorded scenario that no
 longer matches retail. Read `docs/WORKING.md` and `docs/SLICE_WORKFLOW.md` first (`match/`, `re/`, `src/` rules). Script paths below are
 relative to `scripts/play/` unless they start with `build/` (outputs) or name a tracked file. Phase 4's long record of reverse-engineering gotchas is
-`phases\PHASE_4_SUMMARY.md` in the plans folder (`AGENTS.local.md`) "Lessons and gotchas": open it only for a probe problem not covered here.
+`Original Decomp Plans [complete].md\PHASE_4_SUMMARY.md` in the plans folder (`AGENTS.local.md`) "Lessons and gotchas": open it only for a probe problem not covered here.
 
 ## Playbook A: a scenario diverges
 

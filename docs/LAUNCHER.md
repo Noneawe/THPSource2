@@ -159,7 +159,7 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
 
 - **Camera stick.** The stick that does not move the skater swings the camera round the skater (left and right, up and down) and springs back when let go; the
   skater's controls do not change. With the movement stick on the right, the left stick looks; with the left or none, the right one. The look stands down where the
-  game owns the camera (end-of-run swing, replays, level intros, bails). Plan and facts: THPS2 `docs/post_phase_5/camera.md`.
+  game owns the camera (end-of-run swing, replays, level intros, bails). Plan and facts: THPS2 `docs/plans/camera.md`.
 
 - **The picture's shape.** The game's screen words (`0x029da394` / `0x029da398`) are 640 x 480. For a wider picture the program raises the width
   (`ot_standalone_set_display`; 16:9 = 854 x 480) before the boot, and the game's own projection does the rest: `M3dInit_SetResolution`
@@ -355,7 +355,7 @@ career's records are never written in a quick start (the save lock above), so no
 
 ## Upscaled textures
 
-Plan: `docs/post_phase_5/textureupscale.md` (THPS2 docs). The game draws a larger picture for a texture whose key (a hash of its texels) has a PNG in
+Plan: `docs/plans/textureupscale.md` (THPS2 docs). The game draws a larger picture for a texture whose key (a hash of its texels) has a PNG in
 `OT_TEXTURE_PACK` (the GL backend, `sdl_video_gl.cpp`). The launcher makes that set from the dump, by each key's class in the class table (`world` or `2d`):
 
     THPSource2.exe --upscale-textures [--model3d NAME] [--model2d NAME] [--scale 2|4] [--alpha model|bicubic] [--keys FILE]
@@ -407,7 +407,7 @@ launcher's own environment (the test `.cmd` files of T2 to T4.5) still wins over
 
 ## True-colour textures
 
-Plan: `docs/post_phase_5/graphics2[complete].md`, G5. The PC port's level textures (`newtex\`, 1,458 files) and some skater parts (`newbmp\`) are 24-bit bitmaps, but `TextureKit`
+Plan: `docs/plans/graphics2[complete].md`, G5. The PC port's level textures (`newtex\`, 1,458 files) and some skater parts (`newbmp\`) are 24-bit bitmaps, but `TextureKit`
 (`upload_rgb_pixels`, 0x004d9310) writes them into a 16-bit 1555 surface, five bits a channel, and the backend stores that as it is. `core/true_colour.{hpp,cpp}` reads each
 24-bit bitmap of `Data\Unpacked\data\newtex` and `\newbmp` (up to 256 a side, bottom row first, the key colour R > 0xf7, G = 0, B > 0xf7 written as black with alpha 0), builds the
 1555 surface the game builds, takes its key (`src/hal/texture_key_hash.h`: the same hash the dump and the pack use) and writes the bitmap's own 8-bit texels as
@@ -427,7 +427,7 @@ visible as mottling in smooth concrete and sky when the contrast is stretched.
 
 ## Scores
 
-Plan: `docs/post_phase_5/highscores.md` (THPS2 docs). The game keeps its score tables in the save image, so without a loaded save they are lost. The score file
+Plan: `docs/plans/highscores.md` (THPS2 docs). The game keeps its score tables in the save image, so without a loaded save they are lost. The score file
 keeps every finished run instead, with no save: `<install>\Saves\highscores.tsv`, UTF-8, tab separated, one line a run, appended by the game the moment a run
 ends and never rewritten. The format, the writer and the reader are one header, `src/launcher/scores.hpp` (standard library only: the launcher and the game's DLL
 include it):

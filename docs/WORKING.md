@@ -6,7 +6,7 @@ machine) names it, the test install and any local rules. Read this file whole; r
 
 ## 1. Start of a session
 
-1. The plan the prompt names (a feature plan in `post_phase_5\NAME.md` of the plans folder; play-mode fixes: `phases\PHASE_6_SUMMARY.md`).
+1. The plan the prompt names (a feature plan in `plans\NAME.md` of the plans folder; play-mode fixes: `plans\OPEN_ITEMS.md`).
    Read its status, the one milestone asked for, and its Constraints and Standing facts. Do not read the milestone log or `[complete]` plans unless
    the milestone points there.
 2. The section for the kind of work:
@@ -68,7 +68,7 @@ i5-12600 (12 threads), 15 GB in WSL. pytest runs `-n auto`; builds and ctest tak
    `build/gates/status.txt` for `exit [1-9]`, `aborted`, `DONE` (the `fault-*` controls print `exit 1` by design; the parent step counts).
    - Known flakes: `could not translate path for Wine`, `timed out waiting for Xvfb display metadata`, `no session.done` over a run of `session/`
      steps, a `fault-*` control: rerun with `--only PREFIX`.
-   - `gates full` in one go has stopped at `smoke/session` since 11-17 (open item in `PHASE_6_SUMMARY.md`): run the two lanes apart,
+   - `gates full` in one go has stopped at `smoke/session` since 11-17 (open item in `OPEN_ITEMS.md`): run the two lanes apart,
      `gates full --only smoke session standalone parity` and `gates full --only native-build ctest verify-all pytest selftest replay32 hooks-build-64`.
    - Orphaned Wine `services.exe` from an earlier run can fail `smoke/session` repeatedly: kill them by PID, rerun.
 3. Before committing matching work: `tony verify --all` and `pytest -q` (`AGENTS.md`).
@@ -80,8 +80,9 @@ i5-12600 (12 threads), 15 GB in WSL. pytest runs `-n auto`; builds and ctest tak
    `bash tony.sh release install --to <test install>` (the path is in `AGENTS.local.md`). The launcher must be closed (it holds `Build\SDL3.dll`; an install
    with it open stops half-way). Install replaces `Build\`, `Licenses\`, the launcher and `README.md` and never touches `Config`, `Data`, `Saves`,
    `Mods`, `Screenshots`, `Logs`; an emptied folder is made whole with `--game-files <folder with THawk2.exe, ALL.PKR, Music, med/Movies>`.
-5. **Write it down:** the plan's status (replace, do not append), new Standing facts, one short line in the log (a feature plan's own
-   Milestone log; play-mode fixes: `phases\PHASE_6_LOG.md` in the plans folder): what changed, the checks with their counts, what the person should look at in play.
+5. **Write it down:** the plan's status (replace, do not append) and new Standing facts. For a feature plan, one short line in its own Milestone log.
+   Play-mode fixes get no log line: the commit message carries what changed, the checks with their counts and what the person should look at in play
+   (`Original Decomp Plans [complete].md\PHASE_6_LOG[complete].md` is a frozen archive). `plans\OPEN_ITEMS.md` holds open items only: add a line for an unfinished bug or ask, delete it when fixed.
    A trap that generalises goes in the `docs/working/` section it belongs to. Say "waiting for the person's play" when only they can confirm it.
 6. **Commit unasked** at the end of every session and at any stopping point: this repository, and the plans folder when its docs changed. Stage
    files by name; `tony.sh` (mode only), `.claude/`, `AGENTS.local.md` and the fixtures stay out. No force-push, no skipped hooks.
