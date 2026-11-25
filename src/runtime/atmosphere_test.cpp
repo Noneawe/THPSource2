@@ -117,7 +117,7 @@ int main() {
         const auto night_bodies = atmo::sky_bodies(23.5f, 6);
         CHECK(noon_bodies.sun_elevation > 55.0f && noon_bodies.night == 0.0f);
         CHECK(std::fabs(set_bodies.sun_elevation) < 1e-3f && set_bodies.sun[0] > 0.99f);
-        CHECK(night_bodies.sun_elevation < -30.0f && night_bodies.night > 0.99f && night_bodies.moon_elevation > 30.0f);
+        CHECK(night_bodies.sun_elevation < -30.0f && night_bodies.night > 0.99f && night_bodies.moon_elevation > 25.0f);
         for (int k = 0; k < 3; ++k) {
             CHECK(std::fabs(night_bodies.moon[k] + 0.0f) <= 1.0f);
         }

@@ -509,7 +509,7 @@ SkyBodies sky_bodies(float hour, int level) {
     const float base = sun_heading(level);
     const float heading = base + (h <= 19.5f ? 10.0f * (h - 19.5f) : 22.0f * (h - 19.5f)) * kDeg;
     const Vec3 sun = direction(elevation, heading);
-    const float moon_elevation = -0.95f * elevation;
+    const float moon_elevation = -0.5f * elevation;   // at most 31 degrees: the skate camera hardly ever frames the sky higher
     const Vec3 moon = direction(moon_elevation, heading + kPi);
     out.sun[0] = sun.x;
     out.sun[1] = sun.y;
@@ -600,7 +600,7 @@ void build_sky(const State& st, int level, const SkyView& view, double seconds, 
     const float moon_alpha = smooth_between(0.0f, 10.0f, -e) * smooth_between(-3.0f, 1.0f, bodies.moon_elevation);
     if (moon_alpha > 0.0f) {
         const float phase = st.moon_full ? 0.5f : moon_phase(now);
-        const float radius = 3.0f;
+        const float radius = 3.6f;
         const Vec3 helper = {0.0f, -1.0f, 0.0f};
         const Vec3 right = normalise(cross(helper, moon));   // the sky's right as seen from the ground, facing the moon
         const Vec3 up = cross(moon, right);
