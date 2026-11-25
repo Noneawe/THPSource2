@@ -87,6 +87,16 @@ int main() {
     CHECK(((ny_noon.clear >> 16) & 0xff) > 0x30 && (ny_noon.clear & 0xff) > 0xa0);
     CHECK(ny_noon.look.fog[3] == 0.0f);   // the level's own haze is the night's: never more fog than the level has, and noon has none
 
+    // a level whose art already shows the hour is not darkened twice: New York at night is its own picture (within a colour step), a few hours either way takes part of the curve
+    const auto ny_night = atmo::evaluate(night, 3, 0x00000919, 0x00000919, 0.5f);
+    CHECK(ny_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 0.97f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] > 0.97f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] < 1.03f);
+    CHECK(ny_night.clear == 0x00000919u && ny_night.look.fog[3] < 0.02f);
+    atmo::State ny_evening;
+    ny_evening.on = true;
+    ny_evening.hour = 20.5f;   // three hours before New York's 23
+    const auto ny_dusk = atmo::evaluate(ny_evening, 3, 0x00000919, 0x00000919, 0.5f);
+    CHECK(ny_dusk.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] < 0.95f && ny_dusk.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0]);
+
     // the hour wraps: 23.5 and 2.0 are the same night, 0 is between
     atmo::State small_hours;
     small_hours.on = true;

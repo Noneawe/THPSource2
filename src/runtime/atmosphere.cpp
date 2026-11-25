@@ -240,8 +240,10 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
     const LevelInfo info = level_info(level);
     const Key target = at_hour(st.hour);
     const Key own = at_hour(info.own_hour);
-    // how much of the curve a level takes: an indoor one shows half of it
-    const float strength = info.indoor ? 0.5f : 1.0f;
+    // how much of the curve a level takes: an indoor one shows half of it, and a level whose art already shows the hour (New York is night, Venice Beach golden hour) takes
+    // less of it the nearer the hour is to its own, or its night would be darkened twice: nothing within the hour, the whole of it from four hours away
+    const float already = smooth(hour_distance(st.hour, info.own_hour) / 4.0f);
+    const float strength = (info.indoor ? 0.5f : 1.0f) * already;
     const auto absolute = [strength](float v) { return lerp(1.0f, v, strength); };
     const auto relative = [strength](float a, float b, float lo, float hi) { return lerp(1.0f, clampf(a / b, lo, hi), strength); };
     // The world's light is absolute: every level's painted vertex colours are a neutral mid grey whatever hour its art shows (W1), so the hour is in the textures, the sky and

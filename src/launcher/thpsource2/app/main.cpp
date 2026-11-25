@@ -2902,7 +2902,7 @@ private:
         trick_set_row();
         // Experimental (the weather plan, W2): drawn by the game's own program over the level, only for the buttons below; PLAY, Career and the rest never get it
         section("Experimental");
-        combo_row("Time of day", "The level lit for another time of day: its light, sky and haze. Default is the game as it is. New York is already night, Venice Beach already golden hour. Keys [ and ] move the hour while playing.", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size());
+        combo_row("Time of day", "The level lit for another time of day: its light, sky and haze. Default is the game as it is. A level whose art is already that time (New York at night, Venice Beach at sunset) changes less. Keys [ and ] move the hour while playing.", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size());
         row("Weather", "Only a clear sky is drawn so far; rain, snow and the rest come next.");
         if (ImGui::BeginCombo("##weather", kWeatherNames[static_cast<std::size_t>(settings.weather)])) {
             for (std::size_t k = 0; k < kWeatherNames.size(); ++k) {

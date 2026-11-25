@@ -123,7 +123,7 @@ struct Settings {
     int quick_look = 0;            // the skater's style: 0 A, 1 B, 2 C, 3 D (a skater without it keeps the style it has)
     bool max_stats = false;        // quick start only: every skater's stats at 10
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
-    int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then dawn & morning, midday, golden hour & sunset, night
+    int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night
     int weather = 0;               // kWeatherNames: 0 clear (the others are not drawn yet: the page greys them)
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set

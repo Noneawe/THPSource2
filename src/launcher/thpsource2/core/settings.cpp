@@ -89,7 +89,7 @@ const std::array<const char*, 3> kAmbientOcclusionOptions = {"Off", "Low", "High
 const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
-const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Dawn & morning", "Midday", "Golden hour & sunset", "Night"};
+const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night"};
 const std::array<const char*, 6> kWeatherNames = {"Clear", "Overcast", "Mist", "Rain", "Storm", "Snow"};
 float time_of_day_hour(int time_of_day) {
     static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
