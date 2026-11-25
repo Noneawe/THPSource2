@@ -159,7 +159,7 @@ const char *kAtmosphereFragmentShader =
     "uniform vec4 u_lit;\n"      // this draw's lit texture (W4): lights on (this texture's own), lights off, gain, kind (0 none, 1 a lit texture, 2 a blended one)
     "uniform vec4 u_view_pos;\n" // the camera in the world
     "uniform vec4 u_view_inv[3];\n" // the inverse of the view matrix, a row each
-    "uniform vec4 u_proj;\n"     // focal, cx, cy
+    "uniform vec4 u_proj;\n"     // focal, cx, cy, the sky models' y stretch (0: none)
     "uniform vec4 u_screen;\n"   // the game's picture size, the render target's size
     "uniform int u_lamps;\n"     // lamps lighting what is near them (0: none)
     "uniform float u_lamp_gain;\n" // how much of it this draw takes (the skater a little less than the world)
@@ -225,9 +225,13 @@ const char *kAtmosphereFragmentShader =
     "        vec2 px = vec2(gl_FragCoord.x / u_screen.z * u_screen.x, (1.0 - gl_FragCoord.y / u_screen.w) * u_screen.y) - vec2(0.5);\n"
     "        vec3 v = vec3(px.x - u_proj.y, px.y - u_proj.z, u_proj.x);\n"
     "        vec3 d = normalize(vec3(dot(u_view_inv[0].xyz, v), dot(u_view_inv[1].xyz, v), dot(u_view_inv[2].xyz, v)));\n"
-    "        float sn = clamp(-d.y, -1.0, 1.0);\n"
-    "        float e = asin(sn);\n"
-    "        float f = (atan(d.z, d.x) + 3.14159265) / 6.2831853 * 128.0 - 0.5;\n"
+    "        float e = asin(clamp(-d.y, -1.0, 1.0));\n"
+    // the direction of the model the pixel shows: the game stretched the sky models' y in the camera before the projection, so their band sits higher or lower on the
+    // screen with the camera's pitch; undone, the band's edges are where they were learned at any pitch
+    "        vec3 vm = vec3(v.x, v.y / (u_proj.w > 0.0 ? u_proj.w : 1.0), v.z);\n"
+    "        vec3 m = normalize(vec3(dot(u_view_inv[0].xyz, vm), dot(u_view_inv[1].xyz, vm), dot(u_view_inv[2].xyz, vm)));\n"
+    "        float sn = clamp(-m.y, -1.0, 1.0);\n"
+    "        float f = (atan(m.z, m.x) + 3.14159265) / 6.2831853 * 128.0 - 0.5;\n"
     "        float fl = floor(f);\n"
     "        int i0 = int(mod(fl, 128.0));\n"
     "        int i1 = int(mod(fl + 1.0, 128.0));\n"
@@ -2443,7 +2447,7 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
         const int32_t target_h = g_target_height != 0 ? g_target_height : g_mode.height;
         gl.glUniform4f(g_atmo_view_pos, g_atmo_look.view_pos[0], g_atmo_look.view_pos[1], g_atmo_look.view_pos[2], 0.0f);
         gl.glUniform4fv(g_atmo_view_inv, 3, &g_atmo_look.view_inv[0][0]);
-        gl.glUniform4f(g_atmo_proj, g_atmo_look.projection[0], g_atmo_look.projection[1], g_atmo_look.projection[2], 0.0f);
+        gl.glUniform4f(g_atmo_proj, g_atmo_look.projection[0], g_atmo_look.projection[1], g_atmo_look.projection[2], g_atmo_look.projection[3]);
         gl.glUniform4f(g_atmo_screen, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), static_cast<float>(target_w), static_cast<float>(target_h));
     }
     if (sky) {
@@ -2483,10 +2487,11 @@ void set_atmosphere_uniforms(const OtHalDrawState *state, int mode, bool coverag
     }
 }
 
-// The band of the sky models (W3 follow-up): points across each triangle of a sky draw, each turned into its view ray (R^-1 (x - cx, y - cy, f)), widen the lowest and highest
-// elevation of the bin of its azimuth. A point on the triangle's screen image is on the triangle, so the samples are the triangle's own directions.
+// The band of the sky models (W3 follow-up): a point of a sky draw turned into the direction of the model it shows (R^-1 (x - cx, (y - cy) / stretch, f): the game stretched
+// the models' camera y before the projection) widens the lowest and highest elevation of the bin of its azimuth. Those directions do not move with the camera's pitch.
 void sky_band_point(float x, float y) {
-    const float vx = x - g_atmo_look.projection[1], vy = y - g_atmo_look.projection[2], vz = g_atmo_look.projection[0];
+    const float stretch = g_atmo_look.projection[3] > 0.0f ? g_atmo_look.projection[3] : 1.0f;   // the sky models' y stretch, undone: the model's own direction
+    const float vx = x - g_atmo_look.projection[1], vy = (y - g_atmo_look.projection[2]) / stretch, vz = g_atmo_look.projection[0];
     float d[3];
     for (int row = 0; row < 3; ++row) {
         d[row] = g_atmo_look.view_inv[row][0] * vx + g_atmo_look.view_inv[row][1] * vy + g_atmo_look.view_inv[row][2] * vz;
@@ -2507,7 +2512,7 @@ void sky_band_point(float x, float y) {
 }
 
 // The band of the sky models (W3 follow-up): points along the edges of each triangle of a sky draw (about 4 pixels apart: the highest and lowest direction of a triangle within
-// a slice of azimuth are on its edges), each turned into its view ray R^-1 (x - cx, y - cy, f), widen the lowest and highest elevation of the bin of its azimuth.
+// a slice of azimuth are on its edges), each turned into the model's direction R^-1 (x - cx, (y - cy) / stretch, f), widen the lowest and highest elevation of the bin of its azimuth.
 void sky_band_add(uint32_t topology, const OtHalVertex *vertices, uint32_t count) {
     if ((topology != OT_HAL_TRIANGLE_FAN && topology != OT_HAL_TRIANGLES) || count < 3) {
         return;

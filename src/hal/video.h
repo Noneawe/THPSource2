@@ -116,8 +116,10 @@ typedef struct OtHalAtmosphere {
     /* W4, night lights. `lit`: {on, off dimming, gain, lamp strength}. A texture on the lit list (the program's own list: sdl_video_gl.cpp) has its bright texels left out of the
      * grade, by `on` (1 at the level's own hour, so Default is the art as it is; each texture comes on a little earlier or later than the rest); with `off dimming` they are
      * dimmed when the lights are off (a car's headlights by day), and `gain` adds to them. Lamp strength is how much light the level's lit faces throw on what is near them
-     * (0: none). `view_pos` (the camera, world units), `view_inv` (the inverse of the view matrix, one row each) and `projection` ({focal, cx, cy, 0}) give a pixel its place in the
-     * world (weather.md, W1: world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw, f / rhw)); `level` is the game's number, or -1 when the scene has none. */
+     * (0: none). `view_pos` (the camera, world units), `view_inv` (the inverse of the view matrix, one row each) and `projection` ({focal, cx, cy, sky y stretch}) give a pixel its place in the
+     * world (weather.md, W1: world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw, f / rhw)); `level` is the game's number, or -1 when the scene has none. The sky models are
+     * stretched by the fourth word in the camera's y before their projection (1.15 in retail; 0 or 1: none): the direction of the model a pixel shows is R^-1 (x - cx, (y - cy) /
+     * stretch, f). */
     float lit[4];
     float view_pos[4];
     float view_inv[3][4];

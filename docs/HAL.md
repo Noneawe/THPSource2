@@ -473,9 +473,16 @@ preferred backend, OpenGL 3.3 the fallback.
   `backdrop_colour`). On a level whose no-fog draws are only sky models (`sky_horizon[3]`:
   School II, Marseille, New York, Venice, Downhill Jam; not Philadelphia or Chopper Drop,
   whose no-fog draws include distant buildings), the backend learns the band the sky
-  models cover: points about 4 px apart along each sky triangle's edges, turned into view
-  rays, widen the lowest and highest sine of elevation in 128 bins of azimuth, kept for
-  the level (`sky_band_add`). The program then turns those draws' light and texels grey
+  models cover: points about 4 px apart along each sky triangle's edges, turned into the
+  direction of the model they show, widen the lowest and highest sine of elevation in 128
+  bins of azimuth, kept for the level (`sky_band_add`). The game stretches the sky models'
+  camera-space y by 1.15 (`0x00549d60`, render state bit 0x10) before the projection, so
+  their band sits higher or lower on the screen with the camera's pitch; the host hands
+  the stretch over in `projection[3]` and the backend (learning and fading alike) undoes
+  it, `R^-1 (x - cx, (y - cy) / stretch, f)`. Without that the edges learned at one pitch
+  were wrong at another and the band showed a hard line as the camera tilted (or was
+  faded away whole). The sky models have no translation (the camera is their centre), so
+  the learned band holds anywhere in the level. The program then turns those draws' light and texels grey
   by `sky_zenith[3]` before the hour's tint, and fades them into the same gradient near
   the band's edges (interpolated between bins), so the band has no hard line against the
   sky behind it.

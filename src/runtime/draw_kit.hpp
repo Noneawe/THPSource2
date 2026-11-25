@@ -63,6 +63,7 @@ constexpr std::uint32_t kUnitScale = 0x00518d70;         // RenderProjectionUnit
 constexpr std::uint32_t kVideoFogYonScale = 0x005485a0;   // float
 constexpr std::uint32_t kCurrentLevel = 0x0056a898;       // the level in play (0 Hangar .. 12 Warehouse); set at once by a quick start, so it says nothing alone
 constexpr std::uint32_t kViewRecord = 0x005620e0;         // the view record (a pointer): its position at +4, its matrix, nine shorts, at +0x74
+constexpr std::uint32_t kBackgroundYScale = 0x00549d60;   // float (1.15): the sky models' camera-space y is multiplied by it before the projection (render_model.cpp, state bit 0x10)
 constexpr std::uint32_t kPausedWord = 0x00561c04;         // 1 in the pause menu
 constexpr std::uint32_t kSkaterCamera = 0x0056a960;       // the skater camera's record: 0 while a level loads and in the shells, a pointer in play
 constexpr std::uint32_t kTextureMode = 0x006a6964;        // D3DTextureMode

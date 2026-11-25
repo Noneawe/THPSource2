@@ -228,6 +228,11 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
                                    static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)))};
         if (!atmosphere::fill_view(scene.look, position, seen.rot, seen.focal, seen.cx, seen.cy)) {
             scene.look.lit[3] = 0.0f;   // no way to place a pixel: no lamp light (the lit textures still come on)
+        } else {
+            // the sky models are stretched in the camera's y before the projection: the video undoes it to find the direction of the model a pixel shows, which then does not
+            // move with the camera's pitch (their band's edges are learned and faded by it)
+            const float stretch = f32(kBackgroundYScale);
+            scene.look.projection[3] = stretch > 0.0f && stretch < 16.0f ? stretch : 1.0f;
         }
     } else {
         scene.look.lit[3] = 0.0f;
