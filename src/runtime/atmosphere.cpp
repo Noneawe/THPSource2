@@ -28,14 +28,14 @@ struct Key {
 
 constexpr Key kKeys[] = {
     //  hour   world gain              gam  sat   sky gain               gam  sat   sky colour              fog colour               haze
-    {5.5f,  {0.80f, 0.76f, 0.88f}, 1.15f, 0.90f, {0.92f, 0.78f, 0.88f}, 1.10f, 0.90f, {0.74f, 0.52f, 0.55f}, {0.72f, 0.56f, 0.60f}, 0.35f},   // dawn
+    {5.5f,  {0.80f, 0.76f, 0.88f}, 1.15f, 0.90f, {0.80f, 0.68f, 0.78f}, 1.10f, 0.90f, {0.74f, 0.52f, 0.55f}, {0.72f, 0.56f, 0.60f}, 0.35f},   // dawn
     {8.5f,  {1.03f, 1.00f, 0.94f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.58f, 0.74f, 0.92f}, {0.70f, 0.80f, 0.88f}, 0.15f},   // morning
     {12.5f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.52f, 0.72f, 0.96f}, {0.76f, 0.85f, 0.92f}, 0.00f},   // noon
-    {17.5f, {1.10f, 0.97f, 0.80f}, 1.00f, 1.10f, {1.10f, 0.96f, 0.80f}, 1.00f, 1.05f, {0.84f, 0.72f, 0.56f}, {0.88f, 0.76f, 0.60f}, 0.20f},   // golden hour
-    {19.5f, {1.06f, 0.82f, 0.68f}, 1.08f, 1.05f, {1.15f, 0.78f, 0.60f}, 1.10f, 1.10f, {0.92f, 0.46f, 0.28f}, {0.86f, 0.46f, 0.34f}, 0.30f},   // sunset
-    {20.7f, {0.64f, 0.56f, 0.78f}, 1.30f, 0.90f, {0.62f, 0.56f, 0.80f}, 1.25f, 0.90f, {0.20f, 0.18f, 0.36f}, {0.24f, 0.21f, 0.35f}, 0.40f},   // dusk
-    {23.5f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.30f, 0.35f, 0.58f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f},   // night
-    {26.0f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.30f, 0.35f, 0.58f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f},   // the small hours (2.0)
+    {17.5f, {1.10f, 0.97f, 0.80f}, 1.00f, 1.10f, {0.86f, 0.74f, 0.60f}, 1.00f, 1.05f, {0.84f, 0.72f, 0.56f}, {0.88f, 0.76f, 0.60f}, 0.20f},   // golden hour
+    {19.5f, {1.06f, 0.82f, 0.68f}, 1.08f, 1.05f, {0.68f, 0.47f, 0.37f}, 1.10f, 1.10f, {0.78f, 0.40f, 0.26f}, {0.74f, 0.42f, 0.32f}, 0.30f},   // sunset
+    {20.7f, {0.64f, 0.56f, 0.78f}, 1.30f, 0.90f, {0.36f, 0.32f, 0.50f}, 1.25f, 0.90f, {0.20f, 0.18f, 0.36f}, {0.24f, 0.21f, 0.35f}, 0.40f},   // dusk
+    {23.5f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f},   // night
+    {26.0f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f},   // the small hours (2.0)
 };
 constexpr int kKeyCount = static_cast<int>(sizeof(kKeys) / sizeof(kKeys[0]));
 
@@ -203,7 +203,7 @@ LevelInfo level_info(int level) {
         {12.5f, false, 1.0f},   // 1 School II
         {19.0f, false, 1.0f},   // 2 Marseille: sunset
         {23.0f, false, 1.0f},   // 3 New York: night
-        {18.5f, false, 1.0f},   // 4 Venice Beach: golden hour and sunset
+        {12.5f, false, 1.0f},   // 4 Venice Beach: day
         {12.5f, true, 0.0f},    // 5 Skate Street: a covered street
         {13.5f, false, 0.8f},   // 6 Philadelphia: an overcast day
         {12.5f, true, 0.0f},    // 7 The Bullring: floodlit
@@ -250,7 +250,7 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
     // the fog and the curve is the hour's own (a ratio to the level's hour would tint a night level's paint yellow at noon). The sky models are textures with the hour in them:
     // their brightness is the ratio to the level's own, their tint the hour's.
     const auto luma = [](const float c[3]) { return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]; };
-    const float sky_level = clampf(luma(target.sky) / luma(own.sky), 0.15f, 1.6f);
+    const float sky_level = clampf(luma(target.sky) / luma(own.sky), 0.05f, 1.6f);
     float sky_gain[3];
     for (int c = 0; c < 3; ++c) {
         look.grade[OT_HAL_ATMOSPHERE_WORLD][c] = absolute(target.world[c]);

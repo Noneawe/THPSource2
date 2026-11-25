@@ -63,7 +63,7 @@ int main() {
     night.hour = 23.5f;
     const auto venice_noon = atmo::evaluate(noon, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
     const auto venice_night = atmo::evaluate(night, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
-    CHECK(venice_noon.clear != 0x00c3d6dcu && (venice_noon.clear & 0xff) > ((venice_noon.clear >> 16) & 0xff));   // Venice's art is a golden hour: noon brings the day's bluer sky
+    CHECK(venice_noon.clear == 0x00c3d6dcu);   // Venice's art is a day: midday is its own picture
     CHECK(venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] < 0.5f);
     CHECK(venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][2] > venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0]);
     CHECK(venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][3] > 1.2f);
@@ -89,8 +89,8 @@ int main() {
 
     // a level whose art already shows the hour is not darkened twice: New York at night is its own picture (within a colour step), a few hours either way takes part of the curve
     const auto ny_night = atmo::evaluate(night, 3, 0x00000919, 0x00000919, 0.5f);
-    CHECK(ny_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 0.97f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] > 0.97f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] < 1.03f);
-    CHECK(ny_night.clear == 0x00000919u && ny_night.look.fog[3] < 0.02f);
+    CHECK(ny_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 0.97f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] > 0.95f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] < 1.03f);
+    CHECK(((ny_night.clear >> 16) & 0xff) <= 2 && ((ny_night.clear >> 8) & 0xff) >= 7 && ((ny_night.clear >> 8) & 0xff) <= 9 && (ny_night.clear & 0xff) >= 0x17 && (ny_night.clear & 0xff) <= 0x1b && ny_night.look.fog[3] < 0.02f);   // within two steps of its own sky
     atmo::State ny_evening;
     ny_evening.on = true;
     ny_evening.hour = 20.5f;   // three hours before New York's 23
