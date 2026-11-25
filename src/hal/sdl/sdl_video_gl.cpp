@@ -165,10 +165,15 @@ const char *kAtmosphereFragmentShader =
     "uniform float u_lamp_gain;\n" // how much of it this draw takes (the skater a little less than the world)
     "uniform vec4 u_lamp_pos[8];\n" // world position, reach
     "uniform vec4 u_lamp_col[8];\n" // colour x strength
+    "uniform int u_sky_on;\n"    // a sky model of a level whose sky class is only sky models (W3 follow-up): recolour it and fade its band's edges into the sky behind
+    "uniform vec4 u_sky_h;\n"    // the sky behind: rgb at the horizon
+    "uniform vec4 u_sky_z;\n"    // rgb overhead, w how far the texels are turned grey
+    "uniform vec4 u_sky_band[64];\n" // the band's lowest and highest elevation (as its sine) in 128 bins of azimuth, two to a vec4 (lowest > highest: not seen)
     "out vec4 o_color;\n"
     "void main() {\n"
     "    vec4 color = u_flat != 0 ? v_flat_color : v_color;\n"
     "    vec3 light = color.rgb;\n"
+    "    if (u_sky_on != 0) light = mix(light, vec3(dot(light, vec3(0.299, 0.587, 0.114))), u_sky_z.w);\n"
     "    if (u_grade.w != 1.0) light = pow(max(light, vec3(0.0)), vec3(u_grade.w));\n"
     "    light *= u_grade.rgb;\n"
     "    if (u_tone.x != 1.0) light = mix(vec3(dot(light, vec3(0.299, 0.587, 0.114))), light, u_tone.x);\n"
@@ -201,6 +206,7 @@ const char *kAtmosphereFragmentShader =
     "    vec4 result = lit;\n"
     "    vec4 tex = vec4(1.0);\n"
     "    if (u_mode >= 1) tex = texture(u_texture, v_uv);\n"
+    "    if (u_sky_on != 0) tex.rgb = mix(tex.rgb, vec3(dot(tex.rgb, vec3(0.299, 0.587, 0.114))), u_sky_z.w);\n"
     "    if (u_mode == 1) result = tex;\n"
     "    else if (u_mode == 2) result = tex * lit;\n"
     "    else if (u_mode == 3) result = tex * lit * vec4(2.0, 2.0, 2.0, 1.0);\n"
@@ -212,6 +218,32 @@ const char *kAtmosphereFragmentShader =
     "        vec3 emit = tex.rgb * (raw * (1.0 + 1.5 * u_lit.z) + vec3(0.2 * u_lit.z * (1.0 - fog))) * (u_mode == 3 ? 2.0 : 1.0);\n"
     "        result.rgb = mix(result.rgb, emit, mask * u_lit.x);\n"
     "        result.rgb *= 1.0 - mix(0.45, 1.0, blended) * u_lit.y * mask;\n"
+    "    }\n"
+    // the sky model's band: the pixel's view ray (W1's formula without the depth), its elevation and azimuth; near the band's lowest and highest elevation at that azimuth
+    // (interpolated between the bins) the model fades into the sky behind it, which the host drew with the same gradient
+    "    if (u_sky_on != 0) {\n"
+    "        vec2 px = vec2(gl_FragCoord.x / u_screen.z * u_screen.x, (1.0 - gl_FragCoord.y / u_screen.w) * u_screen.y) - vec2(0.5);\n"
+    "        vec3 v = vec3(px.x - u_proj.y, px.y - u_proj.z, u_proj.x);\n"
+    "        vec3 d = normalize(vec3(dot(u_view_inv[0].xyz, v), dot(u_view_inv[1].xyz, v), dot(u_view_inv[2].xyz, v)));\n"
+    "        float sn = clamp(-d.y, -1.0, 1.0);\n"
+    "        float e = asin(sn);\n"
+    "        float f = (atan(d.z, d.x) + 3.14159265) / 6.2831853 * 128.0 - 0.5;\n"
+    "        float fl = floor(f);\n"
+    "        int i0 = int(mod(fl, 128.0));\n"
+    "        int i1 = int(mod(fl + 1.0, 128.0));\n"
+    "        vec4 q0 = u_sky_band[i0 / 2];\n"
+    "        vec4 q1 = u_sky_band[i1 / 2];\n"
+    "        vec2 b0 = (i0 % 2) == 0 ? q0.xy : q0.zw;\n"
+    "        vec2 b1 = (i1 % 2) == 0 ? q1.xy : q1.zw;\n"
+    "        bool s0 = b0.x <= b0.y;\n"
+    "        bool s1 = b1.x <= b1.y;\n"
+    "        if (s0 || s1) {\n"
+    "            vec2 b = (s0 && s1) ? mix(b0, b1, f - fl) : (s0 ? b0 : b1);\n"
+    "            float w = clamp((b.y - b.x) * 0.25, 0.02, 0.14);\n"
+    "            float edge = smoothstep(b.x, b.x + w, sn) * (1.0 - smoothstep(b.y - w, b.y, sn));\n"
+    "            vec3 behind = mix(u_sky_h.rgb, u_sky_z.rgb, smoothstep(0.0, 0.698, e));\n"
+    "            result.rgb = mix(behind, result.rgb, edge);\n"
+    "        }\n"
     "    }\n"
     "    if (u_alpha_test != 0 && result.a <= u_alpha_ref) discard;\n"
     "    if (u_coverage != 0) result.a = clamp((result.a - 0.5) / max(fwidth(result.a), 1e-4) + 0.5, 0.0, 1.0);\n"
@@ -562,6 +594,12 @@ bool g_atmo_look_valid = false;
 bool g_atmo_look_dirty = false;    // the program does not have g_atmo_look's fog and distance yet
 int g_atmo_class_set = -1;         // the class whose grade the program holds (-1: none)
 bool g_atmo_tried = false;
+GLint g_atmo_sky_on = -1, g_atmo_sky_h = -1, g_atmo_sky_z = -1, g_atmo_sky_band = -1;
+// The sky models' band (W3 follow-up): per level, the lowest and highest elevation the sky class covers in each of 128 bins of azimuth, from the draws seen (they are placed by
+// the camera's rotation alone, so the band stays put in the directions); a new level forgets the last one's
+const int kSkyBins = 128;
+float g_sky_band[kSkyBins * 2];
+int32_t g_sky_level = -2;
 GLint g_atmo_lamp_gain = -1, g_atmo_lit = -1, g_atmo_view_pos = -1, g_atmo_view_inv = -1, g_atmo_proj = -1, g_atmo_screen = -1, g_atmo_lamps = -1, g_atmo_lamp_pos = -1, g_atmo_lamp_col = -1;
 // The lit textures and the lamps the lit faces make (W4). The list is the file's (lit_textures.h) with the player's `+` / `-` lines on it; off until the host asks for it.
 const int kMaxLitOverrides = 512;
@@ -2364,6 +2402,10 @@ bool build_atmosphere_program() {
     g_atmo_screen = gl.glGetUniformLocation(g_atmo_program, "u_screen");
     g_atmo_lamps = gl.glGetUniformLocation(g_atmo_program, "u_lamps");
     g_atmo_lamp_gain = gl.glGetUniformLocation(g_atmo_program, "u_lamp_gain");
+    g_atmo_sky_on = gl.glGetUniformLocation(g_atmo_program, "u_sky_on");
+    g_atmo_sky_h = gl.glGetUniformLocation(g_atmo_program, "u_sky_h");
+    g_atmo_sky_z = gl.glGetUniformLocation(g_atmo_program, "u_sky_z");
+    g_atmo_sky_band = gl.glGetUniformLocation(g_atmo_program, "u_sky_band");
     g_atmo_lamp_pos = gl.glGetUniformLocation(g_atmo_program, "u_lamp_pos");
     g_atmo_lamp_col = gl.glGetUniformLocation(g_atmo_program, "u_lamp_col");
     gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_texture"), 0);
@@ -2393,14 +2435,23 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
     }
     gl.glUniform4f(g_atmo_lit, lit[0], lit[1], lit[2], lit[3]);
     const int lamps = (cls != OT_HAL_ATMOSPHERE_SKY && (state->flags & OT_HAL_DRAW_PERSPECTIVE) && g_atmo_look.projection[0] > 0.0f) ? g_lamps_shown : 0;
+    const int sky = (cls == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f && g_atmo_look.projection[0] > 0.0f) ? 1 : 0;
     gl.glUniform1i(g_atmo_lamps, lamps);
-    if (lamps > 0) {
+    gl.glUniform1i(g_atmo_sky_on, sky);
+    if (lamps > 0 || sky) {
         const int32_t target_w = g_target_width != 0 ? g_target_width : g_mode.width;
         const int32_t target_h = g_target_height != 0 ? g_target_height : g_mode.height;
         gl.glUniform4f(g_atmo_view_pos, g_atmo_look.view_pos[0], g_atmo_look.view_pos[1], g_atmo_look.view_pos[2], 0.0f);
         gl.glUniform4fv(g_atmo_view_inv, 3, &g_atmo_look.view_inv[0][0]);
         gl.glUniform4f(g_atmo_proj, g_atmo_look.projection[0], g_atmo_look.projection[1], g_atmo_look.projection[2], 0.0f);
         gl.glUniform4f(g_atmo_screen, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), static_cast<float>(target_w), static_cast<float>(target_h));
+    }
+    if (sky) {
+        gl.glUniform4fv(g_atmo_sky_h, 1, g_atmo_look.sky_horizon);
+        gl.glUniform4fv(g_atmo_sky_z, 1, g_atmo_look.sky_zenith);
+        gl.glUniform4fv(g_atmo_sky_band, kSkyBins / 2, g_sky_band);
+    }
+    if (lamps > 0) {
         gl.glUniform1f(g_atmo_lamp_gain, cls == OT_HAL_ATMOSPHERE_SKATER ? 0.6f : 1.0f);
         gl.glUniform4fv(g_atmo_lamp_pos, kLampsShown, g_lamp_pos);
         gl.glUniform4fv(g_atmo_lamp_col, kLampsShown, g_lamp_col);
@@ -2429,6 +2480,58 @@ void set_atmosphere_uniforms(const OtHalDrawState *state, int mode, bool coverag
         gl.glUniform1f(g_atmo_distance, g_atmo_look.distance);
         g_atmo_class_set = clamped;
         g_atmo_look_dirty = false;
+    }
+}
+
+// The band of the sky models (W3 follow-up): points across each triangle of a sky draw, each turned into its view ray (R^-1 (x - cx, y - cy, f)), widen the lowest and highest
+// elevation of the bin of its azimuth. A point on the triangle's screen image is on the triangle, so the samples are the triangle's own directions.
+void sky_band_point(float x, float y) {
+    const float vx = x - g_atmo_look.projection[1], vy = y - g_atmo_look.projection[2], vz = g_atmo_look.projection[0];
+    float d[3];
+    for (int row = 0; row < 3; ++row) {
+        d[row] = g_atmo_look.view_inv[row][0] * vx + g_atmo_look.view_inv[row][1] * vy + g_atmo_look.view_inv[row][2] * vz;
+    }
+    const float n = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(n > 0.0f)) {
+        return;
+    }
+    const float up = -d[1] / n;   // the sine of the elevation
+    int bin = static_cast<int>((atan2f(d[2], d[0]) + 3.14159265f) / 6.2831853f * kSkyBins);
+    bin = bin < 0 ? 0 : (bin >= kSkyBins ? kSkyBins - 1 : bin);
+    if (up < g_sky_band[bin * 2]) {
+        g_sky_band[bin * 2] = up;
+    }
+    if (up > g_sky_band[bin * 2 + 1]) {
+        g_sky_band[bin * 2 + 1] = up;
+    }
+}
+
+// The band of the sky models (W3 follow-up): points along the edges of each triangle of a sky draw (about 4 pixels apart: the highest and lowest direction of a triangle within
+// a slice of azimuth are on its edges), each turned into its view ray R^-1 (x - cx, y - cy, f), widen the lowest and highest elevation of the bin of its azimuth.
+void sky_band_add(uint32_t topology, const OtHalVertex *vertices, uint32_t count) {
+    if ((topology != OT_HAL_TRIANGLE_FAN && topology != OT_HAL_TRIANGLES) || count < 3) {
+        return;
+    }
+    const uint32_t triangles = topology == OT_HAL_TRIANGLES ? count / 3 : count - 2;
+    for (uint32_t tri = 0; tri < triangles; ++tri) {
+        const OtHalVertex *corner[3];
+        corner[0] = topology == OT_HAL_TRIANGLES ? &vertices[tri * 3] : &vertices[0];
+        corner[1] = topology == OT_HAL_TRIANGLES ? &vertices[tri * 3 + 1] : &vertices[tri + 1];
+        corner[2] = topology == OT_HAL_TRIANGLES ? &vertices[tri * 3 + 2] : &vertices[tri + 2];
+        if (!(corner[0]->rhw > 0.0f) || !(corner[1]->rhw > 0.0f) || !(corner[2]->rhw > 0.0f)) {
+            continue;
+        }
+        for (int edge = 0; edge < 3; ++edge) {
+            const OtHalVertex &a = *corner[edge];
+            const OtHalVertex &b = *corner[(edge + 1) % 3];
+            const float dx = b.x - a.x, dy = b.y - a.y;
+            int steps = static_cast<int>(sqrtf(dx * dx + dy * dy) / 4.0f) + 1;
+            steps = steps > 1024 ? 1024 : steps;
+            for (int k = 0; k < steps; ++k) {
+                const float t = static_cast<float>(k) / static_cast<float>(steps);
+                sky_band_point(a.x + dx * t, a.y + dy * t);
+            }
+        }
     }
 }
 
@@ -2684,6 +2787,10 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
     // a draw of the atmosphere (a level's world, graded per pixel): its own program for this one draw, the plain one current again after
     const bool atmosphere = (state->flags & OT_HAL_DRAW_ATMOSPHERE) != 0 && g_atmo_program != 0 && g_atmo_look_valid;
     if (atmosphere) {
+        if (((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f &&
+            g_atmo_look.projection[0] > 0.0f) {
+            sky_band_add(topology, vertices, count);
+        }
         gl.glUseProgram(g_atmo_program);
         set_atmosphere_uniforms(state, mode, coverage);
         if (g_lit_watch && ((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE &&
@@ -3005,6 +3112,13 @@ extern "C" void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look) {
     g_atmo_look = *look;
     g_atmo_look_valid = true;
     g_atmo_look_dirty = true;
+    if (look->level != g_sky_level) {
+        g_sky_level = look->level;
+        for (int bin = 0; bin < kSkyBins; ++bin) {
+            g_sky_band[bin * 2] = 10.0f;      // not seen: lowest above highest
+            g_sky_band[bin * 2 + 1] = -10.0f;
+        }
+    }
     if (!g_lit_watch) {
         g_lamps_shown = 0;
         return;

@@ -123,6 +123,12 @@ typedef struct OtHalAtmosphere {
     float view_inv[3][4];
     float projection[4];
     int32_t level;
+    /* W3 follow-up, the sky behind the sky models: a gradient by elevation from `sky_horizon` (rgb; the clear colour) at the horizon and below to `sky_zenith` (rgb) overhead,
+     * smoothstep over 0..40 degrees (0.698 rad; up is -Y). The host draws it after the clear; the program fades the edges of the sky models' band into it. `sky_horizon[3]` 1:
+     * this level's sky class is only its sky models (no distant scenery), so they may be recoloured and their band's edges faded; `sky_zenith[3]`: how far the sky models'
+     * texels are turned grey before the grade (0..1). All zero at the level's own hour. */
+    float sky_horizon[4];
+    float sky_zenith[4];
 } OtHalAtmosphere;
 
 typedef struct OtHalDrawState {

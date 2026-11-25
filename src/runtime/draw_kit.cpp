@@ -189,6 +189,7 @@ void DrawKit::clear_ordering_table(std::uint32_t table, std::uint32_t count) {
 void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     atmosphere_active_ = false;
     sky_pending_ = false;
+    backdrop_pending_ = false;
     shadow_fade_ = 1.0f;
     const atmosphere::State& state = atmosphere::state();
     if (!state.on || g_output.atmosphere == nullptr || global_word(m_, kSkaterCamera) == 0) {
@@ -240,7 +241,26 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     if (in_view && g_output.video != nullptr && !atmosphere::level_info(static_cast<int>(level_number)).indoor) {
         sky_view_ = seen;
         sky_pending_ = sky_view_.focal > 0.0f;
+        backdrop_look_ = scene.look;
+        backdrop_pending_ = scene.look.projection[0] > 0.0f;
     }
+}
+
+// W3 follow-up: the sky behind the sky models, drawn right after the clear (before the sky models and everything else of the scene): a gradient by elevation from the clear colour
+// at the horizon to the hour's zenith, placed by the camera's view rays. Opaque, no depth test or write; not in the recorded stream, nothing of the game's memory written.
+void DrawKit::backdrop_pass() {
+    backdrop_pending_ = false;
+    if (g_output.video == nullptr || host_options().draws_muted) {
+        return;
+    }
+    sky_vertices_.clear();
+    atmosphere::build_backdrop(backdrop_look_, sky_view_.width, sky_view_.height, sky_vertices_);
+    if (sky_vertices_.empty()) {
+        return;
+    }
+    OtHalDrawState state{};
+    state.texture = OT_HAL_INVALID_HANDLE;
+    g_output.video->draw(&state, OT_HAL_TRIANGLES, sky_vertices_.data(), static_cast<std::uint32_t>(sky_vertices_.size()));
 }
 
 // W3: the sky pass, drawn before the first draw of the level's own world (the sky models and the distant scenery are in the stream before it; the nearer world covers it): one
@@ -315,6 +335,9 @@ void DrawKit::start_scene(std::uint32_t fog_colour, std::uint32_t clear_colour) 
             g_output.video->clear(OT_HAL_CLEAR_COLOR, graded_clear, 0.0f, &middle);
         } else {
             g_output.video->clear(OT_HAL_CLEAR_COLOR | OT_HAL_CLEAR_DEPTH, graded_clear, 0.0f, nullptr);
+        }
+        if (backdrop_pending_) {
+            backdrop_pass();
         }
     }
     g_stream.clear();

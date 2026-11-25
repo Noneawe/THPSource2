@@ -184,6 +184,9 @@ private:
     float shadow_fade_ = 1.0f;             // the shadow's strength this scene
     bool shadow_next_ = false;             // the draw about to be emitted is the skater's shadow
     std::vector<OtHalVertex> sky_vertices_;
+    bool backdrop_pending_ = false;        // W3 follow-up: this scene's sky gradient is drawn after the clear
+    OtHalAtmosphere backdrop_look_{};      // the look it is worked out from (the camera and the two colours)
+    void backdrop_pass();
     void sky_pass();
     void atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear);   // start_scene: the grade of this scene, handed to the video; the clear colour graded
     [[nodiscard]] bool psx_texture(std::uint32_t descriptor) const;   // Presentation::psx_colour and the texture record is not one of the PC port's bitmaps

@@ -231,6 +231,46 @@ int main() {
         CHECK(!atmo::fill_view(look, position, flat, 384.0f, 320.0f, 240.0f));   // a matrix with no inverse places nothing
     }
 
+    // W3 follow-up: the sky behind the sky models. Nothing at the level's own hour; at an hour, the clear colour at the horizon and a zenith overhead; the sky models of a level
+    // with only sky models in its sky class are turned grey by the hour, those of a level with distant scenery (Philadelphia) are not; noon keeps a blue sky blue
+    {
+        atmo::State clock;
+        clock.on = true;
+        clock.hour = -1.0f;
+        const atmo::Scene own = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);
+        CHECK(own.look.sky_horizon[3] == 0.0f && own.look.sky_zenith[3] == 0.0f && own.look.sky_horizon[0] == 0.0f && own.look.sky_zenith[2] == 0.0f);
+        std::vector<OtHalVertex> grid;
+        atmo::build_backdrop(own.look, 640.0f, 480.0f, grid);
+        CHECK(grid.empty());
+        clock.hour = 18.5f;
+        atmo::Scene ny = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);
+        CHECK(ny.look.sky_horizon[3] == 1.0f && ny.look.sky_zenith[3] > 0.6f);
+        const std::uint32_t clear = ny.clear;
+        CHECK(std::fabs(ny.look.sky_horizon[0] - static_cast<float>((clear >> 16) & 0xff) / 255.0f) < 1e-6f);   // the horizon is the clear colour
+        float c[3];
+        atmo::backdrop_colour(ny.look, -0.3f, c);
+        CHECK(c[0] == ny.look.sky_horizon[0] && c[2] == ny.look.sky_horizon[2]);
+        atmo::backdrop_colour(ny.look, 1.2f, c);
+        CHECK(c[0] == ny.look.sky_zenith[0] && c[1] == ny.look.sky_zenith[1]);
+        CHECK(ny.look.sky_zenith[0] < ny.look.sky_horizon[0]);   // a sunset sky is darker overhead
+        const float position[3] = {0.0f, 0.0f, 0.0f};
+        const float level_view[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // looking along +Z, level: the top of the picture is above the horizon (up is -Y)
+        CHECK(atmo::fill_view(ny.look, position, level_view, 384.0f, 320.0f, 240.0f));
+        atmo::build_backdrop(ny.look, 640.0f, 480.0f, grid);
+        CHECK(grid.size() == 24u * 16u * 6u);
+        const OtHalVertex& top = grid.front();          // the top left corner: 32 degrees up
+        const OtHalVertex& bottom = grid.back();        // a bottom corner: below the horizon, the horizon's colour
+        CHECK(top.y == 0.0f && bottom.y == 480.0f);
+        CHECK((bottom.color & 0x00ffffffu) == (ny.clear & 0x00ffffffu) && (top.color & 0x00ffffffu) != (ny.clear & 0x00ffffffu) && (top.color >> 24) == 0xffu);
+        const atmo::Scene phl = atmo::evaluate(clock, 6, 0x7080a0, 0x7477aa, 1.0f);
+        CHECK(phl.look.sky_horizon[3] == 0.0f && phl.look.sky_zenith[3] == 0.0f && phl.look.sky_horizon[0] > 0.0f);   // the gradient, not the recolour
+        const atmo::Scene hangar = atmo::evaluate(clock, 0, 0x04080a, 0x80000000u, 1.0f);
+        CHECK(hangar.look.sky_horizon[0] == 0.0f && hangar.look.sky_horizon[3] == 0.0f);   // indoors: no sky behind
+        clock.hour = 12.5f;
+        const atmo::Scene noon = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);
+        CHECK(noon.look.sky_zenith[3] == 0.0f);
+    }
+
     std::cout << "atmosphere test ok\n";
     return 0;
 }

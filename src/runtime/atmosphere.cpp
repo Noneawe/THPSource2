@@ -25,18 +25,20 @@ struct Key {
     float sky_colour[3];
     float fog_colour[3];
     float haze;
+    float zenith[3];      // the open sky's colour overhead (sky_colour is the horizon's)
+    float sky_desat;      // how far the sky models' texels are turned grey before the hour's tint (a blue cloud texture takes a sunset's colour)
 };
 
 constexpr Key kKeys[] = {
-    //  hour   world gain              gam  sat   sky gain               gam  sat   sky colour              fog colour               haze
-    {5.5f,  {0.80f, 0.76f, 0.88f}, 1.15f, 0.90f, {0.80f, 0.68f, 0.78f}, 1.10f, 0.90f, {0.74f, 0.52f, 0.55f}, {0.72f, 0.56f, 0.60f}, 0.35f},   // dawn
-    {8.5f,  {1.03f, 1.00f, 0.94f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.58f, 0.74f, 0.92f}, {0.70f, 0.80f, 0.88f}, 0.15f},   // morning
-    {12.5f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.52f, 0.72f, 0.96f}, {0.76f, 0.85f, 0.92f}, 0.00f},   // noon
-    {17.5f, {1.10f, 0.97f, 0.80f}, 1.00f, 1.10f, {0.86f, 0.74f, 0.60f}, 1.00f, 1.05f, {0.84f, 0.72f, 0.56f}, {0.88f, 0.76f, 0.60f}, 0.20f},   // golden hour
-    {19.5f, {1.06f, 0.82f, 0.68f}, 1.08f, 1.05f, {0.68f, 0.47f, 0.37f}, 1.10f, 1.10f, {0.78f, 0.40f, 0.26f}, {0.74f, 0.42f, 0.32f}, 0.30f},   // sunset
-    {20.7f, {0.64f, 0.56f, 0.78f}, 1.30f, 0.90f, {0.36f, 0.32f, 0.50f}, 1.25f, 0.90f, {0.20f, 0.18f, 0.36f}, {0.24f, 0.21f, 0.35f}, 0.40f},   // dusk
-    {23.5f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f},   // night
-    {26.0f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f},   // the small hours (2.0)
+    //  hour   world gain              gam  sat   sky gain               gam  sat   sky colour              fog colour               haze   zenith                  desat
+    {5.5f,  {0.80f, 0.76f, 0.88f}, 1.15f, 0.90f, {0.80f, 0.68f, 0.78f}, 1.10f, 0.90f, {0.74f, 0.52f, 0.55f}, {0.72f, 0.56f, 0.60f}, 0.35f, {0.42f, 0.44f, 0.62f}, 0.50f},   // dawn
+    {8.5f,  {1.03f, 1.00f, 0.94f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.58f, 0.74f, 0.92f}, {0.70f, 0.80f, 0.88f}, 0.15f, {0.34f, 0.52f, 0.86f}, 0.00f},   // morning
+    {12.5f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.52f, 0.72f, 0.96f}, {0.76f, 0.85f, 0.92f}, 0.00f, {0.30f, 0.50f, 0.90f}, 0.00f},   // noon
+    {17.5f, {1.10f, 0.97f, 0.80f}, 1.00f, 1.10f, {0.86f, 0.74f, 0.60f}, 1.00f, 1.05f, {0.84f, 0.72f, 0.56f}, {0.88f, 0.76f, 0.60f}, 0.20f, {0.50f, 0.56f, 0.74f}, 0.70f},   // golden hour
+    {19.5f, {1.06f, 0.82f, 0.68f}, 1.08f, 1.05f, {0.68f, 0.47f, 0.37f}, 1.10f, 1.10f, {0.78f, 0.40f, 0.26f}, {0.74f, 0.42f, 0.32f}, 0.30f, {0.36f, 0.24f, 0.40f}, 0.90f},   // sunset
+    {20.7f, {0.64f, 0.56f, 0.78f}, 1.30f, 0.90f, {0.36f, 0.32f, 0.50f}, 1.25f, 0.90f, {0.20f, 0.18f, 0.36f}, {0.24f, 0.21f, 0.35f}, 0.40f, {0.09f, 0.08f, 0.22f}, 0.80f},   // dusk
+    {23.5f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f},   // night
+    {26.0f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f},   // the small hours (2.0)
 };
 constexpr int kKeyCount = static_cast<int>(sizeof(kKeys) / sizeof(kKeys[0]));
 
@@ -69,7 +71,9 @@ Key at_hour(float hour) {
                 out.sky[c] = lerp(a.sky[c], b.sky[c], t);
                 out.sky_colour[c] = lerp(a.sky_colour[c], b.sky_colour[c], t);
                 out.fog_colour[c] = lerp(a.fog_colour[c], b.fog_colour[c], t);
+                out.zenith[c] = lerp(a.zenith[c], b.zenith[c], t);
             }
+            out.sky_desat = lerp(a.sky_desat, b.sky_desat, t);
             out.gamma = lerp(a.gamma, b.gamma, t);
             out.saturation = lerp(a.saturation, b.saturation, t);
             out.sky_gamma = lerp(a.sky_gamma, b.sky_gamma, t);
@@ -208,26 +212,26 @@ void set_weather(int weather) {
 void cycle_weather() { set_weather((state().weather + 1) % kWeatherCount); }
 
 LevelInfo level_info(int level) {
-    //                          own    indoor  replace
+    //                          own    indoor  replace  sky band (the no-fog draws are only sky models: W1's table, distant scenery in Philadelphia and Chopper Drop)
     static const LevelInfo table[] = {
-        {12.5f, true, 0.0f},    // 0 Hangar
-        {12.5f, false, 1.0f},   // 1 School II
-        {19.0f, false, 1.0f},   // 2 Marseille: sunset
-        {23.0f, false, 1.0f},   // 3 New York: night
-        {12.5f, false, 1.0f},   // 4 Venice Beach: day
-        {12.5f, true, 0.0f},    // 5 Skate Street: a covered street
-        {13.5f, false, 0.8f},   // 6 Philadelphia: an overcast day
-        {12.5f, true, 0.0f},    // 7 The Bullring: floodlit
-        {19.5f, false, 0.4f},   // 8 Chopper Drop: grey dusk at sea
-        {12.5f, true, 0.0f},    // 9 Skatepark Heaven: space, a time of day means little
-        {13.0f, false, 1.0f},   // 10 Downhill Jam: hazy day
-        {12.5f, true, 0.0f},    // 11 Skate Park (Vans)
-        {12.5f, true, 0.0f},    // 12 Warehouse
+        {12.5f, true, 0.0f, false},    // 0 Hangar
+        {12.5f, false, 1.0f, true},    // 1 School II
+        {19.0f, false, 1.0f, true},    // 2 Marseille: sunset
+        {23.0f, false, 1.0f, true},    // 3 New York: night
+        {12.5f, false, 1.0f, true},    // 4 Venice Beach: day
+        {12.5f, true, 0.0f, false},    // 5 Skate Street: a covered street
+        {13.5f, false, 0.8f, false},   // 6 Philadelphia: an overcast day
+        {12.5f, true, 0.0f, false},    // 7 The Bullring: floodlit
+        {19.5f, false, 0.4f, false},   // 8 Chopper Drop: grey dusk at sea
+        {12.5f, true, 0.0f, false},    // 9 Skatepark Heaven: space, a time of day means little
+        {13.0f, false, 1.0f, true},    // 10 Downhill Jam: hazy day
+        {12.5f, true, 0.0f, false},    // 11 Skate Park (Vans)
+        {12.5f, true, 0.0f, false},    // 12 Warehouse
     };
     if (level >= 0 && level < static_cast<int>(sizeof(table) / sizeof(table[0]))) {
         return table[level];
     }
-    return {12.5f, true, 0.0f};   // the park editor's parks and anything else: no way to know
+    return {12.5f, true, 0.0f, false};   // the park editor's parks and anything else: no way to know
 }
 
 float lights_on(float hour) {
@@ -343,7 +347,78 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
         look.fog[3] = info.indoor ? 0.0f : clampf(target.haze - own.haze, 0.0f, 1.0f);
     }
     scene.clear = pack(clear);
+    // the sky behind the sky models (W3 follow-up): the clear colour at the horizon, overhead the hour's zenith in the same proportion to its horizon; the sky models of a level
+    // whose no-fog draws are only sky models are turned grey by the hour (as far as the level takes the curve) before the hour's tint, and their band's edges fade into it
+    if (!info.indoor) {
+        for (int c = 0; c < 3; ++c) {
+            look.sky_horizon[c] = clampf(static_cast<float>((scene.clear >> (16 - 8 * c)) & 0xffu) / 255.0f, 0.0f, 1.0f);
+            const float ratio = clampf(target.zenith[c] / std::max(target.sky_colour[c], 0.02f), 0.2f, 1.3f);
+            look.sky_zenith[c] = clampf(look.sky_horizon[c] * ratio, 0.0f, 1.0f);
+        }
+        look.sky_horizon[3] = info.sky_band ? 1.0f : 0.0f;
+        look.sky_zenith[3] = info.sky_band ? target.sky_desat * strength : 0.0f;
+    }
     return scene;
+}
+
+void backdrop_colour(const OtHalAtmosphere& look, float elevation, float out[3]) {
+    const float t = smooth(elevation / 0.698f);
+    for (int c = 0; c < 3; ++c) {
+        out[c] = lerp(look.sky_horizon[c], look.sky_zenith[c], t);
+    }
+}
+
+void build_backdrop(const OtHalAtmosphere& look, float width, float height, std::vector<OtHalVertex>& out) {
+    if (!(look.projection[0] > 0.0f) || width <= 0.0f || height <= 0.0f || (look.sky_horizon[0] == 0.0f && look.sky_horizon[1] == 0.0f && look.sky_horizon[2] == 0.0f &&
+                                                                              look.sky_zenith[0] == 0.0f && look.sky_zenith[1] == 0.0f && look.sky_zenith[2] == 0.0f)) {
+        return;
+    }
+    constexpr int kAcross = 24;
+    constexpr int kDown = 16;
+    std::uint32_t colour[kDown + 1][kAcross + 1];
+    float xs[kAcross + 1];
+    float ys[kDown + 1];
+    for (int i = 0; i <= kAcross; ++i) {
+        xs[i] = width * static_cast<float>(i) / kAcross;
+    }
+    for (int j = 0; j <= kDown; ++j) {
+        ys[j] = height * static_cast<float>(j) / kDown;
+    }
+    for (int j = 0; j <= kDown; ++j) {
+        for (int i = 0; i <= kAcross; ++i) {
+            // the view ray of this corner in the world: R^-1 (x - cx, y - cy, f)
+            const float v[3] = {xs[i] - look.projection[1], ys[j] - look.projection[2], look.projection[0]};
+            float d[3];
+            for (int row = 0; row < 3; ++row) {
+                d[row] = look.view_inv[row][0] * v[0] + look.view_inv[row][1] * v[1] + look.view_inv[row][2] * v[2];
+            }
+            const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            const float elevation = n > 0.0f ? std::asin(clampf(-d[1] / n, -1.0f, 1.0f)) : 0.0f;
+            float c[3];
+            backdrop_colour(look, elevation, c);
+            colour[j][i] = 0xff000000u | pack(c);
+        }
+    }
+    const auto corner = [&](int i, int j) {
+        OtHalVertex v{};
+        v.x = xs[i];
+        v.y = ys[j];
+        v.z = 0.5f;
+        v.rhw = 1.0f;
+        v.color = colour[j][i];
+        v.specular = 0xff000000u;
+        out.push_back(v);
+    };
+    for (int j = 0; j < kDown; ++j) {
+        for (int i = 0; i < kAcross; ++i) {
+            corner(i, j);
+            corner(i + 1, j);
+            corner(i + 1, j + 1);
+            corner(i, j);
+            corner(i + 1, j + 1);
+            corner(i, j + 1);
+        }
+    }
 }
 
 // ---- W3: the sky -----------------------------------------------------------------------------------------------------------------------------------------------------

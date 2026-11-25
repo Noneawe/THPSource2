@@ -42,6 +42,7 @@ struct LevelInfo {
     float own_hour;        // the hour the art shows
     bool indoor;           // a covered or enclosed level: a weaker curve, no sky or fog replacement, no haze
     float sky_replace;     // 0..1: how far a clock far from the level's own hour may replace the level's sky and fog colours with the clock's
+    bool sky_band;         // its no-fog draws are only its sky models (no distant scenery, W1): they may be recoloured and their band's edges faded into the sky behind
 };
 [[nodiscard]] LevelInfo level_info(int level);
 
@@ -60,6 +61,14 @@ struct Scene {
 // The camera of a scene as the video needs it to give a pixel its place in the world: the position (world units), the view matrix (nine numbers, row major, the shorts at view
 // +0x74 over 4096) and the projection (focal, cx, cy). Fills look.view_pos / view_inv (the matrix's inverse) / projection. False when the matrix cannot be inverted.
 bool fill_view(OtHalAtmosphere& look, const float position[3], const float rot[9], float focal, float cx, float cy);
+
+// ---- W3 follow-up: the sky behind the sky models --------------------------------------------------------------------------------------------------------------------
+// The colour of the sky at an elevation (radians, up positive): look.sky_horizon at the horizon and below, look.sky_zenith overhead, smoothstep over 0..40 degrees. The video's
+// program computes the same per pixel (sdl_video_gl.cpp), so the band's edges fade into exactly what is drawn behind them.
+void backdrop_colour(const OtHalAtmosphere& look, float elevation, float out[3]);
+// The gradient drawn after the clear: a grid of opaque triangles over the picture, each corner's colour that of its view ray (look.view_inv, look.projection). Empty when the look
+// has no view (the level's own hour, an indoor level). Appends to `out`.
+void build_backdrop(const OtHalAtmosphere& look, float width, float height, std::vector<OtHalVertex>& out);
 
 // ---- W3: the sky (sun, moon, stars, the glow of the horizon) --------------------------------------------------------------------------------------------------------
 // The directions are in the game's world axes (up is -Y). The sky is placed with the camera's rotation only: a direction goes to the screen through the view matrix and the

@@ -465,6 +465,20 @@ preferred backend, OpenGL 3.3 the fallback.
   rotation alone and the projection words (`atmosphere::build_sky`, `SkyView`); the list
   is not in the recorded stream. The skater's shadow (selector bit 2, no texture) is
   sent with its colour and alpha scaled by `atmosphere::shadow_strength`.
+- **The sky behind the sky models** (W3 follow-up, same option and conditions). Right after
+  the clear, `DrawKit::backdrop_pass` draws one opaque grid of untextured triangles (no
+  depth test or write, not in the recorded stream) coloured by each corner's view ray:
+  `OtHalAtmosphere::sky_horizon` (the graded clear colour) at the horizon and below,
+  `sky_zenith` overhead, smoothstep over 0..40 degrees (`atmosphere::build_backdrop`,
+  `backdrop_colour`). On a level whose no-fog draws are only sky models (`sky_horizon[3]`:
+  School II, Marseille, New York, Venice, Downhill Jam; not Philadelphia or Chopper Drop,
+  whose no-fog draws include distant buildings), the backend learns the band the sky
+  models cover: points about 4 px apart along each sky triangle's edges, turned into view
+  rays, widen the lowest and highest sine of elevation in 128 bins of azimuth, kept for
+  the level (`sky_band_add`). The program then turns those draws' light and texels grey
+  by `sky_zenith[3]` before the hour's tint, and fades them into the same gradient near
+  the band's edges (interpolated between bins), so the band has no hard line against the
+  sky behind it.
 - **Night lights** (weather plan W4, same option). `ot_hal_sdl_video_gl_lit_textures(overrides)`
   (called once by `standalone_video.cpp` with the text of `OT_LIT_TEXTURES`'s file) turns
   on the backend's list of lit textures: a whole upload whose key (`texture_key_hash.h`) is in
