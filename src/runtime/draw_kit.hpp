@@ -60,6 +60,8 @@ constexpr std::uint32_t kViewportEdges = 0x00563a38;      // RenderViewportEdges
 constexpr std::uint32_t kMovieRecord = 0x006a69f8;        // the movie's texture record (Bink's surface, set by CreateBinkSurface; audio_movie.cpp's draw_movie_window queues a quad with it)
 constexpr std::uint32_t kUnitScale = 0x00518d70;         // RenderProjectionUnitScale (float, 1.0)
 constexpr std::uint32_t kVideoFogYonScale = 0x005485a0;   // float
+constexpr std::uint32_t kCurrentLevel = 0x0056a898;       // the level in play (0 Hangar .. 12 Warehouse); set at once by a quick start, so it says nothing alone
+constexpr std::uint32_t kSkaterCamera = 0x0056a960;       // the skater camera's record: 0 while a level loads and in the shells, a pointer in play
 constexpr std::uint32_t kTextureMode = 0x006a6964;        // D3DTextureMode
 constexpr std::uint32_t kSoftwareRenderer = 0x029da3a0;   // D3DSoftwareRenderer
 constexpr std::uint32_t kStagingTextured = 0x00549dc0;    // the D3DTLVERTEX staging buffers of the PSX handlers: four 28-byte entries, then four 20-byte ones
@@ -76,6 +78,7 @@ struct Output {
     void (*on_present)(std::uint32_t frame, void* user) = nullptr;   // after the HAL presented frame `frame` (0 first)
     void* user = nullptr;
     std::uint32_t (*movie_texture)() = nullptr;                // the HAL texture of the open in-game clip, current, or 0: what the quad of the movie's record (0x006a69f8) shows
+    void (*atmosphere)(const OtHalAtmosphere* look) = nullptr; // the video's atmosphere program takes the grade of the scene about to be drawn (atmosphere.hpp); null: it has none
 };
 void set_output(const Output& output);
 
@@ -164,6 +167,14 @@ private:
     bool scene_projected_ = false;  // the scene being drawn has had a draw that is not of the 2D layer (a level, a model): the next scene's clear keeps the game's colour across a wide screen
     bool double_colour_ = false;  // Presentation::psx_colour: the draw being emitted is a PlayStation texture, texel x colour x 2
     std::uint32_t plain_[64]{};    // its vertex colours before the PC port's colour levels
+    // The atmosphere (atmosphere.hpp): a level's world draws carry the light before the fog, the fog amount and their class to the video, which grades them per pixel. Only the
+    // copy sent to the video differs (the packet, the recorded stream and the caches are retail's); with the option off none of this is touched.
+    bool atmosphere_active_ = false;       // this scene is a level's and the atmosphere is on
+    int atmosphere_class_ = -1;            // the draw about to be emitted: an OtHalAtmosphereClass, or -1 (not graded: 2D, effects, the shadow)
+    std::uint32_t light_[64]{};            // its vertex colours as the light: the levels applied, the fog not mixed in (alpha as retail's chain leaves it)
+    std::uint32_t light_plain_[64]{};      // ... with Presentation::psx_colour, the light before the levels as well
+    std::uint8_t fog_amount_[64]{};        // retail's fog level of each vertex, 0 none .. 255 all of the fog colour
+    void atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear);   // start_scene: the grade of this scene, handed to the video; the clear colour graded
     [[nodiscard]] bool psx_texture(std::uint32_t descriptor) const;   // Presentation::psx_colour and the texture record is not one of the PC port's bitmaps
 };
 

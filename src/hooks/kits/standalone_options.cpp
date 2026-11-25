@@ -6,6 +6,7 @@
 
 #include "../../hal/audio.h"
 #include "../../hal/input.h"
+#include "../../runtime/atmosphere.hpp"
 #include "../../runtime/draw_kit.hpp"
 #include "../../runtime/frame_pacing.hpp"
 #include "../../runtime/host_options.hpp"
@@ -199,6 +200,15 @@ void read_options() {
     // block, into the game's heap), and a full arena stops the program; the enlarged one is padded and drops a polygon that does not fit (RenderKit::model_allocate_polygon)
     runtime::host_options().poly_buffer_scale = runtime::poly_buffer_scale_for(
         std::getenv("OT_POLY_BUFFER"), o.detail_distance != 100 || o.fog_scale > 0.0f || runtime::host_options().retail_fixes);
+    // OT_ATMOSPHERE=hour=19.5,weather=clear (docs/LAUNCHER.md, "Atmosphere"): a time of day over the level, host-side; the launcher sets it only for a quick start
+    if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && *atmosphere != '\0') {
+        if (runtime::atmosphere::parse(atmosphere, runtime::atmosphere::state())) {
+            std::printf("options: atmosphere %s (hour %.2f)\n", atmosphere, static_cast<double>(runtime::atmosphere::state().hour));
+            std::fflush(stdout);
+        } else {
+            std::fprintf(stderr, "options: OT_ATMOSPHERE=%s names nothing it understands: off\n", atmosphere);
+        }
+    }
     o.psx_textures = flag("OT_PSX_TEXTURES");
     o.psx_colour = flag("OT_PSX_COLOR");
     o.autokick = tristate("OT_AUTOKICK");

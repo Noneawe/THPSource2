@@ -112,6 +112,70 @@ const char *kFragmentShader =
     "    o_color = result;\n"
     "}\n";
 
+// The atmosphere's program (weather.md, W2), built the first time the host hands over a grade (ot_hal_sdl_video_gl_atmosphere): the draws that carry
+// OT_HAL_DRAW_ATMOSPHERE use it, every other draw the program above, untouched. The vertex colour of such a draw is the light before the fog and the specular alpha is
+// 255 minus the fog amount. Per pixel: grade the light by the draw's class (gamma, gain, saturation, floor), mix the fog colour in by the vertex's fog amount or the
+// haze's (the nearer of the two never makes the fog thinner), then texel x colour as the draw's mode says. With the identity grade and a fog colour the game's own this is
+// the fixed pipeline's picture (the fog mixed into the vertex colour first, then the texel multiplied in: that is retail's order, and the texel is tinted by the fog).
+const char *kAtmosphereVertexShader =
+    "#version 330 core\n"
+    "layout(location = 0) in vec4 a_position;\n"
+    "layout(location = 1) in vec4 a_color;\n"
+    "layout(location = 2) in vec2 a_uv;\n"
+    "layout(location = 3) in vec4 a_specular;\n" // alpha: 255 minus the fog amount
+    "uniform vec4 u_target;\n"
+    "out vec4 v_color;\n"
+    "flat out vec4 v_flat_color;\n"
+    "out vec2 v_uv;\n"
+    "out float v_fog;\n"
+    "void main() {\n"
+    "    vec2 pixel = a_position.xy + vec2(0.5);\n"
+    "    vec2 ndc = vec2(pixel.x / u_target.x * 2.0 - 1.0, 1.0 - pixel.y / u_target.y * 2.0);\n"
+    "    float w = (u_target.z != 0.0 && a_position.w > 0.0) ? 1.0 / a_position.w : 1.0;\n"
+    "    gl_Position = vec4(ndc * w, (a_position.z * 2.0 - 1.0) * w, w);\n"
+    "    v_color = a_color;\n"
+    "    v_flat_color = a_color;\n"
+    "    v_uv = a_uv;\n"
+    "    v_fog = a_specular.a;\n"
+    "}\n";
+
+const char *kAtmosphereFragmentShader =
+    "#version 330 core\n"
+    "in vec4 v_color;\n"
+    "flat in vec4 v_flat_color;\n"
+    "in vec2 v_uv;\n"
+    "in float v_fog;\n"
+    "uniform sampler2D u_texture;\n"
+    "uniform int u_mode;\n"
+    "uniform int u_flat;\n"
+    "uniform int u_alpha_test;\n"
+    "uniform float u_alpha_ref;\n"
+    "uniform int u_coverage;\n"
+    "uniform vec4 u_grade;\n"    // this draw's class: gain rgb, gamma
+    "uniform vec4 u_tone;\n"     // saturation, floor
+    "uniform vec4 u_fog;\n"      // fog colour rgb, haze strength (0 for the sky: it has no fog)
+    "uniform float u_distance;\n" // a pixel's distance as a part of the far plane = w * u_distance
+    "out vec4 o_color;\n"
+    "void main() {\n"
+    "    vec4 color = u_flat != 0 ? v_flat_color : v_color;\n"
+    "    vec3 light = color.rgb;\n"
+    "    if (u_grade.w != 1.0) light = pow(max(light, vec3(0.0)), vec3(u_grade.w));\n"
+    "    light *= u_grade.rgb;\n"
+    "    if (u_tone.x != 1.0) light = mix(vec3(dot(light, vec3(0.299, 0.587, 0.114))), light, u_tone.x);\n"
+    "    light = max(light, vec3(u_tone.y));\n"
+    "    float fog = clamp(1.0 - v_fog, 0.0, 1.0);\n"
+    "    if (u_fog.w > 0.0) fog = max(fog, u_fog.w * clamp((u_distance / gl_FragCoord.w - 0.1) / 0.9, 0.0, 1.0));\n"
+    "    light = mix(light, u_fog.rgb, fog);\n"
+    "    vec4 lit = vec4(light, color.a);\n"
+    "    vec4 result = lit;\n"
+    "    if (u_mode == 1) result = texture(u_texture, v_uv);\n"
+    "    else if (u_mode == 2) result = texture(u_texture, v_uv) * lit;\n"
+    "    else if (u_mode == 3) result = texture(u_texture, v_uv) * lit * vec4(2.0, 2.0, 2.0, 1.0);\n"
+    "    if (u_alpha_test != 0 && result.a <= u_alpha_ref) discard;\n"
+    "    if (u_coverage != 0) result.a = clamp((result.a - 0.5) / max(fwidth(result.a), 1e-4) + 0.5, 0.0, 1.0);\n"
+    "    o_color = result;\n"
+    "}\n";
+
 // The curved screen (g_options.crt_curve), shared by every present shader (with_curve puts it after the #version line): a barrel warp in which each axis bulges by the
 // square of the other (1/32 across, 1/24 down at the corners), the screen's edge a rounded rectangle (corner radius 3% of the height) faded over one output pixel. Returns
 // the warped uv and, in edge, the coverage of the output pixel (1 inside, 0 outside: black). u_curve 0 returns the uv as it came.
@@ -443,6 +507,15 @@ GLint g_downsample_ratio = -1;
 GLint g_downsample_taps = -1;
 GLint g_uniform_coverage = -1;
 GLint g_uniform_sharp = -1;
+// The atmosphere program (built at the first grade the host hands over; never otherwise) and its uniforms
+GLuint g_atmo_program = 0;
+GLint g_atmo_target = -1, g_atmo_mode = -1, g_atmo_flat = -1, g_atmo_alpha_test = -1, g_atmo_alpha_ref = -1, g_atmo_coverage = -1;
+GLint g_atmo_grade = -1, g_atmo_tone = -1, g_atmo_fog = -1, g_atmo_distance = -1;
+OtHalAtmosphere g_atmo_look;       // the grade of the scene being drawn
+bool g_atmo_look_valid = false;
+bool g_atmo_look_dirty = false;    // the program does not have g_atmo_look's fog and distance yet
+int g_atmo_class_set = -1;         // the class whose grade the program holds (-1: none)
+bool g_atmo_tried = false;
 float g_sharp_width = 0.0f;       // u_sharp as last set (the texture's size, 0 = off); only touched with g_options.sharp_2d
 float g_sharp_height = 0.0f;
 // Ambient occlusion state (only touched with g_options.ambient_occlusion)
@@ -1530,6 +1603,12 @@ void OT_HAL_CALL video_shutdown(void) {
     gl.glDeleteBuffers(1, &g_vertex_buffer);
     gl.glDeleteVertexArrays(1, &g_vertex_array);
     gl.glDeleteProgram(g_program);
+    if (g_atmo_program != 0) {
+        gl.glDeleteProgram(g_atmo_program);
+        g_atmo_program = 0;
+    }
+    g_atmo_tried = false;
+    g_atmo_look_valid = false;
     if (g_present_program != 0) {
         gl.glDeleteProgram(g_present_program);
         g_present_program = 0;
@@ -2089,6 +2168,82 @@ uint32_t widen_lines(uint32_t topology, const OtHalVertex *vertices, uint32_t co
     return out;
 }
 
+// The atmosphere program (kAtmosphereFragmentShader): built once, on the first grade; false when it could not be (the draws then use the plain program)
+bool build_atmosphere_program() {
+    if (g_atmo_program != 0) {
+        return true;
+    }
+    if (g_atmo_tried || g_program == 0) {
+        return false;
+    }
+    g_atmo_tried = true;
+    GLuint vertex = compile(GL_VERTEX_SHADER, kAtmosphereVertexShader);
+    GLuint fragment = compile(GL_FRAGMENT_SHADER, kAtmosphereFragmentShader);
+    if (vertex == 0 || fragment == 0) {
+        fprintf(stderr, "video: atmosphere shader: %s\n", g_error);
+        return false;
+    }
+    g_atmo_program = gl.glCreateProgram();
+    gl.glAttachShader(g_atmo_program, vertex);
+    gl.glAttachShader(g_atmo_program, fragment);
+    gl.glLinkProgram(g_atmo_program);
+    GLint linked = 0;
+    gl.glGetProgramiv(g_atmo_program, GL_LINK_STATUS, &linked);
+    gl.glDeleteShader(vertex);
+    gl.glDeleteShader(fragment);
+    if (!linked) {
+        gl.glGetProgramInfoLog(g_atmo_program, sizeof(g_error), 0, g_error);
+        fprintf(stderr, "video: atmosphere program: %s\n", g_error);
+        gl.glDeleteProgram(g_atmo_program);
+        g_atmo_program = 0;
+        return false;
+    }
+    gl.glUseProgram(g_atmo_program);
+    g_atmo_target = gl.glGetUniformLocation(g_atmo_program, "u_target");
+    g_atmo_mode = gl.glGetUniformLocation(g_atmo_program, "u_mode");
+    g_atmo_flat = gl.glGetUniformLocation(g_atmo_program, "u_flat");
+    g_atmo_alpha_test = gl.glGetUniformLocation(g_atmo_program, "u_alpha_test");
+    g_atmo_alpha_ref = gl.glGetUniformLocation(g_atmo_program, "u_alpha_ref");
+    g_atmo_coverage = gl.glGetUniformLocation(g_atmo_program, "u_coverage");
+    g_atmo_grade = gl.glGetUniformLocation(g_atmo_program, "u_grade");
+    g_atmo_tone = gl.glGetUniformLocation(g_atmo_program, "u_tone");
+    g_atmo_fog = gl.glGetUniformLocation(g_atmo_program, "u_fog");
+    g_atmo_distance = gl.glGetUniformLocation(g_atmo_program, "u_distance");
+    gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_texture"), 0);
+    gl.glUseProgram(g_program);
+    // the specular word's alpha is the fourth attribute (the vertex array is the one every draw uses)
+    gl.glBindVertexArray(g_vertex_array);
+    gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
+    gl.glVertexAttribPointer(3, GL_BGRA, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(OtHalVertex), reinterpret_cast<void *>(20));
+    gl.glEnableVertexAttribArray(3);
+    printf("video: atmosphere program built\n");
+    return true;
+}
+
+// The draw's state in the atmosphere program, which the caller made current. The grade and the fog are held by the program between draws and set again only when the
+// scene's grade changed or the class did.
+void set_atmosphere_uniforms(const OtHalDrawState *state, int mode, bool coverage) {
+    gl.glUniform1i(g_atmo_mode, mode);
+    gl.glUniform4f(g_atmo_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1.0f : 0.0f, 0.0f);
+    gl.glUniform1i(g_atmo_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0);
+    gl.glUniform1i(g_atmo_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0);
+    gl.glUniform1f(g_atmo_alpha_ref, state->alpha_ref / 255.0f);
+    gl.glUniform1i(g_atmo_coverage, coverage ? 1 : 0);
+    const int cls = static_cast<int>((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT);
+    const int clamped = cls > 2 ? 0 : cls;
+    if (g_atmo_look_dirty || g_atmo_class_set != clamped) {
+        const float *grade = g_atmo_look.grade[clamped];
+        const float *tone = g_atmo_look.tone[clamped];
+        gl.glUniform4f(g_atmo_grade, grade[0], grade[1], grade[2], grade[3]);
+        gl.glUniform4f(g_atmo_tone, tone[0], tone[1], tone[2], tone[3]);
+        // the sky and the distant scenery have no fog of their own and take none from the haze
+        gl.glUniform4f(g_atmo_fog, g_atmo_look.fog[0], g_atmo_look.fog[1], g_atmo_look.fog[2], clamped == OT_HAL_ATMOSPHERE_SKY ? 0.0f : g_atmo_look.fog[3]);
+        gl.glUniform1f(g_atmo_distance, g_atmo_look.distance);
+        g_atmo_class_set = clamped;
+        g_atmo_look_dirty = false;
+    }
+}
+
 void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex *vertices, uint32_t count) {
     if (count == 0) {
         return;
@@ -2252,7 +2407,16 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
     gl.glDepthMask((state->flags & OT_HAL_DRAW_DEPTH_WRITE) ? GL_TRUE : GL_FALSE);
     gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
     gl.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(OtHalVertex)), vertices, GL_STREAM_DRAW);
+    // a draw of the atmosphere (a level's world, graded per pixel): its own program for this one draw, the plain one current again after
+    const bool atmosphere = (state->flags & OT_HAL_DRAW_ATMOSPHERE) != 0 && g_atmo_program != 0 && g_atmo_look_valid;
+    if (atmosphere) {
+        gl.glUseProgram(g_atmo_program);
+        set_atmosphere_uniforms(state, mode, coverage);
+    }
     gl.glDrawArrays(gl_topology(topology), 0, static_cast<GLsizei>(count));
+    if (atmosphere) {
+        gl.glUseProgram(g_program);
+    }
     ++g_stats.draws;
     g_stats.vertices += count;
 }
@@ -2553,6 +2717,17 @@ extern "C" const OtHalVideoBackend ot_hal_sdl_video_gl = {
     video_present,
     video_read_back,
 };
+
+// The grade of the scene about to be drawn (video.h, OtHalAtmosphere): the first call builds the atmosphere program, which only draws that carry
+// OT_HAL_DRAW_ATMOSPHERE use. Never called, the backend is what it was.
+extern "C" void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look) {
+    if (look == 0 || !build_atmosphere_program()) {
+        return;
+    }
+    g_atmo_look = *look;
+    g_atmo_look_valid = true;
+    g_atmo_look_dirty = true;
+}
 
 extern "C" void ot_hal_sdl_video_gl_hints(void) {
     OT_SDL(SDL_GL_SetAttribute)(SDL_GL_CONTEXT_MAJOR_VERSION, 3);

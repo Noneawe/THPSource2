@@ -132,6 +132,13 @@ extern "C" __declspec(dllexport) void __cdecl ot_standalone_set_draw_output(int 
     opentony::runtime::drawkit::set_output(opentony::kitdll::g_draw_output);
 }
 
+// The video's atmosphere program (weather.md): the draw path hands it the grade of each scene of a level before that scene's draws, when OT_ATMOSPHERE is set (standalone_options.cpp).
+// The video DLL registers the function that takes it; without one (or with the option off) nothing is graded and every draw is retail's.
+extern "C" __declspec(dllexport) void __cdecl ot_standalone_set_atmosphere_sink(void(__cdecl* sink)(const OtHalAtmosphere* look)) {
+    opentony::kitdll::g_draw_output.atmosphere = sink;
+    opentony::runtime::drawkit::set_output(opentony::kitdll::g_draw_output);
+}
+
 // The draw path's counts since the start (draw_kit.hpp, Counters): draws, unsupported, presents, packets, no texture, oversized, faded
 extern "C" __declspec(dllexport) void __cdecl ot_standalone_draw_counters(std::uint32_t out[7]) {
     const auto& c = opentony::runtime::drawkit::counters();

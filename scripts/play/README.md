@@ -67,3 +67,10 @@ they are tracked now.
 | `w1/cover.sh` (`cover.cpp`) | the share of each level's floor with a face above it, from the level's `.PSX` |
 | `w1/lights.py`, `w1/lighttable.py` | type 500/501 nodes per level from the TRGs; the game's per-level light records from `THawk2.exe` |
 
+
+## Weather W2: the clock (plan `weather.md`)
+
+| Script | Does |
+|---|---|
+| `w2/shot.py TAG LEVEL FRAME [VAR=..]` | a level headless (32-bit, SDL GL under Wine + Xvfb) with e.g. `OT_ATMOSPHERE=hour=23.5`: `build/w2/TAG/frame.png` in the right colours; `--diff A B` (mean and worst step, pixels over 1) and `--sheet OUT COLUMNS TAG..` (a grid of frames) |
+| `w2/hours.sh LEVEL PREFIX [FRAME]` | the game's own picture and the four stops (7, 12.5, 18.5, 23.5 h) of one level, as `build/w2/PREFIX_sheet.png` (about 45 s; run levels one after another, not in parallel) |

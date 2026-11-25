@@ -13,6 +13,7 @@ constexpr const char* kGamepad = "Gamepad";
 constexpr const char* kLauncher = "Launcher";
 constexpr const char* kGame = "Game";
 constexpr const char* kSound = "Sound";
+constexpr const char* kAtmosphere = "Atmosphere";
 constexpr const char* kHotkeysSection = "Hotkeys";
 }  // namespace
 
@@ -88,6 +89,12 @@ const std::array<const char*, 3> kAmbientOcclusionOptions = {"Off", "Low", "High
 const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
+const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Dawn & morning", "Midday", "Golden hour & sunset", "Night"};
+const std::array<const char*, 6> kWeatherNames = {"Clear", "Overcast", "Mist", "Rain", "Storm", "Snow"};
+float time_of_day_hour(int time_of_day) {
+    static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
+    return time_of_day >= 0 && time_of_day < 5 ? kHours[time_of_day] : -1.0f;
+}
 const std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", "Steve Caballero", "Kareem Campbell", "Rune Glifberg", "Eric Koston", "Bucky Lasek",
                                                   "Rodney Mullen", "Chad Muska", "Andrew Reynolds", "Geoff Rowley", "Elissa Steamer", "Jamie Thomas",
                                                   "Custom Skater 1", "Custom Skater 2", "Custom Skater 3", "Custom Skater 4", "Officer Dick", "Private Carrera",
@@ -410,6 +417,8 @@ Settings read_settings(const IniFile& ini) {
     }
     s.quick_look = std::clamp(ini.get_int(kGame, "QuickLook", d.quick_look), 0, skater_style_count(s.quick_skater) - 1);
     s.max_stats = ini.get_bool(kGame, "MaxStats", d.max_stats);
+    s.time_of_day = std::clamp(ini.get_int(kAtmosphere, "TimeOfDay", d.time_of_day), 0, static_cast<int>(kTimeOfDayNames.size()) - 1);
+    s.weather = std::clamp(ini.get_int(kAtmosphere, "Weather", d.weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
     s.speed_run_cash = ini.get_bool(kGame, "SpeedRunCash", d.speed_run_cash);
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
@@ -526,6 +535,8 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kGame, "QuickSkater", s.quick_skater);
     ini.set_int(kGame, "QuickLook", s.quick_look);
     ini.set_bool(kGame, "MaxStats", s.max_stats);
+    ini.set_int(kAtmosphere, "TimeOfDay", s.time_of_day);
+    ini.set_int(kAtmosphere, "Weather", s.weather);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
     ini.set_bool(kGame, "SpeedRunCash", s.speed_run_cash);
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
@@ -646,6 +657,17 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_QUICK_MODE", s.quick_start && s.quick_mode >= 1 && s.quick_mode <= 3 ? kQuickModes[s.quick_mode] : "");
     env.emplace_back("OT_QUICK_LOOK", s.quick_start ?std::to_string(s.quick_look) : "");
     env.emplace_back("OT_MAX_STATS", s.quick_start && s.max_stats ? "1" : "");
+    // the Experimental dropdowns (docs/LAUNCHER.md, "Atmosphere"): a quick start only, and nothing at all for the level's own time and a clear sky, so that launch is today's
+    {
+        std::string atmosphere;
+        if (s.quick_start && (s.time_of_day > 0 || s.weather > 0)) {
+            const float hour = time_of_day_hour(s.time_of_day);
+            static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "mist", "rain", "storm", "snow"};
+            atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
+                         kWeatherKeys[std::clamp(s.weather, 0, 5)];
+        }
+        env.emplace_back("OT_ATMOSPHERE", atmosphere);
+    }
     // the quick start's trick set (trick_sets.hpp): the binding block every skater's career record gets before the level builds its trick table
     env.emplace_back("OT_QUICK_TRICKS", s.quick_start && s.quick_tricks.size() == 106 ? s.quick_tricks : "");
     env.emplace_back("OT_SPEED_RUN_CASH", s.quick_start && s.quick_mode == 2 && s.speed_run_cash ? "1" : "");

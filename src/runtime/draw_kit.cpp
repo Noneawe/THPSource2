@@ -1,4 +1,5 @@
 #include "auto_views.hpp"
+#include "atmosphere.hpp"
 #include "draw_kit.hpp"
 
 #include "host_options.hpp"
@@ -181,6 +182,32 @@ void DrawKit::clear_ordering_table(std::uint32_t table, std::uint32_t count) {
     set_word_at(m_, table, 0);
 }
 
+// The atmosphere's scene (atmosphere.hpp): is this scene a level's (the skater camera is up and the level number is one the grade knows), and if so the grade of the clock
+// and the level's own colours, handed to the video once for the draws that follow; `clear` becomes the graded sky colour. Nothing of the game's memory is written.
+void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
+    atmosphere_active_ = false;
+    const atmosphere::State& state = atmosphere::state();
+    if (!state.on || g_output.atmosphere == nullptr || global_word(m_, kSkaterCamera) == 0) {
+        return;
+    }
+    const std::uint32_t level_number = global_word(m_, kCurrentLevel);
+    if (level_number > 12) {
+        return;
+    }
+    // the fog's own scale: a pixel's distance as a part of the far plane, which fog_level works out from the reciprocal depth (far edge / (span x yon scale) / rhw)
+    const std::uint32_t edges = global_word(m_, kViewportEdges);
+    const float span = static_cast<float>(half_at(m_, edges + 0xa));
+    const float far_edge = static_cast<float>(half_at(m_, edges + 0xe));
+    const float yon = f32(kFogYonScale);
+    const float scale = span > 0.0f && yon > 0.0f ? far_edge / (span * yon) : 0.0f;
+    // the colours as the game has them on the screen: through its colour levels (the fog off word stays the "off" word)
+    const std::uint32_t fog = fog_colour == 0x80000000u ? fog_colour : (level(fog_colour) & 0x00ffffffu);
+    const atmosphere::Scene scene = atmosphere::evaluate(state, static_cast<int>(level_number), clear & 0x00ffffffu, fog, scale);
+    atmosphere_active_ = true;
+    clear = scene.clear | (clear & 0xff000000u);
+    g_output.atmosphere(&scene.look);
+}
+
 // 0x004d3b40 (from the disassembly; the hardware renderer's path): a scene that is not running begins: the count moves, the fog tables are made for the fog colour, the
 // fog threshold is DpqMin over the far edge, the yon scale is the video's (1000 in texture mode 1), the state caches are reset, the target is cleared to the clear colour
 // at the device's colour levels and the depth to 0 (retail's depth is reversed).
@@ -216,6 +243,8 @@ void DrawKit::start_scene(std::uint32_t fog_colour, std::uint32_t clear_colour) 
     // A screen wider than the 2D layer: a screen of the 2D layer alone (the loading screen, a menu) is laid out for 4:3 and sits in the middle, and the game's clear colour
     // (the level's sky, left in the clear colour word) would show beside it, which a 4:3 frame never shows. Such a screen is told by the scene before it, which draws the same
     // way for as long as it lasts: its sides are black, the colour fills the middle. A scene with a projected draw (a level) keeps the colour across the whole width.
+    std::uint32_t graded_clear = clear;
+    atmosphere_scene(fog_colour, graded_clear);
     const bool wide = g_presentation.hud_width > 0 && g_presentation.screen_width > g_presentation.hud_width;
     const bool dark_sides = wide && !scene_projected_;
     scene_projected_ = false;
@@ -226,9 +255,9 @@ void DrawKit::start_scene(std::uint32_t fog_colour, std::uint32_t clear_colour) 
             g_output.video->clear(OT_HAL_CLEAR_COLOR | OT_HAL_CLEAR_DEPTH, 0xff000000u, 0.0f, nullptr);
             const std::int32_t side = (g_presentation.screen_width - g_presentation.hud_width) / 2;
             const OtHalRect middle = {side, 0, g_presentation.hud_width, global_int(m_, kScreenHeight)};
-            g_output.video->clear(OT_HAL_CLEAR_COLOR, clear, 0.0f, &middle);
+            g_output.video->clear(OT_HAL_CLEAR_COLOR, graded_clear, 0.0f, &middle);
         } else {
-            g_output.video->clear(OT_HAL_CLEAR_COLOR | OT_HAL_CLEAR_DEPTH, clear, 0.0f, nullptr);
+            g_output.video->clear(OT_HAL_CLEAR_COLOR | OT_HAL_CLEAR_DEPTH, graded_clear, 0.0f, nullptr);
         }
     }
     g_stream.clear();
@@ -334,6 +363,8 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
     flat_next_ = false;
     const bool texture_is_hal = texture_is_hal_;
     texture_is_hal_ = false;
+    const int atmosphere_class = atmosphere_class_;
+    atmosphere_class_ = -1;
     if (g_output.video != nullptr && !host_options().draws_muted) {
         if (!texture_is_hal) {
             state.texture = hal_texture(state.texture);   // the game's surface word to the HAL's handle (the movie's texture already is one)
@@ -341,13 +372,24 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
         if (double_colour_ && (state.flags & OT_HAL_DRAW_MODULATE) != 0) {
             state.flags |= OT_HAL_DRAW_MODULATE_2X;
         }
-        if (view_shift_ != 0.0f && fan_[0].z != 1.0f) {   // a projected (not 2D layer) draw inside a fitted view
-            OtHalVertex shifted[64];
+        const bool shift = view_shift_ != 0.0f && fan_[0].z != 1.0f;   // a projected (not 2D layer) draw inside a fitted view
+        if (shift || atmosphere_class >= 0) {
+            OtHalVertex adjusted[64];
             for (std::uint32_t k = 0; k < count; ++k) {
-                shifted[k] = fan_[k];
-                shifted[k].x += view_shift_;
+                adjusted[k] = fan_[k];
+                if (shift) {
+                    adjusted[k].x += view_shift_;
+                }
+                if (atmosphere_class >= 0) {
+                    // the light before the fog, and the fog amount as the specular alpha (255 minus it: the header's "255 = no fog")
+                    adjusted[k].color = double_colour_ ? light_plain_[k] : light_[k];
+                    adjusted[k].specular = static_cast<std::uint32_t>(255 - fog_amount_[k]) << 24;
+                }
             }
-            g_output.video->draw(&state, topology, shifted, count);
+            if (atmosphere_class >= 0) {
+                state.flags |= OT_HAL_DRAW_ATMOSPHERE | (static_cast<std::uint32_t>(atmosphere_class) << OT_HAL_ATMOSPHERE_CLASS_SHIFT);
+            }
+            g_output.video->draw(&state, topology, adjusted, count);
         } else {
             g_output.video->draw(&state, topology, fan_, count);
         }
@@ -602,16 +644,25 @@ void DrawKit::general_polygon(std::uint32_t packet) {
         vertex.rhw = f32(source + 12);
         flat = flat && word_at(m_, source + 12) == 0x3f800000u;
         std::uint32_t colour = (word_at(m_, source + 16) & 0x00ffffffu) | alpha;
+        const std::uint32_t unfogged = colour;
+        int fog_used = 0;
         if ((flags & 0x80000000u) == 0) {
             const int fog = fog_level(vertex.rhw);
             if (fog >= 0) {
                 colour = fogged(colour, alpha, fog);
+                fog_used = fog;
             }
         }
         if ((colour & 0xff000000u) != 0) {
             all_clear = false;
         }
         plain_[k] = colour;
+        if (atmosphere_active_) {
+            // the light: the colour before the fog (the video mixes the fog in after the grade), the alpha as the fog's table left it
+            light_plain_[k] = (unfogged & 0x00ffffffu) | (colour & 0xff000000u);
+            light_[k] = levels ? (level(unfogged) | (colour & 0xff000000u)) : light_plain_[k];
+            fog_amount_[k] = static_cast<std::uint8_t>(fog_used > 255 ? 255 : fog_used);
+        }
         if (levels) {
             colour = level(colour) | (colour & 0xff000000u);
         }
@@ -661,6 +712,17 @@ void DrawKit::general_polygon(std::uint32_t packet) {
     depth(state, depth_rule);
     if (!flat) {
         view_shift_ = view_polygon_shift(packet);   // Presentation: a part-width view's model polygon (render_presentation.hpp)
+        if (atmosphere_active_) {
+            // told apart by the packet's selector word (weather.md W1): bit 31 the sky models and the distant scenery (no fog, the background's depth), bit 2 the objects the game's
+            // light matrix lights (textured: the skater; untextured: its shadow, left alone), the rest the painted world
+            if ((flags & 0x80000000u) != 0) {
+                atmosphere_class_ = OT_HAL_ATMOSPHERE_SKY;
+            } else if ((flags & 4u) != 0) {
+                atmosphere_class_ = texture_record != 0 ? OT_HAL_ATMOSPHERE_SKATER : -1;
+            } else {
+                atmosphere_class_ = OT_HAL_ATMOSPHERE_WORLD;
+            }
+        }
     }
     if (flat) {
         fit_flat(count);

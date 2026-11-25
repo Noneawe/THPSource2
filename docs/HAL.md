@@ -443,6 +443,19 @@ preferred backend, OpenGL 3.3 the fallback.
   compares a frame with retail's: the stream draw by draw against the
   shadow adapter's `.otvh` of a traced retail frame, the picture with
   `compare_images`, and (`--memory TICKS`) the memory image.
+- **The atmosphere** (weather plan W2; `OT_ATMOSPHERE`, off by default). With it set,
+  a level's `0xB0` world draws reach the backend with `OT_HAL_DRAW_ATMOSPHERE` and a
+  class (`OT_HAL_ATMOSPHERE_WORLD`, `_SKY`, `_SKATER`: told apart by the packet's
+  selector word) in the flags, the vertex colour as the light *before* the fog (the
+  colour levels applied) and the fog amount as 255 minus the specular alpha. The
+  recorded stream and the packet in the game's memory are retail's; only the copy
+  sent to the video differs. The draw path hands the backend the scene's grade
+  (`OtHalAtmosphere`, `src/runtime/atmosphere.*`) through
+  `ot_standalone_set_atmosphere_sink` -> `ot_hal_sdl_video_gl_atmosphere`, whose
+  first call builds a second GL program (`kAtmosphereFragmentShader`, `sdl_video_gl.cpp`)
+  that only those draws use: grade the light by class, mix the fog colour in by the
+  vertex's fog amount or the haze's, then texel x colour, as retail's order is.
+  Never called, no GL call differs. `sdl_video_gpu.cpp` has none of it.
 
 ## Audio (`audio.h`)
 

@@ -174,6 +174,8 @@ void test_settings() {
     game.quick_skater = 19;
     game.quick_mode = 1;
     game.quick_look = 3;
+    game.time_of_day = 3;
+    game.weather = 3;
     game.show_fps = true;
     game.hide_hud = true;
     game.directinput_pads = true;
@@ -239,6 +241,23 @@ void test_settings() {
         quick.quick_mode = 3;
         quick.speed_run_cash = true;
         CHECK(env_of(quick, "OT_QUICK_MODE") == "competition" && env_of(quick, "OT_SPEED_RUN_CASH").empty());
+        // the Experimental dropdowns: nothing for the level's own time and a clear sky, and nothing at all outside a quick start
+        CHECK(env_of(quick, "OT_ATMOSPHERE").empty());
+        quick.time_of_day = 4;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=23.5,weather=clear");
+        quick.time_of_day = 3;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=18.5,weather=clear");
+        quick.time_of_day = 1;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear");
+        quick.time_of_day = 0;
+        quick.weather = 3;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain");
+        quick.quick_start = false;
+        CHECK(env_of(quick, "OT_ATMOSPHERE").empty());   // PLAY gets no atmosphere variable at all
+        quick.quick_start = true;
+        quick.time_of_day = 0;
+        quick.weather = 0;
+        CHECK(time_of_day_hour(0) < 0.0f && time_of_day_hour(2) == 12.5f && time_of_day_hour(99) < 0.0f);
         // the speed run's levels: the five with goals of their own
         int levels = 0;
         for (int level = 0; level < 13; ++level) {
@@ -290,6 +309,8 @@ void test_settings() {
           std::any_of(old_env.begin(), old_env.end(), [](const auto& entry) { return entry.first == "OT_ASPECT" && entry.second == "window"; }));
     CHECK(reloaded.unlock_cheats && reloaded.unlock_movies && !reloaded.quick_start && reloaded.quick_level == 12 && reloaded.quick_skater == 19 &&
           reloaded.quick_mode == 1 && reloaded.quick_look == 3);
+    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 3 && default_settings().time_of_day == 0 && default_settings().weather == 0);
+    CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 4 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
     CHECK(reloaded.hide_hud && !default_settings().hide_hud);
     CHECK(reloaded.directinput_pads && !default_settings().directinput_pads);
     {

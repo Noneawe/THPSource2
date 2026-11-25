@@ -2900,6 +2900,21 @@ private:
         }
         check_row("Max stats", "Every stat at 10.", settings.max_stats);
         trick_set_row();
+        // Experimental (the weather plan, W2): drawn by the game's own program over the level, only for the buttons below; PLAY, Career and the rest never get it
+        section("Experimental");
+        combo_row("Time of day", "The level lit for another time of day: its light, sky and haze. Default is the game as it is. New York is already night, Venice Beach already golden hour. Keys [ and ] move the hour while playing.", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size());
+        row("Weather", "Only a clear sky is drawn so far; rain, snow and the rest come next.");
+        if (ImGui::BeginCombo("##weather", kWeatherNames[static_cast<std::size_t>(settings.weather)])) {
+            for (std::size_t k = 0; k < kWeatherNames.size(); ++k) {
+                ImGui::BeginDisabled(k != 0);
+                if (ImGui::Selectable(kWeatherNames[k], settings.weather == static_cast<int>(k))) {
+                    settings.weather = static_cast<int>(k);
+                }
+                ImGui::EndDisabled();
+            }
+            ImGui::EndCombo();
+        }
+        note_if(true, "Experimental: the Quick Start buttons only.");
         section("Start");
         const bool blocked = tables && bindings_dirty() && !conflicts().empty();
         indent_to_control();
@@ -3407,6 +3422,8 @@ private:
         fresh.quick_skater = settings.quick_skater;
         fresh.quick_look = settings.quick_look;
         fresh.max_stats = settings.max_stats;
+        fresh.time_of_day = settings.time_of_day;
+        fresh.weather = settings.weather;
         fresh.quick_trick_set = settings.quick_trick_set;
         fresh.speed_run_cash = settings.speed_run_cash;
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo

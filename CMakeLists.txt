@@ -551,6 +551,14 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_options(opentony_draw_kit_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_draw_kit_test COMMAND opentony_draw_kit_test)
 
+    add_executable(opentony_atmosphere_test
+        src/runtime/atmosphere_test.cpp
+    )
+    target_link_libraries(opentony_atmosphere_test PRIVATE opentony_runtime)
+    target_compile_features(opentony_atmosphere_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_atmosphere_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_atmosphere_test COMMAND opentony_atmosphere_test)
+
     add_executable(opentony_render_model_kit_trace_test
         src/runtime/render_model_kit_trace_test.cpp
     )

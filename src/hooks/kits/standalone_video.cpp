@@ -798,6 +798,12 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
     texdump::start(kits);
     set_video(&kRecording);
     set_output(directory != nullptr ? 1 : 0, directory != nullptr ? &on_present : nullptr, nullptr);
+    // OT_ATMOSPHERE: the draw path hands the GL backend the grade of each level scene (weather.md); without the option the backend is never asked for it
+    if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && *atmosphere != '\0' && g_inner != nullptr) {
+        if (const auto set_sink = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalAtmosphere*))>(GetProcAddress(kits, "ot_standalone_set_atmosphere_sink"))) {
+            set_sink(&ot_hal_sdl_video_gl_atmosphere);
+        }
+    }
     std::printf("video: %s, frames to %s; window %s, input %s, audio %s, clock %s\n", g_inner != nullptr ? "SDL GL (recorded)" : "recorded only (no renderer)",
                 directory != nullptr ? directory : "(not kept)", g_inner != nullptr ? (show ? "shown" : "hidden") : "none", input_state, audio_state,
                 realtime ? "realtime" : "lockstep");

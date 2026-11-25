@@ -68,6 +68,9 @@ typedef struct OtHalSdlVideoOptions {
                                present filter and the target's size. Off: the picture is as it was before the option */
 } OtHalSdlVideoOptions;
 void ot_hal_sdl_video_gl_options(const OtHalSdlVideoOptions *options);
+/* The grade of the scene about to be drawn (weather.md): the first call builds a second shader program, which only the draws that carry OT_HAL_DRAW_ATMOSPHERE use (a
+ * level's world, with the vertex colour as the light before the fog). Never called, no GL call differs. */
+void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look);
 /* The render target's size right now (the mode's before init). */
 void ot_hal_sdl_video_gl_target(int32_t *width, int32_t *height, int32_t *samples);
 /* The supersampling factor (x100) the target actually has: 100 when off or when it could not be kept. */

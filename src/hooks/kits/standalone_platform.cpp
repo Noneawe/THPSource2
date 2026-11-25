@@ -26,6 +26,7 @@
 #include "standalone_music.hpp"
 #include "standalone_scores.hpp"
 #include "seam_addresses_generated.hpp"
+#include "../../runtime/atmosphere.hpp"
 #include "../../runtime/host_options.hpp"
 
 #include "input.h"
@@ -322,6 +323,38 @@ void poll_hotkeys(const OtHalInputState& state) {
     }
 }
 
+// ---- the atmosphere's live keys (weather.md W2; only with OT_ATMOSPHERE) ----------------------------------------------------------
+// [ and ] step the hour back and forward by half an hour (held: every 0.2 s), \ cycles the weather. They call the setters the mod menu will, and print the new state.
+void atmosphere_keys(const OtHalInputState& state) {
+    namespace atmo = opentony::runtime::atmosphere;
+    if (!atmo::state().on || !state.focused) {
+        return;
+    }
+    constexpr std::uint8_t kLeftBracket = 0x1a, kRightBracket = 0x1b, kBackslash = 0x2b;
+    static ULONGLONG last[3] = {};
+    static bool down[3] = {};
+    const std::uint8_t keys[3] = {kLeftBracket, kRightBracket, kBackslash};
+    const ULONGLONG now = GetTickCount64();
+    for (int k = 0; k < 3; ++k) {
+        const bool pressed = (state.keys[keys[k]] & OT_HAL_KEY_DOWN) != 0;
+        const bool fire = pressed && (!down[k] || (k < 2 && now - last[k] >= 200));
+        down[k] = pressed;
+        if (!fire) {
+            continue;
+        }
+        last[k] = now;
+        if (k == 0) {
+            atmo::step_hour(-0.5f);
+        } else if (k == 1) {
+            atmo::step_hour(0.5f);
+        } else {
+            atmo::cycle_weather();
+        }
+        std::printf("atmosphere: hour %.1f, %s\n", static_cast<double>(atmo::state().hour), atmo::weather_name(atmo::state().weather));
+        std::fflush(stdout);
+    }
+}
+
 // ---- the devices ---------------------------------------------------------------------------------------------------------------
 std::int32_t joystick_axis(std::int16_t value, std::uint32_t buttons, std::uint32_t negative, std::uint32_t positive) {
     if (buttons & negative) {
@@ -446,6 +479,7 @@ void poll_devices() {
         std::memcpy(arena::host<void>(kKeyboard + 4), state.keys, OT_HAL_KEY_COUNT);
     }
     poll_hotkeys(state);
+    atmosphere_keys(state);
     music_each_poll();           // the song's name (standalone_music.cpp); nothing without OT_MUSIC_NOW_PLAYING
     options_each_poll();         // the player's options a save file or a menu may have put back (standalone_options.cpp); nothing without them
     scenario_after_keyboard();   // 10f: the scenario's pulsed keys are gone at the next poll, as DirectInput's real state replaces them

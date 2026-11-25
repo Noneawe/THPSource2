@@ -90,8 +90,30 @@ enum OtHalDrawFlags {
     OT_HAL_DRAW_FLAT = 1u << 8,       /* one colour per triangle (its first vertex) */
     OT_HAL_DRAW_PERSPECTIVE = 1u << 9, /* perspective-correct texturing from rhw; affine otherwise */
     OT_HAL_DRAW_DEPTH_GREATER = 1u << 10, /* reversed depth: pass when z >= stored z (retail clears to 0) */
-    OT_HAL_DRAW_MODULATE_2X = 1u << 11    /* with MODULATE: texture x colour x 2 (the PlayStation's blend: 0x80 is the texture as it is) */
+    OT_HAL_DRAW_MODULATE_2X = 1u << 11,   /* with MODULATE: texture x colour x 2 (the PlayStation's blend: 0x80 is the texture as it is) */
+    OT_HAL_DRAW_ATMOSPHERE = 1u << 12,    /* a world draw of a level with the atmosphere on (weather.md): the vertex colour is the light before the fog, the specular alpha is
+                                             255 minus the fog amount, and the class (OtHalAtmosphereClass << OT_HAL_ATMOSPHERE_CLASS_SHIFT) says which grade it gets.
+                                             Backends without an atmosphere program draw it as a plain draw */
+    OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK = 3u << 13
 };
+#define OT_HAL_ATMOSPHERE_CLASS_SHIFT 13
+
+enum OtHalAtmosphereClass {
+    OT_HAL_ATMOSPHERE_WORLD = 0,  /* the level's own geometry and objects: painted vertex colours */
+    OT_HAL_ATMOSPHERE_SKY = 1,    /* the sky models and distant scenery (the no-fog bit) */
+    OT_HAL_ATMOSPHERE_SKATER = 2  /* lit by the game's light matrix: the skater */
+};
+
+/* What an atmosphere draw is graded with (the host evaluates the clock and the weather into it once a scene; `serial` changes with each new look). Per class, `grade` is
+ * {gain r, gain g, gain b, gamma} and `tone` {saturation, floor, 0, 0}: light' = max(pow(light, gamma) * gain, floor), pulled toward its own grey by the saturation.
+ * Identity (gain 1, gamma 1, saturation 1, floor 0) leaves the light as it is. The fog colour mixes in after the grade, per pixel, by the vertex's fog amount or the haze's. */
+typedef struct OtHalAtmosphere {
+    uint32_t serial;
+    float grade[3][4];  /* by OtHalAtmosphereClass */
+    float tone[3][4];
+    float fog[4];       /* r, g, b of the fog colour (0..1), haze strength 0..1: fog nearer than the level's, never further */
+    float distance;     /* fog distance of a pixel = w * distance (1 = the far plane): the fog's own scale (far edge / (span x fog yon scale)) */
+} OtHalAtmosphere;
 
 typedef struct OtHalDrawState {
     OtHalHandle texture;  /* OT_HAL_INVALID_HANDLE = untextured */

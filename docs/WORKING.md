@@ -35,7 +35,7 @@ The tools run on Windows; the repository is in WSL (`\\wsl.localhost\Ubuntu\home
 - **Python and tony:** `.tools/venv/bin/python`, `.tools/venv/bin/tony` (or `bash tony.sh ...`: it is committed executable, but a Windows-side edit can drop the bit, so never commit a mode change
   to it). Same for `run.sh`. There is no `python`/`pytest` on WSL's PATH.
 - **Line endings:** the index is LF. Check `git diff --ignore-space-at-eol` and `git ls-files --eol` before a commit; `tony hooks generate` may rewrite
-  `kit_abi.h` with CRLF (`git checkout` it). `scripts/play/m10e/eol.sh` lists files that differ only by line endings.
+  `kit_abi.h` with CRLF (`git checkout` it). `scripts/play/m10e/eol.sh` lists files that differ only by line endings. A script that reads and rewrites a file in text mode turns a CRLF file into LF (`src/hooks/kits/standalone_options.cpp` is CRLF in the index): open with `newline=''`, and check `git ls-files --eol -m` and `git diff --stat` for a whole-file change.
 - **Killing:** by PID only. `pkill -f NAME` inside `bash -c` kills its own shell and `while pgrep -f NAME` matches itself: wait on a done-file.
   A script named `dis.py` / `bisect.py` shadows a module: pick another name.
 - **Never edit a generated file** (`*_generated.*`, `standalone_natives.yml`): change its source and regenerate. A new ctest or a deleted
