@@ -40,6 +40,12 @@ they are tracked now.
 | `g4/census.py`, `sweep.py`, `table.py`; `t1/census.py` | level-of-detail census over levels and its table; texture census (texture dump on) |
 | `nb/umedia.py`, `nb/badmusic.sh` | a non-ASCII media folder; unplayable songs in the custom soundtrack |
 
+## Performance (the FPS log's `video: frame split` and `video: atmosphere per frame` lines: `docs/LAUNCHER.md`, OT_FPS)
+
+| Script | Does |
+|---|---|
+| `perf/same_frames.py DIR_A DIR_B` | the pixels that differ between two runs' `frame_NNNNN.png` (exit 1 if any): a rendering speed-up that must not move a pixel, checked by replaying one input with the old and the new build (`w4/run.py`, same frames, e.g. with `OT_MSAA=4 OT_ALPHA_TO_COVERAGE=1 OT_AMBIENT_OCCLUSION=high` as well) |
+
 ## Reconstruction (porting a retail function: `docs/working/RECONSTRUCTION.md`)
 
 | Directory | Scripts |

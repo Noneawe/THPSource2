@@ -596,6 +596,15 @@ GLint g_atmo_grade = -1, g_atmo_tone = -1, g_atmo_fog = -1, g_atmo_distance = -1
 OtHalAtmosphere g_atmo_look;       // the grade of the scene being drawn
 bool g_atmo_look_valid = false;
 bool g_atmo_look_dirty = false;    // the program does not have g_atmo_look's fog and distance yet
+// The atmosphere's program stays current over a run of its draws (a level's world is thousands in a row: switching to it and back for each one doubled the GPU's frame,
+// 2026-11-25); leave_atmosphere() makes the plain program current again before a plain draw and before any other work that uses a program or the plain one's uniforms.
+bool g_atmo_current = false;
+// The camera and the lamp lists change only with a scene's look (ot_hal_sdl_video_gl_atmosphere): sent to the program once a look, not with every draw
+uint32_t g_atmo_scene_serial = 0;
+uint32_t g_atmo_view_sent = ~0u;   // the look whose camera the program has (~0u: none)
+int32_t g_atmo_view_sent_target[2] = {0, 0};
+uint32_t g_atmo_lamps_sent = ~0u;  // the look whose lamp lists the program has
+int32_t g_plain_coverage = -1;     // u_coverage as last set in the plain program (-1 not set): an atmosphere draw changes the coverage state without it
 int g_atmo_class_set = -1;         // the class whose grade the program holds (-1: none)
 bool g_atmo_tried = false;
 GLint g_atmo_sky_on = -1, g_atmo_sky_h = -1, g_atmo_sky_z = -1, g_atmo_sky_band = -1;
@@ -721,6 +730,15 @@ const int32_t kPackMaxSide = 1024; // a larger picture is refused (a 256 x 256 t
 
 void set_error(const char *text) {
     OT_SDL(SDL_strlcpy)(g_error, text, sizeof(g_error));
+}
+
+// the plain program current again after a run of atmosphere draws
+void leave_atmosphere() {
+    if (g_atmo_current) {
+        gl.glUseProgram(g_program);
+        g_atmo_current = false;
+        ++g_stats.program_switches;
+    }
 }
 
 // time_draws: the timestamp queries, made at the first frame that wants them
@@ -1597,6 +1615,7 @@ void ao_apply() {
     if (!g_ao_pending) {
         return;
     }
+    leave_atmosphere();
     g_ao_pending = false;
     if (!g_ao_ready) {
         return;
@@ -1609,6 +1628,7 @@ void ao_apply() {
     // the draws that follow may leave these on: the coverage would take the composite's alpha, a sampler object would replace the textures' own parameters
     if (g_coverage_state == 1) {
         g_coverage_state = 0;
+        g_plain_coverage = 0;
         gl.glUniform1i(g_uniform_coverage, 0);
         gl.glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     }
@@ -1719,6 +1739,8 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
     g_sharp_width = 0.0f;
     g_sharp_height = 0.0f;
     g_coverage_state = -1;
+    g_plain_coverage = -1;
+    g_atmo_current = false;   // a new plain program is current
     gl.glUniform1i(gl.glGetUniformLocation(g_program, "u_texture"), 0);
 
     gl.glGenVertexArrays(1, &g_vertex_array);
@@ -1826,6 +1848,7 @@ void OT_HAL_CALL video_shutdown(void) {
     if (g_context == 0) {
         return;
     }
+    leave_atmosphere();
     for (uint32_t index = 1; index < kMaxTextures; ++index) {
         if (g_textures[index].name != 0) {
             gl.glDeleteTextures(1, &g_textures[index].name);
@@ -1896,6 +1919,7 @@ void OT_HAL_CALL video_shutdown(void) {
 }
 
 int OT_HAL_CALL video_set_mode(const OtHalVideoMode *mode) {
+    leave_atmosphere();   // the plain program's uniform below
     g_mode = *mode;
     if (!create_wanted_target()) {
         return 0;
@@ -2384,6 +2408,7 @@ void OT_HAL_CALL video_palette_destroy(OtHalHandle handle) {
 }
 
 void OT_HAL_CALL video_begin_frame(void) {
+    leave_atmosphere();   // a target remade here may build the occlusion's programs, which end on the plain one
     // a target that follows the window, or whose options changed, is remade between frames
     int32_t width = 0;
     int32_t height = 0;
@@ -2553,6 +2578,9 @@ bool build_atmosphere_program() {
     g_atmo_lamp_col = gl.glGetUniformLocation(g_atmo_program, "u_lamp_col");
     gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_texture"), 0);
     gl.glUseProgram(g_program);
+    g_atmo_current = false;
+    g_atmo_view_sent = ~0u;
+    g_atmo_lamps_sent = ~0u;
     // the specular word's alpha is the fourth attribute (the vertex array is the one every draw uses)
     gl.glBindVertexArray(g_vertex_array);
     gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
@@ -2585,9 +2613,12 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
     g_stats.atmo_sky_draws += sky != 0 ? 1u : 0u;
     g_stats.lamps = static_cast<uint32_t>(g_lamp_count);
     g_stats.lamps_shown = static_cast<uint32_t>(g_lamps_shown);
-    if (lamps > 0 || sky) {
-        const int32_t target_w = g_target_width != 0 ? g_target_width : g_mode.width;
-        const int32_t target_h = g_target_height != 0 ? g_target_height : g_mode.height;
+    const int32_t target_w = g_target_width != 0 ? g_target_width : g_mode.width;
+    const int32_t target_h = g_target_height != 0 ? g_target_height : g_mode.height;
+    if ((lamps > 0 || sky) && (g_atmo_view_sent != g_atmo_scene_serial || g_atmo_view_sent_target[0] != target_w || g_atmo_view_sent_target[1] != target_h)) {
+        g_atmo_view_sent = g_atmo_scene_serial;
+        g_atmo_view_sent_target[0] = target_w;
+        g_atmo_view_sent_target[1] = target_h;
         gl.glUniform4f(g_atmo_view_pos, g_atmo_look.view_pos[0], g_atmo_look.view_pos[1], g_atmo_look.view_pos[2], 0.0f);
         gl.glUniform4fv(g_atmo_view_inv, 3, &g_atmo_look.view_inv[0][0]);
         gl.glUniform4f(g_atmo_proj, g_atmo_look.projection[0], g_atmo_look.projection[1], g_atmo_look.projection[2], g_atmo_look.projection[3]);
@@ -2600,8 +2631,11 @@ void set_atmosphere_lights(const OtHalDrawState *state) {
     }
     if (lamps > 0) {
         gl.glUniform1f(g_atmo_lamp_gain, cls == OT_HAL_ATMOSPHERE_SKATER ? 0.6f : 1.0f);
-        gl.glUniform4fv(g_atmo_lamp_pos, kLampsShown, g_lamp_pos);
-        gl.glUniform4fv(g_atmo_lamp_col, kLampsShown, g_lamp_col);
+        if (g_atmo_lamps_sent != g_atmo_scene_serial) {
+            g_atmo_lamps_sent = g_atmo_scene_serial;
+            gl.glUniform4fv(g_atmo_lamp_pos, kLampsShown, g_lamp_pos);
+            gl.glUniform4fv(g_atmo_lamp_col, kLampsShown, g_lamp_col);
+        }
     }
 }
 
@@ -2891,26 +2925,35 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
         }
         mode = (state->flags & OT_HAL_DRAW_MODULATE) ? ((state->flags & OT_HAL_DRAW_MODULATE_2X) ? 3 : 2) : 1;
     }
-    if (g_options.sharp_2d && (sharp_width != g_sharp_width || sharp_height != g_sharp_height)) {
-        g_sharp_width = sharp_width;
-        g_sharp_height = sharp_height;
-        gl.glUniform2f(g_uniform_sharp, sharp_width, sharp_height);
+    // a draw of the atmosphere (a level's world, graded per pixel) is drawn with its own program, which stays current over the run of such draws; a plain draw makes the
+    // plain one current again and sets the plain one's uniforms (each program keeps its own)
+    const bool atmosphere = (state->flags & OT_HAL_DRAW_ATMOSPHERE) != 0 && g_atmo_program != 0 && g_atmo_look_valid;
+    if (!atmosphere) {
+        leave_atmosphere();
+        if (g_options.sharp_2d && (sharp_width != g_sharp_width || sharp_height != g_sharp_height)) {
+            g_sharp_width = sharp_width;
+            g_sharp_height = sharp_height;
+            gl.glUniform2f(g_uniform_sharp, sharp_width, sharp_height);
+        }
+        gl.glUniform1i(g_uniform_mode, mode);
+        gl.glUniform4f(g_uniform_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height),
+            (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1.0f : 0.0f, 0.0f);
+        gl.glUniform1i(g_uniform_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0);
+        gl.glUniform1i(g_uniform_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0);
+        gl.glUniform1f(g_uniform_alpha_ref, state->alpha_ref / 255.0f);
     }
-    gl.glUniform1i(g_uniform_mode, mode);
-    gl.glUniform4f(g_uniform_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height),
-        (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1.0f : 0.0f, 0.0f);
-    gl.glUniform1i(g_uniform_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0);
-    gl.glUniform1i(g_uniform_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0);
-    gl.glUniform1f(g_uniform_alpha_ref, state->alpha_ref / 255.0f);
     if (g_options.alpha_to_coverage && g_samples != 0) {
         if (g_coverage_state != (coverage ? 1 : 0)) {
             g_coverage_state = coverage ? 1 : 0;
-            gl.glUniform1i(g_uniform_coverage, g_coverage_state);
             if (coverage) {
                 gl.glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
             } else {
                 gl.glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
             }
+        }
+        if (!atmosphere && g_plain_coverage != g_coverage_state) {   // the atmosphere's program takes its u_coverage with every draw (set_atmosphere_uniforms)
+            g_plain_coverage = g_coverage_state;
+            gl.glUniform1i(g_uniform_coverage, g_plain_coverage);
         }
     }
     if ((state->flags & OT_HAL_DRAW_BLEND) && !coverage) {
@@ -2933,17 +2976,18 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
     gl.glDepthMask((state->flags & OT_HAL_DRAW_DEPTH_WRITE) ? GL_TRUE : GL_FALSE);
     gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
     gl.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(OtHalVertex)), vertices, GL_STREAM_DRAW);
-    // a draw of the atmosphere (a level's world, graded per pixel): its own program for this one draw, the plain one current again after
-    const bool atmosphere = (state->flags & OT_HAL_DRAW_ATMOSPHERE) != 0 && g_atmo_program != 0 && g_atmo_look_valid;
     if (atmosphere) {
         if (((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f &&
             g_atmo_look.projection[0] > 0.0f) {
             sky_band_add(topology, vertices, count);
         }
-        gl.glUseProgram(g_atmo_program);
+        if (!g_atmo_current) {
+            gl.glUseProgram(g_atmo_program);
+            g_atmo_current = true;
+            ++g_stats.program_switches;
+        }
         set_atmosphere_uniforms(state, mode, coverage);
         ++g_stats.atmo_draws;
-        g_stats.program_switches += 2;   // to the atmosphere's program and back after the draw
         if (g_lit_watch && ((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE &&
             state->texture < kMaxTextures && g_textures[state->texture].lit) {
             lit_harvest(g_textures[state->texture], topology, vertices, count);
@@ -2951,9 +2995,6 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
         }
     }
     gl.glDrawArrays(gl_topology(topology), 0, static_cast<GLsizei>(count));
-    if (atmosphere) {
-        gl.glUseProgram(g_program);
-    }
     ++g_stats.draws;
     g_stats.vertices += count;
 }
@@ -3030,6 +3071,7 @@ void read_shown_rectangle(int left, int bottom, int shown_width, int shown_heigh
 }
 
 void OT_HAL_CALL video_present(void) {
+    leave_atmosphere();
     SDL_Window *window = ot_hal_sdl_window_get();
     int width = 0;
     int height = 0;
@@ -3054,6 +3096,7 @@ void OT_HAL_CALL video_present(void) {
     // (downsample, sharp) would take its alpha as coverage and draw nothing, a black window
     if (g_coverage_state == 1) {
         g_coverage_state = 0;
+        g_plain_coverage = 0;
         gl.glUniform1i(g_uniform_coverage, 0);
         gl.glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     }
@@ -3195,6 +3238,7 @@ void OT_HAL_CALL video_present(void) {
 }
 
 int OT_HAL_CALL video_read_back(OtHalImage *image) {
+    leave_atmosphere();
     if (g_read_back == 0) {
         return 0;
     }
@@ -3265,10 +3309,13 @@ extern "C" const OtHalVideoBackend ot_hal_sdl_video_gl = {
 // The grade of the scene about to be drawn (video.h, OtHalAtmosphere): the first call builds the atmosphere program, which only draws that carry
 // OT_HAL_DRAW_ATMOSPHERE use. Never called, the backend is what it was.
 extern "C" void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look) {
+    leave_atmosphere();
     if (look == 0 || !build_atmosphere_program()) {
         return;
     }
     g_atmo_look = *look;
+    ++g_atmo_scene_serial;   // a new camera and lamp lists: sent again at the next draw that uses them
+    g_atmo_scene_serial = g_atmo_scene_serial == ~0u ? 0u : g_atmo_scene_serial;
     g_atmo_look_valid = true;
     g_atmo_look_dirty = true;
     if (look->level != g_sky_level) {
