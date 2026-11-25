@@ -1,5 +1,6 @@
 #include "auto_views.hpp"
 #include "atmosphere.hpp"
+#include "frame_pacing.hpp"
 #include "draw_kit.hpp"
 
 #include "host_options.hpp"
@@ -7,6 +8,7 @@
 #include "render_presentation.hpp"
 
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -186,6 +188,8 @@ void DrawKit::clear_ordering_table(std::uint32_t table, std::uint32_t count) {
 // and the level's own colours, handed to the video once for the draws that follow; `clear` becomes the graded sky colour. Nothing of the game's memory is written.
 void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     atmosphere_active_ = false;
+    sky_pending_ = false;
+    shadow_fade_ = 1.0f;
     const atmosphere::State& state = atmosphere::state();
     if (!state.on || g_output.atmosphere == nullptr || global_word(m_, kSkaterCamera) == 0) {
         return;
@@ -206,6 +210,45 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     atmosphere_active_ = true;
     clear = scene.clear | (clear & 0xff000000u);
     g_output.atmosphere(&scene.look);
+    // W3: the sky and the shadow. The camera's rotation and projection are read now (they are the same at the first draw); the game's time runs while the pause menu is not up.
+    if (global_word(m_, kPausedWord) == 0) {
+        sky_seconds_ += framepacing::pacing().period_ticks / 60.0;
+    }
+    shadow_fade_ = atmosphere::shadow_strength(state, static_cast<int>(level_number));
+    const std::uint32_t view = global_word(m_, kViewRecord);
+    if (state.hour >= 0.0f && view != 0 && edges != 0 && g_output.video != nullptr && !atmosphere::level_info(static_cast<int>(level_number)).indoor) {
+        for (std::uint32_t k = 0; k < 9; ++k) {
+            sky_view_.rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
+        }
+        sky_view_.focal = far_edge;
+        sky_view_.cx = static_cast<float>(half_at(m_, edges + 0x10));
+        sky_view_.cy = static_cast<float>(half_at(m_, edges + 0x12));
+        sky_view_.width = static_cast<float>(global_int(m_, kScreenWidth));
+        sky_view_.height = static_cast<float>(global_int(m_, kScreenHeight));
+        sky_pending_ = sky_view_.focal > 0.0f;
+    }
+}
+
+// W3: the sky pass, drawn before the first draw of the level's own world (the sky models and the distant scenery are in the stream before it; the nearer world covers it): one
+// additive list of triangles with no depth test, placed by the camera's rotation alone. Nothing of the game's memory is written, and it is not in the recorded stream.
+void DrawKit::sky_pass() {
+    sky_pending_ = false;
+    if (g_output.video == nullptr || host_options().draws_muted) {
+        return;
+    }
+    sky_vertices_.clear();
+    const auto now = static_cast<double>(std::time(nullptr));
+    atmosphere::build_sky(atmosphere::state(), static_cast<int>(global_word(m_, kCurrentLevel)), sky_view_, sky_seconds_, now, sky_vertices_);
+    if (sky_vertices_.empty()) {
+        return;
+    }
+    OtHalDrawState state{};
+    state.texture = OT_HAL_INVALID_HANDLE;
+    state.flags = OT_HAL_DRAW_BLEND;
+    state.src_factor = OT_HAL_FACTOR_ONE;
+    state.dst_factor = OT_HAL_FACTOR_ONE;
+    state.blend_op = OT_HAL_BLEND_OP_ADD;
+    g_output.video->draw(&state, OT_HAL_TRIANGLES, sky_vertices_.data(), static_cast<std::uint32_t>(sky_vertices_.size()));
 }
 
 // 0x004d3b40 (from the disassembly; the hardware renderer's path): a scene that is not running begins: the count moves, the fog tables are made for the fog colour, the
@@ -365,7 +408,12 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
     texture_is_hal_ = false;
     const int atmosphere_class = atmosphere_class_;
     atmosphere_class_ = -1;
+    const bool shadow = shadow_next_;
+    shadow_next_ = false;
     if (g_output.video != nullptr && !host_options().draws_muted) {
+        if (sky_pending_ && (atmosphere_class == OT_HAL_ATMOSPHERE_WORLD || atmosphere_class == OT_HAL_ATMOSPHERE_SKATER)) {
+            sky_pass();
+        }
         if (!texture_is_hal) {
             state.texture = hal_texture(state.texture);   // the game's surface word to the HAL's handle (the movie's texture already is one)
         }
@@ -390,6 +438,18 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
                 state.flags |= OT_HAL_DRAW_ATMOSPHERE | (static_cast<std::uint32_t>(atmosphere_class) << OT_HAL_ATMOSPHERE_CLASS_SHIFT);
             }
             g_output.video->draw(&state, topology, adjusted, count);
+        } else if (shadow && shadow_fade_ < 1.0f) {
+            // the skater's shadow fades with the sun: its colour and alpha scaled, whatever blend the game gave it
+            OtHalVertex faded[64];
+            for (std::uint32_t k = 0; k < count; ++k) {
+                faded[k] = fan_[k];
+                std::uint32_t colour = 0;
+                for (int shift = 0; shift < 32; shift += 8) {
+                    colour |= static_cast<std::uint32_t>(static_cast<float>((fan_[k].color >> shift) & 0xffu) * shadow_fade_ + 0.5f) << shift;
+                }
+                faded[k].color = colour;
+            }
+            g_output.video->draw(&state, topology, faded, count);
         } else {
             g_output.video->draw(&state, topology, fan_, count);
         }
@@ -719,6 +779,7 @@ void DrawKit::general_polygon(std::uint32_t packet) {
                 atmosphere_class_ = OT_HAL_ATMOSPHERE_SKY;
             } else if ((flags & 4u) != 0) {
                 atmosphere_class_ = texture_record != 0 ? OT_HAL_ATMOSPHERE_SKATER : -1;
+                shadow_next_ = texture_record == 0;
             } else {
                 atmosphere_class_ = OT_HAL_ATMOSPHERE_WORLD;
             }

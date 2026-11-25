@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 namespace opentony::runtime::atmosphere {
@@ -155,6 +156,16 @@ bool parse(const char* text, State& out) {
                     any = true;
                 }
             }
+        } else if (key == "moon") {
+            if (value == "full" || value == "real") {
+                s.moon_full = value == "full";
+                any = true;
+            }
+        } else if (key == "rare") {
+            if (value == "off" || value == "on") {
+                s.rare = value == "on";
+                any = true;
+            }
         } else if (key == "intensity" || key == "wind") {
             char* stop = nullptr;
             const float number = std::strtof(value.c_str(), &stop);
@@ -287,6 +298,427 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
     }
     scene.clear = pack(clear);
     return scene;
+}
+
+// ---- W3: the sky -----------------------------------------------------------------------------------------------------------------------------------------------------
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+constexpr float kDeg = kPi / 180.0f;
+
+struct Vec3 {
+    float x, y, z;
+};
+Vec3 operator*(Vec3 a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+Vec3 normalise(Vec3 a) {
+    const float n = std::sqrt(dot(a, a));
+    return n > 0.0f ? a * (1.0f / n) : Vec3{0.0f, -1.0f, 0.0f};
+}
+// a direction at an elevation (degrees, up is -Y) and a heading (radians, from +X toward +Z)
+Vec3 direction(float elevation_deg, float heading) {
+    const float e = elevation_deg * kDeg;
+    return {std::cos(e) * std::cos(heading), -std::sin(e), std::cos(e) * std::sin(heading)};
+}
+
+// The horizontal vector of each level's own sun (W1: the light record's "sun", the direction the light comes from; the numbers are in the plan's table)
+float sun_heading(int level) {
+    static const float table[][2] = {
+        {4017, -799}, {-2598, 3166}, {-3857, 1380}, {1189, -3920}, {-3166, 2598}, {-1567, 3784}, {4096, 0},
+        {-2896, 2896}, {0, 4096}, {3784, 1567}, {-2598, 3166}, {4017, -799}, {4017, -799},
+    };
+    if (level < 0 || level >= static_cast<int>(sizeof(table) / sizeof(table[0]))) {
+        return 0.0f;
+    }
+    return std::atan2(table[level][1], table[level][0]);
+}
+
+// the hour in [5.5, 29.5): sunrise at 5.5, sunset at 19.5, the night to the next sunrise
+float day_hour(float hour) {
+    hour = std::fmod(hour, 24.0f);
+    if (hour < 0.0f) {
+        hour += 24.0f;
+    }
+    return hour < 5.5f ? hour + 24.0f : hour;
+}
+
+struct Corner {
+    Vec3 d;
+    float c[3];
+};
+
+// The triangle list under construction: corners are directions, projected through the view; a triangle with a corner far behind the camera or wholly off the picture is not built
+struct Mesh {
+    const SkyView& view;
+    std::vector<OtHalVertex>& out;
+    static std::uint32_t pack(const float c[3]) {
+        const auto byte = [](float v) { return static_cast<std::uint32_t>(clampf(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+        return 0xff000000u | (byte(c[0]) << 16) | (byte(c[1]) << 8) | byte(c[2]);
+    }
+    bool project(Vec3 d, float& x, float& y) const {
+        const float* r = view.rot;
+        const float pz = r[6] * d.x + r[7] * d.y + r[8] * d.z;
+        if (pz < 0.2f) {
+            return false;
+        }
+        x = view.cx + view.focal * (r[0] * d.x + r[1] * d.y + r[2] * d.z) / pz;
+        y = view.cy + view.focal * (r[3] * d.x + r[4] * d.y + r[5] * d.z) / pz;
+        return true;
+    }
+    void vertex(float x, float y, const float c[3]) {
+        OtHalVertex v{};
+        v.x = x;
+        v.y = y;
+        v.z = 0.5f;
+        v.rhw = 1.0f;
+        v.color = pack(c);
+        v.specular = 0xff000000u;
+        out.push_back(v);
+    }
+    // a triangle in the screen's own pixels
+    void flat(const float xy[3][2], const float c[3][3]) {
+        const float margin = 8.0f;
+        if ((xy[0][0] < -margin && xy[1][0] < -margin && xy[2][0] < -margin) || (xy[0][0] > view.width + margin && xy[1][0] > view.width + margin && xy[2][0] > view.width + margin) ||
+            (xy[0][1] < -margin && xy[1][1] < -margin && xy[2][1] < -margin) || (xy[0][1] > view.height + margin && xy[1][1] > view.height + margin && xy[2][1] > view.height + margin)) {
+            return;
+        }
+        for (int k = 0; k < 3; ++k) {
+            vertex(xy[k][0], xy[k][1], c[k]);
+        }
+    }
+    void triangle(const Corner& a, const Corner& b, const Corner& c) {
+        float xy[3][2];
+        if (!project(a.d, xy[0][0], xy[0][1]) || !project(b.d, xy[1][0], xy[1][1]) || !project(c.d, xy[2][0], xy[2][1])) {
+            return;
+        }
+        const float colours[3][3] = {{a.c[0], a.c[1], a.c[2]}, {b.c[0], b.c[1], b.c[2]}, {c.c[0], c.c[1], c.c[2]}};
+        flat(xy, colours);
+    }
+    void quad(const Corner& a, const Corner& b, const Corner& c, const Corner& d) {
+        triangle(a, b, c);
+        triangle(a, c, d);
+    }
+};
+
+struct Ring {
+    float radius;     // degrees from the centre
+    float c[3];       // the light there
+};
+
+// A round soft shape around a direction: a fan from the centre and a strip between each pair of rings
+void rings(Mesh& mesh, Vec3 centre, const float centre_light[3], const Ring* ring, int count, int segments) {
+    const Vec3 helper = std::fabs(centre.y) < 0.9f ? Vec3{0.0f, -1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+    const Vec3 u = normalise(cross(helper, centre));
+    const Vec3 v = cross(centre, u);
+    const auto at = [&](int r, int k) {
+        const float rho = ring[r].radius * kDeg;
+        const float phi = 2.0f * kPi * static_cast<float>(k % segments) / static_cast<float>(segments);
+        Corner corner;
+        corner.d = centre * std::cos(rho) + (u * std::cos(phi) + v * std::sin(phi)) * std::sin(rho);
+        for (int c = 0; c < 3; ++c) {
+            corner.c[c] = ring[r].c[c];
+        }
+        return corner;
+    };
+    Corner middle;
+    middle.d = centre;
+    for (int c = 0; c < 3; ++c) {
+        middle.c[c] = centre_light[c];
+    }
+    for (int k = 0; k < segments; ++k) {
+        mesh.triangle(middle, at(0, k), at(0, k + 1));
+        for (int r = 0; r + 1 < count; ++r) {
+            mesh.quad(at(r, k), at(r + 1, k), at(r + 1, k + 1), at(r, k + 1));
+        }
+    }
+}
+
+std::uint32_t next(std::uint32_t& state) {
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+float unit(std::uint32_t& state) { return static_cast<float>(next(state) >> 8) / 16777216.0f; }
+
+struct Star {
+    Vec3 d;           // in the celestial frame (the pole is up)
+    float light;      // 0.2..1
+    float tint[3];
+};
+
+// About 1,500 stars from a fixed seed (a sky that is the same every run), a few bright ones and a faint band: a part of the stars lie along a great circle
+const std::vector<Star>& stars() {
+    static const std::vector<Star> list = [] {
+        std::vector<Star> out;
+        std::uint32_t seed = 0x57a25eedu;
+        const Vec3 band = normalise({0.35f, 0.75f, 0.55f});
+        const Vec3 along = normalise(cross(band, Vec3{0.0f, 1.0f, 0.0f}));
+        const Vec3 across = cross(band, along);
+        for (int k = 0; k < 1500; ++k) {
+            Star star;
+            const bool in_band = unit(seed) < 0.38f;
+            if (in_band) {
+                const float angle = 2.0f * kPi * unit(seed);
+                const float spread = (unit(seed) + unit(seed) + unit(seed) - 1.5f) * 0.28f;   // about a Gaussian of 0.12 radians
+                star.d = normalise(along * std::cos(angle) + across * std::sin(angle) + band * spread);
+            } else {
+                const float y = 2.0f * unit(seed) - 1.0f;
+                const float angle = 2.0f * kPi * unit(seed);
+                const float ring = std::sqrt(std::max(0.0f, 1.0f - y * y));
+                star.d = {ring * std::cos(angle), y, ring * std::sin(angle)};
+            }
+            const float r = unit(seed);
+            star.light = 0.2f + 0.8f * std::pow(r, 12.0f);
+            if (in_band) {
+                star.light *= 0.75f;
+            }
+            const float warm = unit(seed);   // blue-white to yellow-white
+            star.tint[0] = lerp(0.82f, 1.0f, warm);
+            star.tint[1] = lerp(0.9f, 0.95f, warm);
+            star.tint[2] = lerp(1.0f, 0.78f, warm);
+            out.push_back(star);
+        }
+        return out;
+    }();
+    return list;
+}
+
+// the celestial frame to the world: the sky turns once a day about an axis tilted from the up (-Y) toward +Z, and is hour-angle 0 at 23.5 h
+Vec3 celestial(Vec3 c, float hour) {
+    const float angle = (hour - 23.5f) * 15.0f * kDeg;
+    const float ca = std::cos(angle), sa = std::sin(angle);
+    const Vec3 turned = {c.x * ca + c.z * sa, c.y, -c.x * sa + c.z * ca};   // about the pole (celestial Y)
+    const float tilt = 40.0f * kDeg;
+    const float ct = std::cos(tilt), st = std::sin(tilt);
+    // the pole (0, 1, 0) goes to (0, ct, st) in the world: a rotation about X; the world's up is -Y, so the pole is mirrored to point upward
+    return {turned.x, -(turned.y * ct - turned.z * st), turned.y * st + turned.z * ct};
+}
+
+float smooth_between(float a, float b, float v) { return smooth((v - a) / (b - a)); }
+
+}  // namespace
+
+SkyBodies sky_bodies(float hour, int level) {
+    SkyBodies out{};
+    const float h = day_hour(hour);
+    // 62 degrees at the day's highest, down to the same below the horizon at the night's deepest, both ends at the horizon
+    const float elevation = h <= 19.5f ? 62.0f * std::sin(kPi * (h - 5.5f) / 14.0f) : -62.0f * std::sin(kPi * (h - 19.5f) / 10.0f);
+    const float base = sun_heading(level);
+    const float heading = base + (h <= 19.5f ? 10.0f * (h - 19.5f) : 22.0f * (h - 19.5f)) * kDeg;
+    const Vec3 sun = direction(elevation, heading);
+    const float moon_elevation = -0.95f * elevation;
+    const Vec3 moon = direction(moon_elevation, heading + kPi);
+    out.sun[0] = sun.x;
+    out.sun[1] = sun.y;
+    out.sun[2] = sun.z;
+    out.moon[0] = moon.x;
+    out.moon[1] = moon.y;
+    out.moon[2] = moon.z;
+    out.sun_elevation = elevation;
+    out.moon_elevation = moon_elevation;
+    out.night = smooth_between(-4.0f, -16.0f, elevation);
+    return out;
+}
+
+float moon_phase(double unix_seconds) {
+    constexpr double kNewMoon = 947182440.0;   // 2000-01-06 18:14 UTC
+    constexpr double kMonth = 29.530588853 * 86400.0;
+    double cycles = (unix_seconds - kNewMoon) / kMonth;
+    cycles -= std::floor(cycles);
+    return static_cast<float>(cycles);
+}
+
+float shadow_strength(const State& st, int level) {
+    if (st.hour < 0.0f || level_info(level).indoor) {
+        return 1.0f;
+    }
+    return smooth_between(-3.0f, 22.0f, sky_bodies(st.hour, level).sun_elevation);
+}
+
+void build_sky(const State& st, int level, const SkyView& view, double seconds, double now, std::vector<OtHalVertex>& out) {
+    if (!st.on || st.hour < 0.0f || level_info(level).indoor) {
+        return;
+    }
+    const SkyBodies bodies = sky_bodies(st.hour, level);
+    Mesh mesh{view, out};
+    const float e = bodies.sun_elevation;
+    const Vec3 sun = {bodies.sun[0], bodies.sun[1], bodies.sun[2]};
+    const Vec3 moon = {bodies.moon[0], bodies.moon[1], bodies.moon[2]};
+
+    // the glow of the horizon at dawn and at sunset: a band of soft light under the sun's side of the sky
+    const float glow = smooth_between(-10.0f, 0.0f, e) * smooth_between(22.0f, 4.0f, e);
+    if (glow > 0.0f) {
+        const float heading = std::atan2(sun.z, sun.x);
+        const float warm = smooth_between(0.0f, 14.0f, e);   // orange at the horizon, paler when the sun is higher
+        const float tint[3] = {lerp(0.46f, 0.40f, warm), lerp(0.19f, 0.24f, warm), lerp(0.06f, 0.12f, warm)};
+        constexpr int kColumns = 19;
+        constexpr float kRows[5][2] = {{-2.0f, 0.55f}, {0.0f, 1.0f}, {5.0f, 0.7f}, {12.0f, 0.32f}, {22.0f, 0.0f}};
+        for (int column = 0; column + 1 < kColumns; ++column) {
+            const float a0 = (-90.0f + 10.0f * static_cast<float>(column)) * kDeg;
+            const float a1 = a0 + 10.0f * kDeg;
+            const float f0 = std::cos(a0) * std::cos(a0), f1 = std::cos(a1) * std::cos(a1);
+            for (int row = 0; row + 1 < 5; ++row) {
+                Corner c[4];
+                const float angles[4] = {a0, a1, a1, a0};
+                const int rows[4] = {row, row, row + 1, row + 1};
+                const float fa[4] = {f0, f1, f1, f0};
+                for (int k = 0; k < 4; ++k) {
+                    c[k].d = direction(kRows[rows[k]][0], heading + angles[k]);
+                    for (int ch = 0; ch < 3; ++ch) {
+                        c[k].c[ch] = tint[ch] * glow * fa[k] * kRows[rows[k]][1];
+                    }
+                }
+                mesh.quad(c[0], c[1], c[2], c[3]);
+            }
+        }
+    }
+
+    // the sun: a disc with a soft halo, orange near the horizon, gone when it has set
+    const float sun_alpha = smooth_between(-2.5f, 1.5f, e);
+    if (sun_alpha > 0.0f) {
+        const float high = smooth_between(0.0f, 25.0f, e);
+        const float colour[3] = {1.0f, lerp(0.55f, 0.96f, high), lerp(0.25f, 0.85f, high)};
+        const auto scaled = [&](float k, float out_c[3]) {
+            for (int c = 0; c < 3; ++c) {
+                out_c[c] = colour[c] * k * sun_alpha;
+            }
+        };
+        float centre[3], halo[4][3];
+        scaled(1.0f, centre);
+        scaled(1.0f, halo[0]);
+        scaled(0.5f, halo[1]);
+        scaled(0.14f, halo[2]);
+        scaled(0.0f, halo[3]);
+        const Ring ring[4] = {{2.3f, {halo[0][0], halo[0][1], halo[0][2]}}, {5.0f, {halo[1][0], halo[1][1], halo[1][2]}}, {13.0f, {halo[2][0], halo[2][1], halo[2][2]}}, {30.0f, {0, 0, 0}}};
+        rings(mesh, sun, centre, ring, 4, 28);
+    }
+
+    // the moon, the real date's phase unless the setting says full: the lit part is a strip of scanlines between the limb and the terminator, over a faint earthlit disc
+    const float moon_alpha = smooth_between(0.0f, 10.0f, -e) * smooth_between(-3.0f, 1.0f, bodies.moon_elevation);
+    if (moon_alpha > 0.0f) {
+        const float phase = st.moon_full ? 0.5f : moon_phase(now);
+        const float radius = 3.0f;
+        const Vec3 helper = {0.0f, -1.0f, 0.0f};
+        const Vec3 right = normalise(cross(helper, moon));   // the sky's right as seen from the ground, facing the moon
+        const Vec3 up = cross(moon, right);
+        const auto on_disc = [&](float x, float y) {
+            // x, y in units of the radius; a point of the disc as a direction
+            const float rho = std::sqrt(x * x + y * y) * radius * kDeg;
+            const float phi = std::atan2(y, x);
+            const Vec3 offset = right * std::cos(phi) + up * std::sin(phi);
+            return moon * std::cos(rho) + offset * std::sin(rho);
+        };
+        const auto light = [&](float k, float c[3]) {
+            c[0] = 0.92f * k * moon_alpha;
+            c[1] = 0.93f * k * moon_alpha;
+            c[2] = 0.88f * k * moon_alpha;
+        };
+        constexpr int kSlices = 24;
+        const float cp = std::cos(2.0f * kPi * phase);
+        const bool waxing = phase < 0.5f;
+        // earthshine: the whole disc, very faint
+        {
+            float c[3];
+            light(0.07f, c);
+            const Ring ring[1] = {{radius, {c[0], c[1], c[2]}}};
+            rings(mesh, moon, c, ring, 1, 32);
+        }
+        for (int k = 0; k < kSlices; ++k) {
+            float edges[2][2];   // the lit span's two ends (x of the limb and of the terminator) at the slice's top and bottom
+            float ys[2];
+            for (int s = 0; s < 2; ++s) {
+                const float y = -1.0f + 2.0f * static_cast<float>(k + s) / static_cast<float>(kSlices);
+                const float w = std::sqrt(std::max(0.0f, 1.0f - y * y));
+                ys[s] = y;
+                if (waxing) {
+                    edges[s][0] = w * cp;   // terminator
+                    edges[s][1] = w;        // the right limb
+                } else {
+                    edges[s][0] = -w;       // the left limb
+                    edges[s][1] = -w * cp;  // terminator
+                }
+            }
+            Corner c[4];
+            const float xs[4] = {edges[0][0], edges[0][1], edges[1][1], edges[1][0]};
+            const float yy[4] = {ys[0], ys[0], ys[1], ys[1]};
+            for (int q = 0; q < 4; ++q) {
+                c[q].d = on_disc(xs[q], yy[q]);
+                light(0.95f, c[q].c);
+            }
+            mesh.quad(c[0], c[1], c[2], c[3]);
+        }
+        // a halo that grows with the lit part
+        const float lit = 0.5f - 0.5f * std::cos(2.0f * kPi * phase);
+        float inner[3], outer[3] = {0, 0, 0};
+        light(0.16f * lit, inner);
+        const Ring ring[2] = {{radius * 1.05f, {inner[0], inner[1], inner[2]}}, {radius * 4.5f, {outer[0], outer[1], outer[2]}}};
+        float centre[3];
+        light(0.16f * lit, centre);
+        rings(mesh, moon, centre, ring, 2, 28);
+    }
+
+    // the stars: soft diamonds, a few bright ones with a wider glow; fixed in the sky (they turn only with the clock), faded toward the horizon
+    if (bodies.night > 0.0f) {
+        for (const Star& star : stars()) {
+            const Vec3 d = celestial(star.d, st.hour);
+            const float fade = smooth_between(-1.0f, 12.0f, std::asin(clampf(-d.y, -1.0f, 1.0f)) / kDeg);   // the star's elevation in degrees: -Y is up
+            if (fade <= 0.0f) {
+                continue;
+            }
+            float x, y;
+            if (!mesh.project(d, x, y) || x < -6.0f || x > view.width + 6.0f || y < -6.0f || y > view.height + 6.0f) {
+                continue;
+            }
+            const float k = star.light * bodies.night * fade;
+            const float c[3] = {star.tint[0] * k, star.tint[1] * k, star.tint[2] * k};
+            const float zero[3] = {0, 0, 0};
+            const float r = 1.5f + 2.4f * star.light * star.light;
+            const float rim[4][2] = {{x - r, y}, {x, y - r}, {x + r, y}, {x, y + r}};
+            for (int q = 0; q < 4; ++q) {
+                const float xy[3][2] = {{x, y}, {rim[q][0], rim[q][1]}, {rim[(q + 1) % 4][0], rim[(q + 1) % 4][1]}};
+                const float colours[3][3] = {{c[0], c[1], c[2]}, {zero[0], zero[1], zero[2]}, {zero[0], zero[1], zero[2]}};
+                mesh.flat(xy, colours);
+            }
+        }
+    }
+
+    // a shooting star: rare, at night, on the game's own time (a pause holds it), from a fixed script of windows of 28 s
+    if (st.rare && bodies.night > 0.85f) {
+        const auto window = static_cast<std::uint32_t>(seconds / 28.0);
+        std::uint32_t seed = 0x9e3779b9u ^ (window * 2654435761u);
+        next(seed);
+        if (unit(seed) < 0.6f) {
+            const float start = 4.0f + 20.0f * unit(seed);
+            const float t = static_cast<float>(seconds - static_cast<double>(window) * 28.0) - start;
+            const float duration = 0.8f;
+            if (t >= 0.0f && t < duration) {
+                const float heading = 2.0f * kPi * unit(seed);
+                const float elevation = 25.0f + 35.0f * unit(seed);
+                const float dive = (unit(seed) < 0.5f ? -1.0f : 1.0f) * (6.0f + 6.0f * unit(seed));
+                const float run = 20.0f + 10.0f * unit(seed);
+                const auto at = [&](float u) {   // u 0..1 along the path
+                    return direction(elevation - dive * u * 0.6f, heading + run * u * kDeg);
+                };
+                const float head = t / duration;
+                const float fade = std::sin(kPi * head);
+                constexpr int kSegments = 8;
+                const float length = 0.35f;
+                for (int k = 0; k < kSegments; ++k) {
+                    const float u0 = std::max(0.0f, head - length * static_cast<float>(k + 1) / kSegments);
+                    const float u1 = std::max(0.0f, head - length * static_cast<float>(k) / kSegments);
+                    const float b0 = fade * (1.0f - static_cast<float>(k + 1) / kSegments), b1 = fade * (1.0f - static_cast<float>(k) / kSegments);
+                    const Vec3 d0 = at(u0), d1 = at(u1);
+                    const Vec3 side = normalise(cross(d1, Vec3{0.0f, -1.0f, 0.0f})) * (0.35f * kDeg);
+                    Corner a{d0 + side, {b0 * 0.9f, b0 * 0.95f, b0}}, b{d0 + side * -1.0f, {b0 * 0.9f, b0 * 0.95f, b0}};
+                    Corner c{d1 + side * -1.0f, {b1 * 0.9f, b1 * 0.95f, b1}}, d{d1 + side, {b1 * 0.9f, b1 * 0.95f, b1}};
+                    mesh.quad(a, b, c, d);
+                }
+            }
+        }
+    }
 }
 
 }  // namespace opentony::runtime::atmosphere

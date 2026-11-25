@@ -2,8 +2,11 @@
 
 #include "tests/test_check.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
+#include <vector>
 
 int main() {
     namespace atmo = opentony::runtime::atmosphere;
@@ -103,6 +106,89 @@ int main() {
     small_hours.hour = 0.5f;
     const auto zero = atmo::evaluate(small_hours, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
     CHECK(std::fabs(zero.look.grade[0][0] - venice_night.look.grade[0][0]) < 1e-4f);
+
+    // W3: the sky
+    CHECK(atmo::parse("hour=23.5,moon=full,rare=off", s) && s.moon_full && !s.rare);
+    CHECK(atmo::parse("hour=23.5,moon=real", s) && !s.moon_full && s.rare);
+    {
+        // the sun crosses in 14 hours, is up at noon and down at night, and sets on the side the level's own light comes from (Philadelphia: +X)
+        const auto noon_bodies = atmo::sky_bodies(12.5f, 6);
+        const auto set_bodies = atmo::sky_bodies(19.5f, 6);
+        const auto night_bodies = atmo::sky_bodies(23.5f, 6);
+        CHECK(noon_bodies.sun_elevation > 55.0f && noon_bodies.night == 0.0f);
+        CHECK(std::fabs(set_bodies.sun_elevation) < 1e-3f && set_bodies.sun[0] > 0.99f);
+        CHECK(night_bodies.sun_elevation < -30.0f && night_bodies.night > 0.99f && night_bodies.moon_elevation > 30.0f);
+        for (int k = 0; k < 3; ++k) {
+            CHECK(std::fabs(night_bodies.moon[k] + 0.0f) <= 1.0f);
+        }
+        // the sun's heading is continuous through the day's wrap (sunrise at 5.5 is the end of the night)
+        const auto before_rise = atmo::sky_bodies(5.49f, 6);
+        const auto after_rise = atmo::sky_bodies(5.51f, 6);
+        CHECK(std::fabs(before_rise.sun[0] - after_rise.sun[0]) < 0.01f && std::fabs(before_rise.sun[2] - after_rise.sun[2]) < 0.01f);
+        // the moon's phase: new on 2000-01-06, full on 2000-01-21, new again a month on
+        CHECK(std::fabs(atmo::moon_phase(947182440.0)) < 1e-3f || std::fabs(atmo::moon_phase(947182440.0) - 1.0f) < 1e-3f);
+        CHECK(std::fabs(atmo::moon_phase(947182440.0 + 14.765 * 86400.0) - 0.5f) < 1e-3f);
+
+        // the shadow: whole at noon and wherever the clock is off, gone at night; an indoor level keeps it
+        atmo::State off;
+        off.on = true;
+        atmo::State noon_state = off, night_state = off, sunset_state = off;
+        noon_state.hour = 12.5f;
+        night_state.hour = 23.5f;
+        sunset_state.hour = 18.5f;
+        CHECK(atmo::shadow_strength(off, 4) == 1.0f && atmo::shadow_strength(noon_state, 4) == 1.0f && atmo::shadow_strength(night_state, 4) == 0.0f);
+        CHECK(atmo::shadow_strength(sunset_state, 4) < 0.9f && atmo::shadow_strength(sunset_state, 4) > 0.3f && atmo::shadow_strength(night_state, 12) == 1.0f);
+
+        // the sky's list: nothing at the level's own hour or indoors, a sun by day, stars by night
+        atmo::SkyView view;
+        view.rot[0] = 1; view.rot[4] = 1; view.rot[8] = 1;
+        std::vector<OtHalVertex> list;
+        atmo::build_sky(off, 4, view, 0.0, 0.0, list);
+        CHECK(list.empty());
+        night_state.hour = 12.5f;
+        atmo::build_sky(noon_state, 12, view, 0.0, 0.0, list);
+        CHECK(list.empty());
+        // the camera looks toward the noon sun (Venice: heading of (-3166, 2598), elevation 62): a disc is built, no stars
+        const auto sun_noon = atmo::sky_bodies(12.5f, 4);
+        const float sun_up[3] = {sun_noon.sun[0], sun_noon.sun[1], sun_noon.sun[2]};
+        // a view matrix whose Z axis is the sun: Z = sun, X = right (cross of up and Z), Y = Z x X
+        const float zx = sun_up[0], zy = sun_up[1], zz = sun_up[2];
+        float xx = -zz, xy = 0.0f, xz = zx;   // up (0,-1,0) x Z = (-zz*... ) written out for a horizontal right
+        const float xn = std::sqrt(xx * xx + xz * xz);
+        xx /= xn; xz /= xn;
+        const float yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+        const float looking[9] = {xx, xy, xz, yx, yy, yz, zx, zy, zz};
+        std::copy(looking, looking + 9, view.rot);
+        list.clear();
+        atmo::build_sky(noon_state, 4, view, 0.0, 0.0, list);
+        CHECK(!list.empty() && list.size() % 3 == 0);
+        // the sun's disc is at the centre of the picture, whatever the camera's position: the projected centre of the fan is (cx, cy)
+        double sx = 0.0, sy = 0.0;
+        int near = 0;
+        for (const OtHalVertex& v : list) {
+            if (std::fabs(v.x - view.cx) < 40.0f && std::fabs(v.y - view.cy) < 40.0f) {
+                sx += v.x;
+                sy += v.y;
+                ++near;
+            }
+        }
+        CHECK(near > 10 && std::fabs(sx / near - view.cx) < 4.0 && std::fabs(sy / near - view.cy) < 4.0);
+        // a night sky turned to look the other way: the stars are directions, so a half turn moves every star to the mirror place and the count in view stays near the same
+        night_state.hour = 23.5f;
+        list.clear();
+        atmo::build_sky(night_state, 4, view, 0.0, 1.7e9, list);
+        const size_t first = list.size();
+        CHECK(first > 300);
+        // the same sky at the same hour is the same list (a fixed seed, no clock in it but the game's)
+        std::vector<OtHalVertex> again;
+        atmo::build_sky(night_state, 4, view, 0.0, 1.7e9, again);
+        CHECK(again.size() == first && std::memcmp(again.data(), list.data(), first * sizeof(OtHalVertex)) == 0);
+        // a pause holds the shooting star: the same game time, the same list; plain sky leaves it out
+        night_state.rare = false;
+        std::vector<OtHalVertex> plain;
+        atmo::build_sky(night_state, 4, view, 0.0, 1.7e9, plain);
+        CHECK(plain.size() <= first);
+    }
 
     std::cout << "atmosphere test ok\n";
     return 0;

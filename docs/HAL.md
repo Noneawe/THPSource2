@@ -456,6 +456,15 @@ preferred backend, OpenGL 3.3 the fallback.
   that only those draws use: grade the light by class, mix the fog colour in by the
   vertex's fog amount or the haze's, then texel x colour, as retail's order is.
   Never called, no GL call differs. `sdl_video_gpu.cpp` has none of it.
+- **The sky pass** (weather plan W3, same option, with an hour set and not at an indoor
+  level). Not a backend feature: `DrawKit::sky_pass` hands the HAL one ordinary list of
+  untextured triangles (`OT_HAL_BLEND` one + one, no depth test, no depth write) just
+  before the first world or skater draw of a scene, so the sky models and the distant
+  scenery are already in the target and every nearer world draw covers it. The sun, moon,
+  stars and horizon glow are directions in the world, projected with the view matrix's
+  rotation alone and the projection words (`atmosphere::build_sky`, `SkyView`); the list
+  is not in the recorded stream. The skater's shadow (selector bit 2, no texture) is
+  sent with its colour and alpha scaled by `atmosphere::shadow_strength`.
 
 ## Audio (`audio.h`)
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../hal/video.h"
+#include "atmosphere.hpp"
 #include "host_options.hpp"
 #include "retail_memory.hpp"
 #include "retail_services.hpp"
@@ -61,6 +62,8 @@ constexpr std::uint32_t kMovieRecord = 0x006a69f8;        // the movie's texture
 constexpr std::uint32_t kUnitScale = 0x00518d70;         // RenderProjectionUnitScale (float, 1.0)
 constexpr std::uint32_t kVideoFogYonScale = 0x005485a0;   // float
 constexpr std::uint32_t kCurrentLevel = 0x0056a898;       // the level in play (0 Hangar .. 12 Warehouse); set at once by a quick start, so it says nothing alone
+constexpr std::uint32_t kViewRecord = 0x005620e0;         // the view record (a pointer): its position at +4, its matrix, nine shorts, at +0x74
+constexpr std::uint32_t kPausedWord = 0x00561c04;         // 1 in the pause menu
 constexpr std::uint32_t kSkaterCamera = 0x0056a960;       // the skater camera's record: 0 while a level loads and in the shells, a pointer in play
 constexpr std::uint32_t kTextureMode = 0x006a6964;        // D3DTextureMode
 constexpr std::uint32_t kSoftwareRenderer = 0x029da3a0;   // D3DSoftwareRenderer
@@ -174,6 +177,14 @@ private:
     std::uint32_t light_[64]{};            // its vertex colours as the light: the levels applied, the fog not mixed in (alpha as retail's chain leaves it)
     std::uint32_t light_plain_[64]{};      // ... with Presentation::psx_colour, the light before the levels as well
     std::uint8_t fog_amount_[64]{};        // retail's fog level of each vertex, 0 none .. 255 all of the fog colour
+    // W3: the sky (sun, moon, stars, the glow of the horizon) is drawn once a scene, additive, just before the first draw of the level's own world; the skater's shadow fades with the sun
+    bool sky_pending_ = false;             // this scene has a sky pass still to draw
+    atmosphere::SkyView sky_view_{};
+    double sky_seconds_ = 0.0;             // the game's time with a pause held (a shooting star runs on it)
+    float shadow_fade_ = 1.0f;             // the shadow's strength this scene
+    bool shadow_next_ = false;             // the draw about to be emitted is the skater's shadow
+    std::vector<OtHalVertex> sky_vertices_;
+    void sky_pass();
     void atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear);   // start_scene: the grade of this scene, handed to the video; the clear colour graded
     [[nodiscard]] bool psx_texture(std::uint32_t descriptor) const;   // Presentation::psx_colour and the texture record is not one of the PC port's bitmaps
 };

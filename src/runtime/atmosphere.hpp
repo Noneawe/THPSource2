@@ -6,6 +6,7 @@
 #include "../hal/video.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace opentony::runtime::atmosphere {
 
@@ -18,6 +19,8 @@ struct State {
     int weather = kClear;     // W5 on; only clear changes the picture today
     float intensity = 0.6f;   // 0..1: how hard it rains or snows, how thick the mist is (W5)
     float wind = 0.0f;        // (W5)
+    bool moon_full = false;   // W3: the moon is always full; otherwise it has the real date's phase (OT_ATMOSPHERE moon=full|real)
+    bool rare = true;         // W3: a shooting star at night (OT_ATMOSPHERE rare=off is the plain sky)
     std::uint32_t revision = 0;   // incremented by every change: a look is worked out again when it differs
 };
 
@@ -50,5 +53,34 @@ struct Scene {
     std::uint32_t clear;
 };
 [[nodiscard]] Scene evaluate(const State& state, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale);
+
+// ---- W3: the sky (sun, moon, stars, the glow of the horizon) --------------------------------------------------------------------------------------------------------
+// The directions are in the game's world axes (up is -Y). The sky is placed with the camera's rotation only: a direction goes to the screen through the view matrix and the
+// projection words, so everything in it stays put as the camera turns and moves.
+struct SkyView {
+    float rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // the view matrix (nine shorts at view +0x74) over 4096, row major: view = rot x world
+    float focal = 384.0f;                          // the projection: x = cx + focal X / Z, y = cy + focal Y / Z
+    float cx = 320.0f;
+    float cy = 240.0f;
+    float width = 640.0f;                          // the picture, in the game's pixels: what is wholly outside it is not built
+    float height = 480.0f;
+};
+
+struct SkyBodies {
+    float sun[3];             // unit direction of the sun
+    float moon[3];            // unit direction of the moon
+    float sun_elevation;      // degrees, negative below the horizon
+    float moon_elevation;
+    float night;              // 0..1: how dark the sky is (stars, moon)
+};
+// Where the sun and the moon are at an hour in a level (the sun rises, crosses and sets in 14 hours, and sets on the side the level's own light comes from)
+[[nodiscard]] SkyBodies sky_bodies(float hour, int level);
+// The moon's phase in 0..1 (0 new, 0.5 full) at a Unix time
+[[nodiscard]] float moon_phase(double unix_seconds);
+// How strong the skater's shadow is, 0..1: 1 at noon and anywhere the clock is off, gone at night (an indoor level keeps it)
+[[nodiscard]] float shadow_strength(const State& state, int level);
+// The sky's draw: one additive triangle list (the vertices' colours are the light to add, alpha 255), empty when there is no sky to show (the level's own hour, an indoor level).
+// `seconds` is the game's own time with a pause held (a shooting star runs on it); `now` the real date for the moon's phase. Appends to `out`.
+void build_sky(const State& state, int level, const SkyView& view, double seconds, double now, std::vector<OtHalVertex>& out);
 
 }  // namespace opentony::runtime::atmosphere
