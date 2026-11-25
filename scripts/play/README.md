@@ -53,3 +53,17 @@ they are tracked now.
 | `s10d/` | `arity2.py` (live `ServiceFault` sites), `dis.sh` |
 | `standalone-warehouse/` | `realdiff.py A B` (masked `.data` diff), `run.sh` |
 | `p51t/` | `crashbis.py SCENARIO` (which rows crash a session) |
+
+## Weather (plan `weather.md`, W1: the draw census and the pixel-to-world check)
+
+| Script | Does |
+|---|---|
+| `w1/probe.patch` + `w1/w1_probe.hpp` | the draw probe, **not in the tree**: copy the header to `src/runtime/`, `git apply scripts/play/w1/probe.patch`, `ninja -C build/hooks/kits opentony_standalone` (and `kits64`); with `OT_W1_PROBE=file` the game logs per submit scope its arena range (`S`), each polygon's scope and model flags (`A`), each draw's flags, depth, texture and colour (`D`), the camera (`C`, `E`) and the state words (`G`). `git checkout` the four files and delete the header after |
+| `w1/probe.py TAG LEVEL FRAMES SHOTS` | a level headless with the probe on: `build/w1/TAG/probe.txt`, `.otvh` and PNGs (32-bit build) |
+| `w1/all_levels.sh`, `w1/sheet.py` | the probe over the 13 levels; a contact sheet of them |
+| `w1/replay.py SCRIPT POLLS TAG LEVEL [EVERY] [VIDEO=1] [VAR=..]` | a player's script replayed (64-bit) with the probe; `VIDEO=1` keeps every frame's `.otvh` (200 KB each) |
+| `w1/analyze.py`, `w1/census.py` | classes of a frame's draws by scope; the per-level table of sky, fog and colours |
+| `w1/unproject.py TAG A B` | the checked pixel-to-world formulas on two recorded frames (needs `VIDEO=1` frames) |
+| `w1/cover.sh` (`cover.cpp`) | the share of each level's floor with a face above it, from the level's `.PSX` |
+| `w1/lights.py`, `w1/lighttable.py` | type 500/501 nodes per level from the TRGs; the game's per-level light records from `THawk2.exe` |
+
