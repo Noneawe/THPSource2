@@ -847,7 +847,7 @@ private:
         const bool colour = true_colour_usable(launch) && fs::is_directory(where.package_data() / "newtex", colour_ec);   // made below when it is missing or old
         auto environment = launch_environment(launch, utf8_of(where.screenshots()), desktop != nullptr ? desktop->h : 0, utf8_of(music_root()),
                                               utf8_of(where.scores()), pack ? utf8_of(where.upscaled()) : std::string(),
-                                              colour ? utf8_of(where.true_colour()) : std::string());
+                                              colour ? utf8_of(where.true_colour()) : std::string(), utf8_of(where.config() / "Atmosphere" / "lit_textures.txt"));
         const fs::path colour_source = colour ? where.package_data() : fs::path();
         const fs::path colour_out = where.true_colour();
         if (const char* given = std::getenv("OT_TEXTURE_PACK"); given != nullptr && *given != '\0') {

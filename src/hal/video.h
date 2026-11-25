@@ -113,6 +113,16 @@ typedef struct OtHalAtmosphere {
     float tone[3][4];
     float fog[4];       /* r, g, b of the fog colour (0..1), haze strength 0..1: fog nearer than the level's, never further */
     float distance;     /* fog distance of a pixel = w * distance (1 = the far plane): the fog's own scale (far edge / (span x fog yon scale)) */
+    /* W4, night lights. `lit`: {on, off dimming, gain, lamp strength}. A texture on the lit list (the program's own list: sdl_video_gl.cpp) has its bright texels left out of the
+     * grade, by `on` (1 at the level's own hour, so Default is the art as it is; each texture comes on a little earlier or later than the rest); with `off dimming` they are
+     * dimmed when the lights are off (a car's headlights by day), and `gain` adds to them. Lamp strength is how much light the level's lit faces throw on what is near them
+     * (0: none). `view_pos` (the camera, world units), `view_inv` (the inverse of the view matrix, one row each) and `projection` ({focal, cx, cy, 0}) give a pixel its place in the
+     * world (weather.md, W1: world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw, f / rhw)); `level` is the game's number, or -1 when the scene has none. */
+    float lit[4];
+    float view_pos[4];
+    float view_inv[3][4];
+    float projection[4];
+    int32_t level;
 } OtHalAtmosphere;
 
 typedef struct OtHalDrawState {

@@ -54,6 +54,13 @@ struct Scene {
 };
 [[nodiscard]] Scene evaluate(const State& state, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale);
 
+// ---- W4: night lights ------------------------------------------------------------------------------------------------------------------------------------------------
+// How far the lights of a place are on at an hour, 0..1: off by day, coming on from 17.5 h to 20.5 h, off again from 5 h to 7 h
+[[nodiscard]] float lights_on(float hour);
+// The camera of a scene as the video needs it to give a pixel its place in the world: the position (world units), the view matrix (nine numbers, row major, the shorts at view
+// +0x74 over 4096) and the projection (focal, cx, cy). Fills look.view_pos / view_inv (the matrix's inverse) / projection. False when the matrix cannot be inverted.
+bool fill_view(OtHalAtmosphere& look, const float position[3], const float rot[9], float focal, float cx, float cy);
+
 // ---- W3: the sky (sun, moon, stars, the glow of the horizon) --------------------------------------------------------------------------------------------------------
 // The directions are in the game's world axes (up is -Y). The sky is placed with the camera's rotation only: a direction goes to the screen through the view matrix and the
 // projection words, so everything in it stays put as the camera turns and moves.

@@ -74,3 +74,11 @@ they are tracked now.
 |---|---|
 | `w2/shot.py TAG LEVEL FRAME [VAR=..]` | a level headless (32-bit, SDL GL under Wine + Xvfb) with e.g. `OT_ATMOSPHERE=hour=23.5`: `build/w2/TAG/frame.png` in the right colours; `--diff A B` (mean and worst step, pixels over 1) and `--sheet OUT COLUMNS TAG..` (a grid of frames) |
 | `w2/hours.sh LEVEL PREFIX [FRAME]` | the game's own picture and the four stops (7, 12.5, 18.5, 23.5 h) of one level, as `build/w2/PREFIX_sheet.png` (about 45 s; run levels one after another, not in parallel) |
+
+## Weather W4: night lights (plan `weather.md`)
+
+| Script | Does |
+|---|---|
+| `w4/run.py SCRIPT TAG LEVEL POLLS FRAMES [VAR=..]` | a player's input script (`scripts/input_log_to_script.py RUN/input.txt -o x.txt`) replayed in a quick start (32-bit, SDL GL under Wine + Xvfb) with e.g. `OT_ATMOSPHERE=hour=23.5 OT_FRAME_RATE=120`; the frames named come out as `build/w4/shots/TAG/frame_NNNNN.png` (about 3.5 minutes for 2,500 polls; the recorded stream of every frame is deleted) |
+| `w4/candidates.py DUMPDIR OUTDIR` | contact sheets (`cand_N.png`, the index in each cell) of the dumped world textures that might be light sources, and `cands.json`: how the built-in list `src/hal/sdl/lit_textures.h` was picked by eye |
+| `w4/litscore.py DUMPDIR TAG` | the score behind the candidates (bright share, dark share, warm tint) and what the strict rule calls lit in one run's textures (`pc-L3` = New York, PC set) |

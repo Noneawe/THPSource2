@@ -71,6 +71,10 @@ void ot_hal_sdl_video_gl_options(const OtHalSdlVideoOptions *options);
 /* The grade of the scene about to be drawn (weather.md): the first call builds a second shader program, which only the draws that carry OT_HAL_DRAW_ATMOSPHERE use (a
  * level's world, with the vertex colour as the light before the fog). Never called, no GL call differs. */
 void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look);
+/* The lit textures are on (weather.md, W4): windows, lamps and signs on the built-in list (sdl_video.h's lit_textures.h) keep their light at night, a car's headlights are off by
+ * day, and the lit faces light the ground near them. `overrides` is the text of the player's Config\Atmosphere\lit_textures.txt (a line `+<key>` adds a texture, `-<key>` takes one
+ * off; `#` starts a comment), or 0. Call it before the textures are uploaded, once; never called, no texture is looked at. */
+void ot_hal_sdl_video_gl_lit_textures(const char *overrides);
 /* The render target's size right now (the mode's before init). */
 void ot_hal_sdl_video_gl_target(int32_t *width, int32_t *height, int32_t *samples);
 /* The supersampling factor (x100) the target actually has: 100 when off or when it could not be kept. */

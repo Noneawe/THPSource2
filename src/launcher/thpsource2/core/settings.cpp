@@ -571,7 +571,7 @@ int auto_hud_size(int picture_height) {
 
 std::vector<std::pair<std::string, std::string>> launch_environment(const Settings& settings, const std::string& screenshots_dir, int display_height,
                                                                   const std::string& music_dir, const std::string& scores_file, const std::string& texture_pack_dir,
-                                                                  const std::string& true_colour_dir) {
+                                                                  const std::string& true_colour_dir, const std::string& lit_textures_file) {
     Settings s = settings;
     clamp_resolution(s);
     std::vector<std::pair<std::string, std::string>> env;
@@ -667,6 +667,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
                          kWeatherKeys[std::clamp(s.weather, 0, 5)];
         }
         env.emplace_back("OT_ATMOSPHERE", atmosphere);
+        env.emplace_back("OT_LIT_TEXTURES", !atmosphere.empty() ? lit_textures_file : "");   // the lit textures' overrides (W4): read only with an atmosphere
     }
     // the quick start's trick set (trick_sets.hpp): the binding block every skater's career record gets before the level builds its trick table
     env.emplace_back("OT_QUICK_TRICKS", s.quick_start && s.quick_tricks.size() == 106 ? s.quick_tricks : "");

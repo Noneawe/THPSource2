@@ -230,6 +230,44 @@ LevelInfo level_info(int level) {
     return {12.5f, true, 0.0f};   // the park editor's parks and anything else: no way to know
 }
 
+float lights_on(float hour) {
+    hour = std::fmod(hour, 24.0f);
+    if (hour < 0.0f) {
+        hour += 24.0f;
+    }
+    if (hour >= 12.0f) {
+        return smooth((hour - 17.5f) / 3.0f);
+    }
+    return 1.0f - smooth((hour - 5.0f) / 2.0f);
+}
+
+bool fill_view(OtHalAtmosphere& look, const float position[3], const float rot[9], float focal, float cx, float cy) {
+    const double a = rot[0], b = rot[1], c = rot[2], d = rot[3], e = rot[4], f = rot[5], g = rot[6], h = rot[7], i = rot[8];
+    const double cofactor0 = e * i - f * h, cofactor1 = f * g - d * i, cofactor2 = d * h - e * g;
+    const double det = a * cofactor0 + b * cofactor1 + c * cofactor2;
+    if (std::fabs(det) < 1e-9 || !(focal > 0.0f)) {
+        return false;
+    }
+    const double inv[9] = {cofactor0 / det, (c * h - b * i) / det, (b * f - c * e) / det,
+                           cofactor1 / det, (a * i - c * g) / det, (c * d - a * f) / det,
+                           cofactor2 / det, (b * g - a * h) / det, (a * e - b * d) / det};
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            look.view_inv[row][col] = static_cast<float>(inv[row * 3 + col]);
+        }
+        look.view_inv[row][3] = 0.0f;
+    }
+    look.view_pos[0] = position[0];
+    look.view_pos[1] = position[1];
+    look.view_pos[2] = position[2];
+    look.view_pos[3] = 0.0f;
+    look.projection[0] = focal;
+    look.projection[1] = cx;
+    look.projection[2] = cy;
+    look.projection[3] = 0.0f;
+    return true;
+}
+
 Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale) {
     Scene scene{};
     OtHalAtmosphere& look = scene.look;
@@ -244,9 +282,10 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
     look.fog[2] = fog[2];
     look.fog[3] = 0.0f;
     look.distance = fog_scale;
+    look.level = level;
     scene.clear = clear_colour & 0x00ffffffu;
     if (st.hour < 0.0f) {
-        return scene;
+        return scene;   // the level's own picture: look.lit stays zero, so no lit texture or lamp changes anything
     }
     const LevelInfo info = level_info(level);
     const Key target = at_hour(st.hour);
@@ -255,6 +294,13 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
     // less of it the nearer the hour is to its own, or its night would be darkened twice: nothing within the hour, the whole of it from four hours away
     const float already = smooth(hour_distance(st.hour, info.own_hour) / 4.0f);
     const float strength = (info.indoor ? 0.5f : 1.0f) * already;
+    // W4: the lights of the place. On by night; a level whose art is not at that hour (a lit car's headlights at noon in New York) has them dimmed off, and the level's own hour
+    // keeps its art as it is (nothing dims, nothing is added except what the night asks for)
+    const float lights = lights_on(st.hour);
+    look.lit[0] = lights;
+    look.lit[1] = (1.0f - lights) * already;
+    look.lit[2] = 0.35f * lights;
+    look.lit[3] = lights;
     const auto absolute = [strength](float v) { return lerp(1.0f, v, strength); };
     const auto relative = [strength](float a, float b, float lo, float hi) { return lerp(1.0f, clampf(a / b, lo, hi), strength); };
     // The world's light is absolute: every level's painted vertex colours are a neutral mid grey whatever hour its art shows (W1), so the hour is in the textures, the sky and

@@ -238,9 +238,11 @@ bool frame_rate_judders(int frame_rate, int vsync, float refresh_hz);
 // scores_file: <install>\Saves\highscores.tsv (src/launcher/scores.hpp), where the game appends every finished run; empty records nothing
 // texture_pack_dir: <install>\Data\Upscaled when a set exists there (empty otherwise); OT_TEXTURE_PACK is it when "Upscaled textures" is on and usable
 // true_colour_dir: <install>\Data\TrueColour when its set exists (empty otherwise); named after the upscaled folder in OT_TEXTURE_PACK ('|' between) when "True colour" is usable
+// lit_textures_file: <install>\Config\Atmosphere\lit_textures.txt (the player's `+<key>` / `-<key>` lines over the built-in list of lit textures); OT_LIT_TEXTURES is it for a quick start with an atmosphere
 std::vector<std::pair<std::string, std::string>> launch_environment(const Settings& settings, const std::string& screenshots_dir, int display_height = 0,
                                                                   const std::string& music_dir = "", const std::string& scores_file = "",
-                                                                  const std::string& texture_pack_dir = "", const std::string& true_colour_dir = "");
+                                                                  const std::string& texture_pack_dir = "", const std::string& true_colour_dir = "",
+                                                                  const std::string& lit_textures_file = "");
 
 // "Upscaled textures" takes effect: ticked, with smooth textures and texture detail on (mip maps)
 // "True-colour textures" takes effect: ticked, and the PC port's bitmaps are the ones in use (the PlayStation textures are 15-bit at source)

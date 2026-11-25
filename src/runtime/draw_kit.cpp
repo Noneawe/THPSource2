@@ -206,25 +206,39 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     const float scale = span > 0.0f && yon > 0.0f ? far_edge / (span * yon) : 0.0f;
     // the colours as the game has them on the screen: through its colour levels (the fog off word stays the "off" word)
     const std::uint32_t fog = fog_colour == 0x80000000u ? fog_colour : (level(fog_colour) & 0x00ffffffu);
-    const atmosphere::Scene scene = atmosphere::evaluate(state, static_cast<int>(level_number), clear & 0x00ffffffu, fog, scale);
+    atmosphere::Scene scene = atmosphere::evaluate(state, static_cast<int>(level_number), clear & 0x00ffffffu, fog, scale);
     atmosphere_active_ = true;
     clear = scene.clear | (clear & 0xff000000u);
+    // The camera's rotation, position and projection (they are the same at the first draw): the sky is placed by the rotation, the video gives a pixel its place in the world from
+    // all of it (W4: lamp light on the ground). Read only; the game's words are not written.
+    const std::uint32_t view = global_word(m_, kViewRecord);
+    const bool in_view = state.hour >= 0.0f && view != 0 && edges != 0;
+    atmosphere::SkyView seen{};
+    if (in_view) {
+        for (std::uint32_t k = 0; k < 9; ++k) {
+            seen.rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
+        }
+        seen.focal = far_edge;
+        seen.cx = static_cast<float>(half_at(m_, edges + 0x10));
+        seen.cy = static_cast<float>(half_at(m_, edges + 0x12));
+        seen.width = static_cast<float>(global_int(m_, kScreenWidth));
+        seen.height = static_cast<float>(global_int(m_, kScreenHeight));
+        const float position[3] = {static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4))), static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8))),
+                                   static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)))};
+        if (!atmosphere::fill_view(scene.look, position, seen.rot, seen.focal, seen.cx, seen.cy)) {
+            scene.look.lit[3] = 0.0f;   // no way to place a pixel: no lamp light (the lit textures still come on)
+        }
+    } else {
+        scene.look.lit[3] = 0.0f;
+    }
     g_output.atmosphere(&scene.look);
-    // W3: the sky and the shadow. The camera's rotation and projection are read now (they are the same at the first draw); the game's time runs while the pause menu is not up.
+    // W3: the sky and the shadow. The game's time runs while the pause menu is not up.
     if (global_word(m_, kPausedWord) == 0) {
         sky_seconds_ += framepacing::pacing().period_ticks / 60.0;
     }
     shadow_fade_ = atmosphere::shadow_strength(state, static_cast<int>(level_number));
-    const std::uint32_t view = global_word(m_, kViewRecord);
-    if (state.hour >= 0.0f && view != 0 && edges != 0 && g_output.video != nullptr && !atmosphere::level_info(static_cast<int>(level_number)).indoor) {
-        for (std::uint32_t k = 0; k < 9; ++k) {
-            sky_view_.rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
-        }
-        sky_view_.focal = far_edge;
-        sky_view_.cx = static_cast<float>(half_at(m_, edges + 0x10));
-        sky_view_.cy = static_cast<float>(half_at(m_, edges + 0x12));
-        sky_view_.width = static_cast<float>(global_int(m_, kScreenWidth));
-        sky_view_.height = static_cast<float>(global_int(m_, kScreenHeight));
+    if (in_view && g_output.video != nullptr && !atmosphere::level_info(static_cast<int>(level_number)).indoor) {
+        sky_view_ = seen;
         sky_pending_ = sky_view_.focal > 0.0f;
     }
 }

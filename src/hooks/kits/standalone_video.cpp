@@ -803,6 +803,21 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
         if (const auto set_sink = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalAtmosphere*))>(GetProcAddress(kits, "ot_standalone_set_atmosphere_sink"))) {
             set_sink(&ot_hal_sdl_video_gl_atmosphere);
         }
+        // W4: the lit textures. OT_LIT_TEXTURES names the player's overrides file (`+<key>` / `-<key>` lines); the list itself is built into the backend
+        std::string lit_text;
+        wchar_t lit_path[1024] = {};
+        const DWORD lit_length = GetEnvironmentVariableW(L"OT_LIT_TEXTURES", lit_path, 1024);
+        if (lit_length != 0 && lit_length < 1024) {
+            if (FILE* file = _wfopen(lit_path, L"rb")) {
+                char chunk[4096];
+                std::size_t got;
+                while ((got = std::fread(chunk, 1, sizeof chunk, file)) > 0 && lit_text.size() < (1u << 20)) {
+                    lit_text.append(chunk, got);
+                }
+                std::fclose(file);
+            }
+        }
+        ot_hal_sdl_video_gl_lit_textures(lit_text.c_str());
     }
     std::printf("video: %s, frames to %s; window %s, input %s, audio %s, clock %s\n", g_inner != nullptr ? "SDL GL (recorded)" : "recorded only (no renderer)",
                 directory != nullptr ? directory : "(not kept)", g_inner != nullptr ? (show ? "shown" : "hidden") : "none", input_state, audio_state,

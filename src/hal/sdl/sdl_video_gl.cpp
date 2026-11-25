@@ -5,6 +5,7 @@
 #include <SDL3/SDL_opengl.h>
 
 #include "../texture_key_hash.h"
+#include "lit_textures.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -51,7 +52,7 @@ namespace {
     X(glProvokingVertex) X(glDrawArrays) X(glGetIntegerv) X(glRenderbufferStorageMultisample)                      \
     X(glFramebufferTexture2D) X(glUniform2f)                                                                       \
     X(glGenerateMipmap) X(glGetFloatv) X(glGetStringi) X(glGenSamplers) X(glDeleteSamplers) X(glBindSampler)      \
-    X(glSamplerParameteri) X(glSamplerParameterf) X(glGetTexImage) X(glTexImage2DMultisample) X(glDrawBuffer) X(glReadBuffer) X(glUniform2i)
+    X(glSamplerParameteri) X(glSamplerParameterf) X(glGetTexImage) X(glTexImage2DMultisample) X(glDrawBuffer) X(glReadBuffer) X(glUniform2i) X(glUniform4fv)
 
 struct GlApi {
 #define OT_GL_POINTER(name) decltype(&::name) name;
@@ -155,6 +156,15 @@ const char *kAtmosphereFragmentShader =
     "uniform vec4 u_tone;\n"     // saturation, floor
     "uniform vec4 u_fog;\n"      // fog colour rgb, haze strength (0 for the sky: it has no fog)
     "uniform float u_distance;\n" // a pixel's distance as a part of the far plane = w * u_distance
+    "uniform vec4 u_lit;\n"      // this draw's lit texture (W4): lights on (this texture's own), lights off, gain, kind (0 none, 1 a lit texture, 2 a blended one)
+    "uniform vec4 u_view_pos;\n" // the camera in the world
+    "uniform vec4 u_view_inv[3];\n" // the inverse of the view matrix, a row each
+    "uniform vec4 u_proj;\n"     // focal, cx, cy
+    "uniform vec4 u_screen;\n"   // the game's picture size, the render target's size
+    "uniform int u_lamps;\n"     // lamps lighting what is near them (0: none)
+    "uniform float u_lamp_gain;\n" // how much of it this draw takes (the skater a little less than the world)
+    "uniform vec4 u_lamp_pos[8];\n" // world position, reach
+    "uniform vec4 u_lamp_col[8];\n" // colour x strength
     "out vec4 o_color;\n"
     "void main() {\n"
     "    vec4 color = u_flat != 0 ? v_flat_color : v_color;\n"
@@ -163,14 +173,46 @@ const char *kAtmosphereFragmentShader =
     "    light *= u_grade.rgb;\n"
     "    if (u_tone.x != 1.0) light = mix(vec3(dot(light, vec3(0.299, 0.587, 0.114))), light, u_tone.x);\n"
     "    light = max(light, vec3(u_tone.y));\n"
+    // lamp light on what is near a lit face: the pixel's place in the world from its depth (the plan's W1: world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw, f / rhw)), the face's
+    // direction from the screen derivatives (turned toward the camera: what is seen faces it), a soft pool by distance, kept off faces that point away from the lamp
+    "    if (u_lamps > 0) {\n"
+    "        vec2 px = vec2(gl_FragCoord.x / u_screen.z * u_screen.x, (1.0 - gl_FragCoord.y / u_screen.w) * u_screen.y) - vec2(0.5);\n"
+    "        vec3 v = vec3(px.x - u_proj.y, px.y - u_proj.z, u_proj.x) / gl_FragCoord.w;\n"
+    "        vec3 p = u_view_pos.xyz + vec3(dot(u_view_inv[0].xyz, v), dot(u_view_inv[1].xyz, v), dot(u_view_inv[2].xyz, v));\n"
+    "        vec3 n = cross(dFdx(p), dFdy(p));\n"
+    "        float nl = length(n);\n"
+    "        n = nl > 0.0 ? n / nl : vec3(0.0, -1.0, 0.0);\n"
+    "        if (dot(n, u_view_pos.xyz - p) < 0.0) n = -n;\n"
+    "        vec3 add = vec3(0.0);\n"
+    "        for (int i = 0; i < u_lamps; ++i) {\n"
+    "            vec3 d = u_lamp_pos[i].xyz - p;\n"
+    "            float dist = length(d);\n"
+    "            float f = clamp(1.0 - dist / u_lamp_pos[i].w, 0.0, 1.0);\n"
+    "            float facing = nl > 0.0 ? smoothstep(-0.2, 0.4, dot(n, d / max(dist, 1.0))) : 0.5;\n"
+    "            add += u_lamp_col[i].rgb * (f * f * facing);\n"
+    "        }\n"
+    "        light += add * u_lamp_gain * (u_mode == 3 ? 0.5 : 1.0);\n"
+    "    }\n"
     "    float fog = clamp(1.0 - v_fog, 0.0, 1.0);\n"
     "    if (u_fog.w > 0.0) fog = max(fog, u_fog.w * clamp((u_distance / gl_FragCoord.w - 0.1) / 0.9, 0.0, 1.0));\n"
+    "    vec3 raw = mix(color.rgb, u_fog.rgb, fog);\n" // the light as the art has it, before the grade (the lit texels use it)
     "    light = mix(light, u_fog.rgb, fog);\n"
     "    vec4 lit = vec4(light, color.a);\n"
     "    vec4 result = lit;\n"
-    "    if (u_mode == 1) result = texture(u_texture, v_uv);\n"
-    "    else if (u_mode == 2) result = texture(u_texture, v_uv) * lit;\n"
-    "    else if (u_mode == 3) result = texture(u_texture, v_uv) * lit * vec4(2.0, 2.0, 2.0, 1.0);\n"
+    "    vec4 tex = vec4(1.0);\n"
+    "    if (u_mode >= 1) tex = texture(u_texture, v_uv);\n"
+    "    if (u_mode == 1) result = tex;\n"
+    "    else if (u_mode == 2) result = tex * lit;\n"
+    "    else if (u_mode == 3) result = tex * lit * vec4(2.0, 2.0, 2.0, 1.0);\n"
+    // a lit texture (a window, a lamp, a sign): its bright texels keep the art's light, not the night's, and gain a little; with the lights off they are dimmed, and a blended one
+    // (a glow) is faded out
+    "    if (u_lit.w > 0.5 && u_mode >= 2) {\n"
+    "        float blended = step(1.5, u_lit.w);\n"
+    "        float mask = mix(smoothstep(0.55, 0.85, max(tex.r, max(tex.g, tex.b))), 1.0, blended);\n"
+    "        vec3 emit = tex.rgb * (raw * (1.0 + 1.5 * u_lit.z) + vec3(0.2 * u_lit.z * (1.0 - fog))) * (u_mode == 3 ? 2.0 : 1.0);\n"
+    "        result.rgb = mix(result.rgb, emit, mask * u_lit.x);\n"
+    "        result.rgb *= 1.0 - mix(0.45, 1.0, blended) * u_lit.y * mask;\n"
+    "    }\n"
     "    if (u_alpha_test != 0 && result.a <= u_alpha_ref) discard;\n"
     "    if (u_coverage != 0) result.a = clamp((result.a - 0.5) / max(fwidth(result.a), 1e-4) + 0.5, 0.0, 1.0);\n"
     "    o_color = result;\n"
@@ -456,6 +498,10 @@ struct Texture {
     uint8_t hashed;           // the last whole upload was hashed: `key` is its key (replaced or not)
     uint8_t logged;           // texture_pack_log: bit 0 a 2D draw of this upload was logged, bit 1 a world draw
     uint64_t key;
+    // lit textures (weather.md, W4; only with the atmosphere's list on): a whole upload whose key is on the list is a light source
+    uint8_t lit;
+    uint8_t lit_offset;       // 0..255 from the key: this texture's lights come on a little before or after the rest at dusk
+    float lit_rgb[3];         // the mean colour of its bright texels (the colour of the light it throws on what is near it)
 };
 
 struct Palette {
@@ -516,6 +562,26 @@ bool g_atmo_look_valid = false;
 bool g_atmo_look_dirty = false;    // the program does not have g_atmo_look's fog and distance yet
 int g_atmo_class_set = -1;         // the class whose grade the program holds (-1: none)
 bool g_atmo_tried = false;
+GLint g_atmo_lamp_gain = -1, g_atmo_lit = -1, g_atmo_view_pos = -1, g_atmo_view_inv = -1, g_atmo_proj = -1, g_atmo_screen = -1, g_atmo_lamps = -1, g_atmo_lamp_pos = -1, g_atmo_lamp_col = -1;
+// The lit textures and the lamps the lit faces make (W4). The list is the file's (lit_textures.h) with the player's `+` / `-` lines on it; off until the host asks for it.
+const int kMaxLitOverrides = 512;
+const int kMaxLamps = 768;
+const int kLampsShown = 8;
+const float kLampReach = 650.0f;      // world units (the skater is about 164 tall)
+bool g_lit_watch = false;
+uint64_t g_lit_override_key[kMaxLitOverrides];
+int8_t g_lit_override_sign[kMaxLitOverrides];
+int g_lit_override_count = 0;
+struct Lamp {
+    float pos[3];
+    float rgb[3];
+};
+Lamp g_lamps[kMaxLamps];             // what the lit faces drawn so far in this level are: points on them
+int g_lamp_count = 0;
+int32_t g_lamp_level = -2;
+int g_lamps_shown = 0;               // the nearest of them to the camera of this scene, handed to the program
+float g_lamp_pos[kLampsShown * 4];
+float g_lamp_col[kLampsShown * 4];
 float g_sharp_width = 0.0f;       // u_sharp as last set (the texture's size, 0 = off); only touched with g_options.sharp_2d
 float g_sharp_height = 0.0f;
 // Ambient occlusion state (only touched with g_options.ambient_occlusion)
@@ -1937,6 +2003,8 @@ OtHalHandle OT_HAL_CALL video_texture_create(const OtHalTextureDesc *desc) {
         texture.palette_version = 0;
         texture.mips_dirty = 1;
         texture.cutout = 0;
+        texture.lit = 0;
+        texture.lit_offset = 0;
         if (desc->format == OT_HAL_PIXEL_INDEX8 || desc->format == OT_HAL_PIXEL_INDEX4) {
             texture.indices = static_cast<uint8_t *>(OT_SDL(SDL_malloc)(static_cast<size_t>(desc->width) * desc->height));
         }
@@ -1969,11 +2037,91 @@ void upload_indexed(Texture &texture) {
     texture.cutout = 0;
 }
 
+// Whether a whole upload is a light source (W4): its key is on the list, as the player's file has changed it. The mean colour of its bright texels is the colour of the light.
+void lit_classify(Texture &texture, const void *pixels, int32_t pitch) {
+    texture.lit = 0;
+    if (texture.indices != 0 || texture.width <= 0 || texture.height <= 0) {
+        return;
+    }
+    const int32_t bytes = texture.format == OT_HAL_PIXEL_ARGB8888 ? 4
+                          : (texture.format == OT_HAL_PIXEL_ARGB1555 || texture.format == OT_HAL_PIXEL_ARGB4444 || texture.format == OT_HAL_PIXEL_RGB565) ? 2
+                                                                                                                                                        : 0;
+    if (bytes == 0 || pitch != texture.width * bytes) {
+        return;
+    }
+    const uint64_t key = ot_hal_texture_key(texture.width, texture.height, texture.format, pixels, static_cast<size_t>(texture.width) * texture.height * bytes);
+    int lit = 0;
+    for (unsigned int entry = 0; entry < sizeof(kLitDefaultKeys) / sizeof(kLitDefaultKeys[0]); ++entry) {
+        if (kLitDefaultKeys[entry] == key) {
+            lit = 1;
+        }
+    }
+    for (int over = 0; over < g_lit_override_count; ++over) {
+        if (g_lit_override_key[over] == key) {
+            lit = g_lit_override_sign[over] > 0 ? 1 : 0;
+        }
+    }
+    if (!lit) {
+        return;
+    }
+    // the bright texels' mean colour
+    float sum[3] = {0.0f, 0.0f, 0.0f};
+    int count = 0;
+    const int32_t texels = texture.width * texture.height;
+    for (int32_t at = 0; at < texels; ++at) {
+        float r, g, b, a = 1.0f;
+        if (bytes == 4) {
+            const uint32_t t = static_cast<const uint32_t *>(pixels)[at];
+            a = static_cast<float>(t >> 24) / 255.0f;
+            r = static_cast<float>((t >> 16) & 0xffu) / 255.0f;
+            g = static_cast<float>((t >> 8) & 0xffu) / 255.0f;
+            b = static_cast<float>(t & 0xffu) / 255.0f;
+        } else {
+            const uint32_t t = static_cast<const uint16_t *>(pixels)[at];
+            if (texture.format == OT_HAL_PIXEL_RGB565) {
+                r = static_cast<float>((t >> 11) & 0x1fu) / 31.0f;
+                g = static_cast<float>((t >> 5) & 0x3fu) / 63.0f;
+                b = static_cast<float>(t & 0x1fu) / 31.0f;
+            } else if (texture.format == OT_HAL_PIXEL_ARGB1555) {
+                a = static_cast<float>(t >> 15);
+                r = static_cast<float>((t >> 10) & 0x1fu) / 31.0f;
+                g = static_cast<float>((t >> 5) & 0x1fu) / 31.0f;
+                b = static_cast<float>(t & 0x1fu) / 31.0f;
+            } else {
+                a = static_cast<float>(t >> 12) / 15.0f;
+                r = static_cast<float>((t >> 8) & 0xfu) / 15.0f;
+                g = static_cast<float>((t >> 4) & 0xfu) / 15.0f;
+                b = static_cast<float>(t & 0xfu) / 15.0f;
+            }
+        }
+        if (a >= 0.5f && 0.299f * r + 0.587f * g + 0.114f * b >= 0.6f) {
+            sum[0] += r;
+            sum[1] += g;
+            sum[2] += b;
+            ++count;
+        }
+    }
+    texture.lit = 1;
+    texture.lit_offset = static_cast<uint8_t>((key >> 8) & 0xffu);
+    if (count > 0) {
+        for (int c = 0; c < 3; ++c) {
+            texture.lit_rgb[c] = sum[c] / static_cast<float>(count);
+        }
+    } else {
+        texture.lit_rgb[0] = 1.0f;
+        texture.lit_rgb[1] = 0.8f;
+        texture.lit_rgb[2] = 0.5f;
+    }
+}
+
 void OT_HAL_CALL video_texture_update(OtHalHandle handle, const OtHalRect *area, const void *pixels, int32_t pitch) {
     if (handle == 0 || handle >= kMaxTextures || g_textures[handle].name == 0) {
         return;
     }
     Texture &texture = g_textures[handle];
+    if (g_lit_watch && area->x == 0 && area->y == 0 && area->w == texture.width && area->h == texture.height) {
+        lit_classify(texture, pixels, pitch);
+    }
     if (g_pack_dir[0] != '\0') {
         if (pack_replace(texture, area, pixels, pitch)) {
             return;
@@ -2209,6 +2357,15 @@ bool build_atmosphere_program() {
     g_atmo_tone = gl.glGetUniformLocation(g_atmo_program, "u_tone");
     g_atmo_fog = gl.glGetUniformLocation(g_atmo_program, "u_fog");
     g_atmo_distance = gl.glGetUniformLocation(g_atmo_program, "u_distance");
+    g_atmo_lit = gl.glGetUniformLocation(g_atmo_program, "u_lit");
+    g_atmo_view_pos = gl.glGetUniformLocation(g_atmo_program, "u_view_pos");
+    g_atmo_view_inv = gl.glGetUniformLocation(g_atmo_program, "u_view_inv");
+    g_atmo_proj = gl.glGetUniformLocation(g_atmo_program, "u_proj");
+    g_atmo_screen = gl.glGetUniformLocation(g_atmo_program, "u_screen");
+    g_atmo_lamps = gl.glGetUniformLocation(g_atmo_program, "u_lamps");
+    g_atmo_lamp_gain = gl.glGetUniformLocation(g_atmo_program, "u_lamp_gain");
+    g_atmo_lamp_pos = gl.glGetUniformLocation(g_atmo_program, "u_lamp_pos");
+    g_atmo_lamp_col = gl.glGetUniformLocation(g_atmo_program, "u_lamp_col");
     gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_texture"), 0);
     gl.glUseProgram(g_program);
     // the specular word's alpha is the fourth attribute (the vertex array is the one every draw uses)
@@ -2220,10 +2377,41 @@ bool build_atmosphere_program() {
     return true;
 }
 
+// The lit texture of this draw and the lamps (W4). A lit texture is one on the list, drawn as a world draw of a level; its lights come on by the scene's `on` with a stagger from
+// its key; the lamps are given to the world and the skater, and only to a draw that is projected (a pixel's place in the world needs its depth).
+void set_atmosphere_lights(const OtHalDrawState *state) {
+    const int cls = static_cast<int>((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT);
+    float lit[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (g_lit_watch && cls == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE && state->texture < kMaxTextures && g_textures[state->texture].lit) {
+        const float stagger = static_cast<float>(g_textures[state->texture].lit_offset) / 255.0f;
+        float on = g_atmo_look.lit[0] * 1.6f - stagger * 0.6f;
+        on = on < 0.0f ? 0.0f : (on > 1.0f ? 1.0f : on);
+        lit[0] = on;
+        lit[1] = g_atmo_look.lit[1];
+        lit[2] = g_atmo_look.lit[2];
+        lit[3] = (state->flags & OT_HAL_DRAW_BLEND) ? 2.0f : 1.0f;
+    }
+    gl.glUniform4f(g_atmo_lit, lit[0], lit[1], lit[2], lit[3]);
+    const int lamps = (cls != OT_HAL_ATMOSPHERE_SKY && (state->flags & OT_HAL_DRAW_PERSPECTIVE) && g_atmo_look.projection[0] > 0.0f) ? g_lamps_shown : 0;
+    gl.glUniform1i(g_atmo_lamps, lamps);
+    if (lamps > 0) {
+        const int32_t target_w = g_target_width != 0 ? g_target_width : g_mode.width;
+        const int32_t target_h = g_target_height != 0 ? g_target_height : g_mode.height;
+        gl.glUniform4f(g_atmo_view_pos, g_atmo_look.view_pos[0], g_atmo_look.view_pos[1], g_atmo_look.view_pos[2], 0.0f);
+        gl.glUniform4fv(g_atmo_view_inv, 3, &g_atmo_look.view_inv[0][0]);
+        gl.glUniform4f(g_atmo_proj, g_atmo_look.projection[0], g_atmo_look.projection[1], g_atmo_look.projection[2], 0.0f);
+        gl.glUniform4f(g_atmo_screen, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), static_cast<float>(target_w), static_cast<float>(target_h));
+        gl.glUniform1f(g_atmo_lamp_gain, cls == OT_HAL_ATMOSPHERE_SKATER ? 0.6f : 1.0f);
+        gl.glUniform4fv(g_atmo_lamp_pos, kLampsShown, g_lamp_pos);
+        gl.glUniform4fv(g_atmo_lamp_col, kLampsShown, g_lamp_col);
+    }
+}
+
 // The draw's state in the atmosphere program, which the caller made current. The grade and the fog are held by the program between draws and set again only when the
 // scene's grade changed or the class did.
 void set_atmosphere_uniforms(const OtHalDrawState *state, int mode, bool coverage) {
     gl.glUniform1i(g_atmo_mode, mode);
+    set_atmosphere_lights(state);
     gl.glUniform4f(g_atmo_target, static_cast<float>(g_mode.width), static_cast<float>(g_mode.height), (state->flags & OT_HAL_DRAW_PERSPECTIVE) ? 1.0f : 0.0f, 0.0f);
     gl.glUniform1i(g_atmo_flat, (state->flags & OT_HAL_DRAW_FLAT) ? 1 : 0);
     gl.glUniform1i(g_atmo_alpha_test, (state->flags & OT_HAL_DRAW_ALPHA_TEST) ? 1 : 0);
@@ -2241,6 +2429,92 @@ void set_atmosphere_uniforms(const OtHalDrawState *state, int mode, bool coverag
         gl.glUniform1f(g_atmo_distance, g_atmo_look.distance);
         g_atmo_class_set = clamped;
         g_atmo_look_dirty = false;
+    }
+}
+
+// A point in the world from a vertex of a projected draw (the plan's W1 formula: the vertex's x, y are the game's pixels, rhw its reciprocal depth); false behind the camera
+bool lit_unproject(const OtHalVertex &vertex, float out[3]) {
+    if (!(vertex.rhw > 0.0f) || g_atmo_look.projection[0] <= 0.0f) {
+        return false;
+    }
+    const float x = (vertex.x - g_atmo_look.projection[1]) / vertex.rhw;
+    const float y = (vertex.y - g_atmo_look.projection[2]) / vertex.rhw;
+    const float z = g_atmo_look.projection[0] / vertex.rhw;
+    for (int row = 0; row < 3; ++row) {
+        out[row] = g_atmo_look.view_pos[row] + g_atmo_look.view_inv[row][0] * x + g_atmo_look.view_inv[row][1] * y + g_atmo_look.view_inv[row][2] * z;
+    }
+    return true;
+}
+
+void lit_add_lamp(const float pos[3], const float rgb[3]) {
+    for (int existing = 0; existing < g_lamp_count; ++existing) {
+        const float dx = g_lamps[existing].pos[0] - pos[0], dy = g_lamps[existing].pos[1] - pos[1], dz = g_lamps[existing].pos[2] - pos[2];
+        if (dx * dx + dy * dy + dz * dz < 140.0f * 140.0f) {
+            return;
+        }
+    }
+    if (g_lamp_count >= kMaxLamps) {
+        return;
+    }
+    Lamp &lamp = g_lamps[g_lamp_count++];
+    if (g_lamp_count == 1 || g_lamp_count == 8 || g_lamp_count == 32 || g_lamp_count == 128 || g_lamp_count == 512) {
+        printf("video: lit lamps %d (level %d)\n", g_lamp_count, static_cast<int>(g_lamp_level));
+    }
+    for (int c = 0; c < 3; ++c) {
+        lamp.pos[c] = pos[c];
+        lamp.rgb[c] = rgb[c];
+    }
+}
+
+// The faces of a lit texture drawn in a level are where its light is: a point on each, more on a face larger than a lamp's pool (a facade of windows is a row of them). Kept
+// for the level; the nearest few to the camera light the ground at each scene.
+void lit_harvest(const Texture &texture, uint32_t topology, const OtHalVertex *vertices, uint32_t count) {
+    if (g_atmo_look.lit[3] <= 0.0f || (topology != OT_HAL_TRIANGLE_FAN && topology != OT_HAL_TRIANGLES) || count < 3) {
+        return;
+    }
+    float corner[4][3];
+    uint32_t faces = topology == OT_HAL_TRIANGLES ? count / 3 : 1;
+    for (uint32_t face = 0; face < faces; ++face) {
+        const uint32_t corners = (topology == OT_HAL_TRIANGLE_FAN && count == 4) ? 4u : 3u;
+        bool ok = true;
+        for (uint32_t k = 0; k < corners; ++k) {
+            ok = ok && lit_unproject(vertices[topology == OT_HAL_TRIANGLES ? face * 3 + k : k], corner[k]);
+        }
+        if (!ok) {
+            continue;
+        }
+        // a quad: points on a grid of about 450 units; a triangle: its centre
+        int nx = 1, ny = 1;
+        if (corners == 4) {
+            const float ex = sqrtf((corner[1][0] - corner[0][0]) * (corner[1][0] - corner[0][0]) + (corner[1][1] - corner[0][1]) * (corner[1][1] - corner[0][1]) + (corner[1][2] - corner[0][2]) * (corner[1][2] - corner[0][2]));
+            const float ey = sqrtf((corner[3][0] - corner[0][0]) * (corner[3][0] - corner[0][0]) + (corner[3][1] - corner[0][1]) * (corner[3][1] - corner[0][1]) + (corner[3][2] - corner[0][2]) * (corner[3][2] - corner[0][2]));
+            if (ex > 6000.0f || ey > 6000.0f) {
+                continue;   // the scene's own walls, not a lamp
+            }
+            nx = static_cast<int>(ex / 450.0f) + 1;
+            ny = static_cast<int>(ey / 450.0f) + 1;
+            nx = nx > 4 ? 4 : nx;
+            ny = ny > 4 ? 4 : ny;
+        }
+        for (int j = 0; j < ny; ++j) {
+            for (int i = 0; i < nx; ++i) {
+                float point[3];
+                if (corners == 4) {
+                    const float s = (static_cast<float>(i) + 0.5f) / static_cast<float>(nx);
+                    const float t = (static_cast<float>(j) + 0.5f) / static_cast<float>(ny);
+                    for (int c = 0; c < 3; ++c) {
+                        const float top = corner[0][c] + (corner[1][c] - corner[0][c]) * s;
+                        const float bottom = corner[3][c] + (corner[2][c] - corner[3][c]) * s;
+                        point[c] = top + (bottom - top) * t;
+                    }
+                } else {
+                    for (int c = 0; c < 3; ++c) {
+                        point[c] = (corner[0][c] + corner[1][c] + corner[2][c]) / 3.0f;
+                    }
+                }
+                lit_add_lamp(point, texture.lit_rgb);
+            }
+        }
     }
 }
 
@@ -2412,6 +2686,10 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
     if (atmosphere) {
         gl.glUseProgram(g_atmo_program);
         set_atmosphere_uniforms(state, mode, coverage);
+        if (g_lit_watch && ((state->flags & OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK) >> OT_HAL_ATMOSPHERE_CLASS_SHIFT) == OT_HAL_ATMOSPHERE_WORLD && state->texture != OT_HAL_INVALID_HANDLE &&
+            state->texture < kMaxTextures && g_textures[state->texture].lit) {
+            lit_harvest(g_textures[state->texture], topology, vertices, count);
+        }
     }
     gl.glDrawArrays(gl_topology(topology), 0, static_cast<GLsizei>(count));
     if (atmosphere) {
@@ -2727,6 +3005,87 @@ extern "C" void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look) {
     g_atmo_look = *look;
     g_atmo_look_valid = true;
     g_atmo_look_dirty = true;
+    if (!g_lit_watch) {
+        g_lamps_shown = 0;
+        return;
+    }
+    // the lamps of this level (a new level forgets the last one's), and the nearest few to the camera for this scene
+    if (look->level != g_lamp_level) {
+        g_lamp_level = look->level;
+        g_lamp_count = 0;
+    }
+    g_lamps_shown = 0;
+    if (look->lit[3] <= 0.0f || look->projection[0] <= 0.0f) {
+        return;
+    }
+    float taken[kLampsShown];
+    int chosen[kLampsShown];
+    for (int slot = 0; slot < kLampsShown; ++slot) {
+        float best = 1e30f;
+        int pick = -1;
+        for (int lamp = 0; lamp < g_lamp_count; ++lamp) {
+            const float dx = g_lamps[lamp].pos[0] - look->view_pos[0], dy = g_lamps[lamp].pos[1] - look->view_pos[1], dz = g_lamps[lamp].pos[2] - look->view_pos[2];
+            const float d = dx * dx + dy * dy + dz * dz;
+            bool used = false;
+            for (int before = 0; before < slot; ++before) {
+                used = used || chosen[before] == lamp;
+            }
+            if (!used && d < best) {
+                best = d;
+                pick = lamp;
+            }
+        }
+        if (pick < 0) {
+            break;
+        }
+        chosen[slot] = pick;
+        taken[slot] = best;
+        g_lamp_pos[slot * 4 + 0] = g_lamps[pick].pos[0];
+        g_lamp_pos[slot * 4 + 1] = g_lamps[pick].pos[1];
+        g_lamp_pos[slot * 4 + 2] = g_lamps[pick].pos[2];
+        g_lamp_pos[slot * 4 + 3] = kLampReach;
+        // a lamp's colour: the light the texture's bright texels have, a little saturated up, by the night's strength
+        const float strength = 0.4f * look->lit[3];
+        const float warm[3] = {1.0f, 0.88f, 0.7f};
+        for (int c = 0; c < 3; ++c) {
+            g_lamp_col[slot * 4 + c] = (g_lamps[pick].rgb[c] * 0.7f + 0.27f) * warm[c] * strength;   // a third of the way to white: a lit window is not sodium
+        }
+        g_lamp_col[slot * 4 + 3] = 0.0f;
+        ++g_lamps_shown;
+    }
+    (void)taken;
+}
+
+// The list of lit textures is on (weather.md, W4): `overrides` is the text of the player's Config\Atmosphere\lit_textures.txt (`+<key>` or `-<key>` a line, `#` a comment; 0 = no file).
+// Called before the first texture is uploaded; never called, no texture is looked at.
+extern "C" void ot_hal_sdl_video_gl_lit_textures(const char *overrides) {
+    g_lit_watch = true;
+    g_lit_override_count = 0;
+    for (const char *at = overrides; at != 0 && *at != '\0';) {
+        while (*at == ' ' || *at == '\t' || *at == '\r' || *at == '\n') {
+            ++at;
+        }
+        if ((*at == '+' || *at == '-') && g_lit_override_count < kMaxLitOverrides) {
+            const int8_t sign = *at == '+' ? 1 : -1;
+            ++at;
+            uint64_t key = 0;
+            int digits = 0;
+            while ((*at >= '0' && *at <= '9') || (*at >= 'a' && *at <= 'f') || (*at >= 'A' && *at <= 'F')) {
+                const int d = *at <= '9' ? *at - '0' : (*at | 0x20) - 'a' + 10;
+                key = (key << 4) | static_cast<uint64_t>(d);
+                ++digits;
+                ++at;
+            }
+            if (digits == 16) {
+                g_lit_override_key[g_lit_override_count] = key;
+                g_lit_override_sign[g_lit_override_count] = sign;
+                ++g_lit_override_count;
+            }
+        }
+        while (*at != '\0' && *at != '\n') {
+            ++at;
+        }
+    }
 }
 
 extern "C" void ot_hal_sdl_video_gl_hints(void) {

@@ -465,6 +465,22 @@ preferred backend, OpenGL 3.3 the fallback.
   rotation alone and the projection words (`atmosphere::build_sky`, `SkyView`); the list
   is not in the recorded stream. The skater's shadow (selector bit 2, no texture) is
   sent with its colour and alpha scaled by `atmosphere::shadow_strength`.
+- **Night lights** (weather plan W4, same option). `ot_hal_sdl_video_gl_lit_textures(overrides)`
+  (called once by `standalone_video.cpp` with the text of `OT_LIT_TEXTURES`'s file) turns
+  on the backend's list of lit textures: a whole upload whose key (`texture_key_hash.h`) is in
+  `lit_textures.h` or added by a `+<key>` line, and not taken off by a `-<key>` line, is a
+  light source (`Texture::lit`; the mean colour of its bright texels is its light's colour; a
+  stagger from the key makes the lights of a street come on one after another). A world
+  draw of such a texture, in the atmosphere program, keeps its bright texels out of the
+  grade by `OtHalAtmosphere::lit` (on, off, gain), is dimmed with the lights off (a blended
+  one, a glow, is faded out), and its faces (the corners of each, unprojected with the scene's
+  `view_pos`, `view_inv`, `projection`: `world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw,
+  f / rhw)`) are remembered as lamps for the level (`level` changes forget them: up to 768
+  points, none nearer than 140 units to another). Each scene hands the program the eight
+  nearest to the camera; a pixel of a projected world or skater draw adds
+  `colour x (1 - d / 650)^2 x facing` for each, with its place from its depth and its face's
+  direction from the screen derivatives. Nothing of this runs without the option, and with
+  the level's own hour (`lit` zero) a lit texture is drawn as any other.
 
 ## Audio (`audio.h`)
 

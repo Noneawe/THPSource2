@@ -190,6 +190,47 @@ int main() {
         CHECK(plain.size() <= first);
     }
 
+    // W4: the lights of a place are off by day, on from dusk and off again at dawn; the level's own hour leaves the lit textures and the lamps alone
+    {
+        CHECK(atmo::lights_on(12.5f) == 0.0f && atmo::lights_on(17.0f) == 0.0f && atmo::lights_on(23.5f) == 1.0f && atmo::lights_on(2.0f) == 1.0f && atmo::lights_on(8.0f) == 0.0f);
+        CHECK(atmo::lights_on(18.5f) > 0.1f && atmo::lights_on(18.5f) < 0.6f && atmo::lights_on(19.0f) > atmo::lights_on(18.5f));   // coming on through the evening
+        CHECK(atmo::lights_on(6.0f) > 0.0f && atmo::lights_on(6.0f) < 1.0f && atmo::lights_on(-0.5f) == 1.0f);
+        atmo::State clock;
+        clock.on = true;
+        clock.hour = -1.0f;
+        const atmo::Scene own = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);
+        CHECK(own.look.lit[0] == 0.0f && own.look.lit[1] == 0.0f && own.look.lit[2] == 0.0f && own.look.lit[3] == 0.0f && own.look.level == 3);
+        clock.hour = 23.5f;
+        const atmo::Scene night = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);   // New York at Night: its own picture, with its lights on and a lamp's pool
+        CHECK(night.look.lit[0] == 1.0f && night.look.lit[1] == 0.0f && night.look.lit[2] > 0.0f && night.look.lit[3] == 1.0f);
+        clock.hour = 12.5f;
+        const atmo::Scene noon = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);   // New York at Midday: its art is night, so its lights (a car's) are off
+        CHECK(noon.look.lit[0] == 0.0f && noon.look.lit[1] == 1.0f && noon.look.lit[2] == 0.0f && noon.look.lit[3] == 0.0f);
+        const atmo::Scene venice = atmo::evaluate(clock, 4, 0xc3d6dc, 0xc3d6dc, 1.0f);   // Venice Beach at Midday: its own hour, nothing dims
+        CHECK(venice.look.lit[1] == 0.0f);
+
+        // a pixel's place in the world: the inverse of the view matrix and the camera, as W1 checked them. A view turned a quarter about Y, looking at a point and projecting it back
+        const float position[3] = {100.0f, -215.0f, -400.0f};
+        const float rot[9] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, -1.0f, 0.0f, 0.0f};   // view = rot x (world - position): the camera looks along world +X
+        OtHalAtmosphere look{};
+        CHECK(atmo::fill_view(look, position, rot, 384.0f, 320.0f, 240.0f));
+        const float world[3] = {900.0f, 35.0f, -150.0f};
+        float view[3];
+        for (int row = 0; row < 3; ++row) {
+            view[row] = rot[row * 3] * (world[0] - position[0]) + rot[row * 3 + 1] * (world[1] - position[1]) + rot[row * 3 + 2] * (world[2] - position[2]);
+        }
+        const float x = 320.0f + 384.0f * view[0] / view[2];
+        const float y = 240.0f + 384.0f * view[1] / view[2];
+        const float rhw = 384.0f / view[2];
+        const float vx = (x - look.projection[1]) / rhw, vy = (y - look.projection[2]) / rhw, vz = look.projection[0] / rhw;
+        for (int row = 0; row < 3; ++row) {
+            const float back = look.view_pos[row] + look.view_inv[row][0] * vx + look.view_inv[row][1] * vy + look.view_inv[row][2] * vz;
+            CHECK(std::fabs(back - world[row]) < 0.01f);
+        }
+        const float flat[9] = {1, 0, 0, 2, 0, 0, 0, 0, 1};
+        CHECK(!atmo::fill_view(look, position, flat, 384.0f, 320.0f, 240.0f));   // a matrix with no inverse places nothing
+    }
+
     std::cout << "atmosphere test ok\n";
     return 0;
 }

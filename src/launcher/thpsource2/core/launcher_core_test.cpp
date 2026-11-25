@@ -252,6 +252,21 @@ void test_settings() {
         quick.time_of_day = 0;
         quick.weather = 3;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain");
+        {   // the lit textures' overrides file (W4): handed over with an atmosphere, never without one
+            const std::string lit = "C:\\Games\\THPS2\\Config\\Atmosphere\\lit_textures.txt";
+            const auto with_lit = [&](const Settings& value) {
+                for (const auto& [key, text] : launch_environment(value, "", 0, "", "", "", "", lit)) {
+                    if (key == "OT_LIT_TEXTURES") {
+                        return text;
+                    }
+                }
+                return std::string("(missing)");
+            };
+            CHECK(with_lit(quick) == lit);
+            Settings plain = quick;
+            plain.weather = 0;
+            CHECK(with_lit(plain).empty());   // the level's own time and a clear sky: today's launch
+        }
         quick.quick_start = false;
         CHECK(env_of(quick, "OT_ATMOSPHERE").empty());   // PLAY gets no atmosphere variable at all
         quick.quick_start = true;
