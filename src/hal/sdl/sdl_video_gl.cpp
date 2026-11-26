@@ -818,6 +818,9 @@ void gpu_collect(GpuSlot &slot) {
     const uint64_t start = gpu_query_value(slot.query[0]);
     const uint64_t present = gpu_query_value(slot.query[1]);
     const uint64_t end = gpu_query_value(slot.query[2]);
+    if (end > start && end - start > 250000000u) {
+        return;   // over a quarter second: the frame a level loads in (its textures and chains), not a GPU number; the half second after it would carry it as 15-27 ms a frame
+    }
     g_stats.gpu_us += end > start ? (end - start) / 1000u : 0u;
     g_stats.gpu_present_us += end > present ? (end - present) / 1000u : 0u;
     for (int pair = 0; pair < slot.ao_pairs; ++pair) {
@@ -1321,6 +1324,11 @@ void shown_rectangle(int width, int height, int *left, int *bottom, int *shown_w
     *bottom = (height - *shown_height) / 2;
 }
 
+// The driver's limits, asked once: a glGet is a point where the driver's thread must have caught up with every call queued before it, so asking each frame made
+// the first frame after a level's load (130 texture chains and a world's first draws queued behind it) wait 80-120 ms in it
+GLint g_limit_renderbuffer = -1;
+GLint g_limit_samples = -1;
+
 // The size the options ask of the target: the mode's, a fixed one, or what the picture covers of the window
 void wanted_target(int32_t *width, int32_t *height) {
     *width = g_mode.width;
@@ -1344,14 +1352,18 @@ void wanted_target(int32_t *width, int32_t *height) {
         *width = g_options.target_width;
         *height = g_options.target_height;
     }
-    GLint limit = 0;
-    gl.glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
+    if (g_limit_renderbuffer < 0) {
+        g_limit_renderbuffer = 0;
+        gl.glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &g_limit_renderbuffer);
+        g_limit_samples = 0;
+        gl.glGetIntegerv(GL_MAX_SAMPLES, &g_limit_samples);
+    }
+    const GLint limit = g_limit_renderbuffer;
     g_supersample_used = 100;
     if (g_options.supersample > 100 && (g_options.follow_window || (g_options.target_width > 0 && g_options.target_height > 0))) {
         // the largest factor up to the one asked (in steps of 5%) whose target fits the driver's size limit and about 400 MB: width x height x (4 colour + 4 depth) x samples
         // (the budget limits only the factor: a window-sized target is made whatever it costs)
-        GLint max_samples = 0;
-        gl.glGetIntegerv(GL_MAX_SAMPLES, &max_samples);
+        const GLint max_samples = g_limit_samples;
         const int64_t samples = g_options.samples < 2 ? 1 : (g_options.samples > max_samples ? (max_samples < 1 ? 1 : max_samples) : g_options.samples);
         for (int32_t factor = g_options.supersample > 400 ? 400 : g_options.supersample; factor > 100; factor -= 5) {
             const int64_t scaled_width = (static_cast<int64_t>(*width) * factor / 100 + 1) & ~static_cast<int64_t>(1);
@@ -1573,18 +1585,24 @@ bool build_cutout_mips(const uint32_t *base, int32_t width, int32_t height, bool
     return true;
 }
 
-// The mip chain of the bound texture, from its level 0 as it is now
-void build_mips(Texture &texture) {
-    uint32_t *base = static_cast<uint32_t *>(OT_SDL(SDL_malloc)(static_cast<size_t>(texture.real_width) * texture.real_height * 4u));
+// The mip chain of the bound texture, from its level 0 as it is now: `known` is that level (BGRA, as the texture holds it), or 0 to read it back from the texture
+void build_mips(Texture &texture, const uint32_t *known = 0) {
+    uint32_t *read = 0;
+    if (known == 0) {
+        read = static_cast<uint32_t *>(OT_SDL(SDL_malloc)(static_cast<size_t>(texture.real_width) * texture.real_height * 4u));
+        if (read != 0) {
+            gl.glGetTexImage(GL_TEXTURE_2D, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, read);   // the driver's thread must have caught up with everything queued before this
+        }
+    }
+    const uint32_t *base = known != 0 ? known : read;
     bool built = false;
     if (base != 0) {
-        gl.glGetTexImage(GL_TEXTURE_2D, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, base);
         built = build_cutout_mips(base, texture.real_width, texture.real_height, texture.replaced && texture.cutout == 1);
         g_stats.mip_cutouts += built ? 1u : 0u;
         if (!texture.replaced) {
             texture.cutout = built ? 1 : 2; // a replaced texture's class is its original's: an upscaled alpha is smooth, which would drop it out of the cut-out path
         }
-        OT_SDL(SDL_free)(base);
+        OT_SDL(SDL_free)(read);
     }
     if (!built) {
         gl.glGenerateMipmap(GL_TEXTURE_2D);
@@ -2238,6 +2256,16 @@ bool pack_replace_timed(Texture &texture, const OtHalRect *area, const void *pix
     texture.replaced = 1;
     texture.cutout = cutout;
     texture.mips_dirty = 1;
+    if (g_options.anisotropy > 0 && picture->pitch == picture->w * 4) {
+        // the chain now, from the picture in hand: made at the texture's first world draw it read the texture back (the driver's thread must have caught up for that),
+        // 130 times in the frame a level loads in, and the work behind it came due in the frame after (80-120 ms of nothing)
+        const uint64_t start = OT_SDL(SDL_GetPerformanceCounter)();
+        build_mips(texture, static_cast<const uint32_t *>(picture->pixels));
+        texture.mips_dirty = 0;
+        ++g_stats.mip_builds;
+        g_mip_ticks += OT_SDL(SDL_GetPerformanceCounter)() - start;
+        g_stats.mip_us = g_mip_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
+    }
     ++g_stats.pack_hits;
     ++g_stats.pack_live;
     g_stats.pack_bytes += pack_gpu_bytes(picture->w, picture->h);
