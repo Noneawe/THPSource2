@@ -67,6 +67,8 @@ void CoreKit::init_cleanup(Word mode) {
     if (host_options().draw_hidden_areas) {
         host_options().area_hidden.clear();   // host side: the objects the area boxes hid (HostOptions::draw_hidden_areas) go with the level
     }
+    host_options().sky_records = 0;   // host side: the next level's TRG gives its own ceiling (HostOptions::hide_traffic_sky_legs)
+    host_options().sky_count = 0;
     host_options().poly_overflows = 0;   // host side: the next level's own count and log line (RenderKit::model_allocate_polygon)
     host_options().poly_overflow_logged = false;
     set_global_word(m_, kRenderViewportEdges, kDefaultViewport);

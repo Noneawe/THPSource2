@@ -495,6 +495,12 @@ void M3dKit::cull_objects_to_view(Word objects, Word mask) {
         if (outside && box_room && hidden_only_by_area(at, static_cast<std::uint16_t>(flags), static_cast<std::uint16_t>(test_mask & flags))) {
             outside = false;   // host side: a level's area box hid it (HostOptions::draw_hidden_areas); tested against the view as any other
         }
+        if (!outside && host_options().hide_traffic_sky_legs && word_at(m_, at) == 0x005184e0u &&   // the car vtable (TRG_ConstructTrafficObject)
+            traffic_on_sky_leg([this](Word address, int bytes) -> Word {
+                return bytes == 1 ? read_scalar<std::uint8_t>(m_, address) : bytes == 2 ? read_scalar<std::uint16_t>(m_, address) : read_scalar<Word>(m_, address);
+            }, word_at(m_, at + 0x1dc))) {
+            outside = true;   // host side: a traffic car on the part of its road the fog hid, above the level (HostOptions::hide_traffic_sky_legs)
+        }
         if (!outside) {
             const RuntimeIntVector3View camera = RuntimeViewportRecordView(m_, global_word(m_, kCamera)).camera_position();
             const float rel[3] = {to_float(static_cast<long double>((object.position_q12(0) >> 12) - camera.x())), to_float(static_cast<long double>((object.position_q12(1) >> 12) - camera.y())),
