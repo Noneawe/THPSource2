@@ -74,6 +74,7 @@ public:
         probe_ = probe;
         check_every_access_ = check_every_access;
         arena_base_ = arena_base;
+        update_plain();
     }
     [[nodiscard]] std::uintptr_t arena_base() const noexcept { return arena_base_; }
 #if OPENTONY_GUEST_MEMORY_FLAT
@@ -94,6 +95,7 @@ public:
         alias_base_ = base;
         alias_size_ = size;
         alias_to_ = to;
+        update_plain();
     }
     [[nodiscard]] std::uint32_t live_address(std::uint32_t address) const noexcept {
         if (address - alias_base_ < alias_size_) {
@@ -196,7 +198,18 @@ public:
 #endif
 
 private:
-    [[nodiscard]] const std::uint8_t* find(std::uint32_t address, std::size_t size, bool write = false) const noexcept {
+    // The hot path of every access the ported code makes (a profile of School II's long view found a third of the game's thread in `get` and `put`, called out of
+    // line with a stack frame for the throw): with no alias window and no per-access guard (the production DLLs' normal state, `plain_`), an address is
+    // `arena_base_ + address` and the access is one inlined load or store. Everything else, and the fault, is in the cold functions below.
+    [[nodiscard]] __attribute__((always_inline)) const std::uint8_t* find(std::uint32_t address, std::size_t size, bool write = false) const noexcept {
+#if OPENTONY_GUEST_MEMORY_FLAT
+        if (__builtin_expect(plain_, 1)) {
+            return reinterpret_cast<const std::uint8_t*>(arena_base_ + address);
+        }
+#endif
+        return find_checked(address, size, write);
+    }
+    [[nodiscard]] __attribute__((noinline)) const std::uint8_t* find_checked(std::uint32_t address, std::size_t size, bool write) const noexcept {
 #if !OPENTONY_GUEST_MEMORY_FLAT
         if (!live_) {
             return find_region(address, size);
@@ -227,21 +240,29 @@ private:
     [[nodiscard]] std::uint8_t* find(std::uint32_t address, std::size_t size) noexcept {
         return const_cast<std::uint8_t*>(static_cast<const RetailMemory*>(this)->find(address, size, true));
     }
+    [[noreturn]] __attribute__((noinline, cold)) static void fault(const char* what, std::uint32_t address, std::size_t size) {
+        throw MemoryFault(describe(what, address, size));
+    }
+    void update_plain() noexcept {
+#if OPENTONY_GUEST_MEMORY_FLAT
+        plain_ = !check_every_access_ && alias_size_ == 0;
+#endif
+    }
     template <typename T>
-    [[nodiscard]] T get(std::uint32_t address) const {
+    [[nodiscard]] __attribute__((always_inline)) T get(std::uint32_t address) const {
         const auto* p = find(address, sizeof(T));
-        if (p == nullptr) {
-            throw MemoryFault(describe("read", address, sizeof(T)));
+        if (__builtin_expect(p == nullptr, 0)) {
+            fault("read", address, sizeof(T));
         }
         T value{};
         std::memcpy(&value, p, sizeof(T));
         return value;
     }
     template <typename T>
-    void put(std::uint32_t address, T value) {
+    __attribute__((always_inline)) void put(std::uint32_t address, T value) {
         auto* p = find(address, sizeof(T));
-        if (p == nullptr) {
-            throw MemoryFault(describe("write", address, sizeof(T)));
+        if (__builtin_expect(p == nullptr, 0)) {
+            fault("write", address, sizeof(T));
         }
         std::memcpy(p, &value, sizeof(T));
     }
@@ -257,6 +278,9 @@ private:
 #if !OPENTONY_GUEST_MEMORY_FLAT
     std::map<std::uint32_t, std::vector<std::uint8_t>> regions_;
     bool live_ = false;
+#endif
+#if OPENTONY_GUEST_MEMORY_FLAT
+    bool plain_ = true;   // no alias window and no per-access guard: `find` is `arena_base_ + address` (kept by `update_plain`)
 #endif
     bool check_every_access_ = false;
     LiveGuard probe_ = nullptr;

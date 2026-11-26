@@ -326,6 +326,9 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   late, idle gaps included) and the atmosphere's per-frame counts (`video: atmosphere per frame`: draws in its program, GL calls lit by the lamps, program switches, lamp searches, lamps), and the window line is followed by the desktop's refresh rate
   and the vertical sync setting. The launcher warns under the frame rate when vertical sync is not off and the display's refresh is not a whole multiple of the rate
   (`frame_rate_judders`: 120 or 60 on a 144 Hz display).
+  `OT_PROFILE=<file>` (diagnosis, not a launcher setting) samples the game's thread about every millisecond, with the stack, and writes the samples at exit;
+  `scripts/play/perf/profile.py` names them (`standalone_video.cpp`, `Sampler`). `OT_VIDEO_NORECORD=1` with `OT_VIDEO_DIR` starts the headless video without keeping the frame stream
+  (recording it cost a third of the game's update time in a timing run).
 - **Rumble.** `PCInput_ActuatorOn` / `Off` (the game's calls, which retail makes through DirectInput) go to the HAL's pad: PARTYMOD's mapping
   (both motors, duration x 66 ms).
 

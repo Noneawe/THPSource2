@@ -226,6 +226,101 @@ void OT_HAL_CALL rec_draw_sprite(const OtHalDrawState* state, const OtHalRect* s
     texdump::on_sprite(state);
     if (g_inner != nullptr) g_inner->draw_sprite(state, source, target, color);
 }
+// ---- OT_PROFILE=<file>: a sampling profiler for the game's thread (diagnosis only; nothing else touches it) --------------------------------------------
+// A thread suspends the game's thread every millisecond or so, reads its registers and walks up to 24 return addresses with the PE unwind tables (x86-64; the
+// 32-bit build keeps the instruction pointer only), into memory made beforehand (a suspended thread may hold the heap lock). At exit the stacks are written,
+// one line each, as `module+offset ...` (the leaf first): scripts/play/perf/profile.py names them from the DLLs' symbols and totals self and inclusive time.
+struct Sampler {
+    static constexpr int kDepth = 24;
+    static constexpr std::size_t kCapacity = 400000;
+    struct Sample { std::uint64_t at[kDepth]; std::uint8_t depth; };
+    HANDLE game = nullptr;
+    HANDLE thread = nullptr;
+    volatile bool stop = false;
+    std::vector<Sample> samples;
+    std::size_t count = 0;
+    std::string path;
+} g_sampler;
+
+DWORD WINAPI sampler_thread(void*) {
+    while (!g_sampler.stop) {
+        Sleep(1);
+        if (g_sampler.count >= g_sampler.samples.size() || SuspendThread(g_sampler.game) == static_cast<DWORD>(-1)) {
+            continue;
+        }
+        CONTEXT context = {};
+        context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        Sampler::Sample& sample = g_sampler.samples[g_sampler.count];
+        sample.depth = 0;
+        if (GetThreadContext(g_sampler.game, &context)) {
+#if defined(_WIN64)
+            for (int level = 0; level < Sampler::kDepth && context.Rip != 0; ++level) {
+                sample.at[sample.depth++] = context.Rip;
+                DWORD64 image = 0;
+                const RUNTIME_FUNCTION* entry = RtlLookupFunctionEntry(context.Rip, &image, nullptr);
+                if (entry == nullptr) {   // a leaf without unwind data: the return address is at the stack pointer
+                    context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
+                    context.Rsp += 8;
+                    continue;
+                }
+                void* handler_data = nullptr;
+                DWORD64 frame = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, const_cast<RUNTIME_FUNCTION*>(entry), &context, &handler_data, &frame, nullptr);
+            }
+#else
+            sample.at[sample.depth++] = context.Eip;
+#endif
+        }
+        ResumeThread(g_sampler.game);
+        if (sample.depth != 0) {
+            ++g_sampler.count;
+        }
+    }
+    return 0;
+}
+
+void sampler_write() {
+    g_sampler.stop = true;
+    if (g_sampler.thread != nullptr) {
+        WaitForSingleObject(g_sampler.thread, 2000);
+    }
+    std::FILE* out = std::fopen(g_sampler.path.c_str(), "wb");
+    if (out == nullptr) {
+        return;
+    }
+    auto name_of = [&](std::uint64_t address) {
+        HMODULE module = nullptr;
+        char file[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(address), &module)) {
+            GetModuleFileNameA(module, file, sizeof file);
+        }
+        const char* base = std::strrchr(file, '\\');
+        char text[MAX_PATH + 32];
+        std::snprintf(text, sizeof text, "%s+%llx", base != nullptr ? base + 1 : file, static_cast<unsigned long long>(address - reinterpret_cast<std::uint64_t>(module)));
+        return std::string(text);
+    };
+    for (std::size_t i = 0; i < g_sampler.count; ++i) {
+        const Sampler::Sample& sample = g_sampler.samples[i];
+        for (int k = 0; k < sample.depth; ++k) {
+            std::fputs(k == 0 ? "" : " ", out);
+            std::fputs(name_of(sample.at[k]).c_str(), out);
+        }
+        std::fputc('\n', out);
+    }
+    std::fclose(out);
+    std::printf("profile: %zu samples written to %s\n", g_sampler.count, g_sampler.path.c_str());
+}
+
+void sampler_start(const char* path) {
+    g_sampler.path = path;
+    g_sampler.samples.resize(Sampler::kCapacity);
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_sampler.game, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0)) {
+        return;
+    }
+    g_sampler.thread = CreateThread(nullptr, 0, &sampler_thread, nullptr, 0, nullptr);
+    std::atexit(&sampler_write);
+}
+
 // ---- the frame counter and the screenshot key (the player's options) ------------------------------------------------------------------------------
 bool g_show_fps = false;
 bool g_log_fps = false;   // OT_FPS=log: the counter also goes to the log, once a half second
@@ -867,6 +962,9 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
         if (const char* dither = std::getenv("OT_PSX_DITHER")) {
             options.psx_dither = std::atoi(dither) != 0 ? 1 : 0;
         }
+        if (const char* profile = std::getenv("OT_PROFILE"); profile != nullptr && *profile != '\0') {
+            sampler_start(profile);
+        }
         g_show_fps = std::getenv("OT_FPS") != nullptr && std::strcmp(std::getenv("OT_FPS"), "0") != 0;
         g_log_fps = g_show_fps;   // the launcher's FPS counter sets OT_FPS=1: its run.txt then carries the half-second lines too
         options.time_draws = g_log_fps ? 1 : 0;   // OT_FPS=log also reports draws a frame and the time spent in the draw calls (G6)
@@ -943,7 +1041,9 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
     }
     texdump::start(kits);
     set_video(&kRecording);
-    set_output(directory != nullptr ? 1 : 0, directory != nullptr ? &on_present : nullptr, nullptr);
+    // OT_VIDEO_NORECORD=1 (with OT_VIDEO_DIR, which a headless run needs to start the SDL video): no frame stream is kept, as in the player's run (perf/run.py times the game with it)
+    const bool record = directory != nullptr && std::getenv("OT_VIDEO_NORECORD") == nullptr;
+    set_output(record ? 1 : 0, record ? &on_present : nullptr, nullptr);
     // OT_ATMOSPHERE: the draw path hands the GL backend the grade of each level scene (weather.md); without the option the backend is never asked for it
     if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && *atmosphere != '\0' && g_inner != nullptr) {
         if (const auto set_sink = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalAtmosphere*))>(GetProcAddress(kits, "ot_standalone_set_atmosphere_sink"))) {

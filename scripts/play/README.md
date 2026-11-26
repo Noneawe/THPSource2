@@ -45,6 +45,9 @@ they are tracked now.
 | Script | Does |
 |---|---|
 | `perf/same_frames.py DIR_A DIR_B [--except X0,Y0,X1,Y1]` | the pixels that differ between two runs' `frame_NNNNN.png` (exit 1 if any; their box is printed): a rendering speed-up that must not move a pixel, checked by replaying one input with the old and the new build, or with `OT_GL_BATCH=0` on the same build (`w4/run.py`, same frames, e.g. with `OT_MSAA=4 OT_ALPHA_TO_COVERAGE=1 OT_AMBIENT_OCCLUSION=high`, `OT_TEXTURE_FILTER=smooth OT_ANISOTROPY=16 OT_HUD_FILTER=sharp OT_INTERNAL_RESOLUTION=960`, `OT_INTERNAL_RESOLUTION=psx` as well). With `OT_FPS` on, the counter's digits differ between any two runs: `--except 600,0,639,20` at 640 x 480 |
+| `perf/run.py TAG LEVEL POLLS [SCRIPT] [VAR=value ...]` | a headless quick start of the x86-64 build with the FPS log (no frame stream kept, as in the player's run); `OT_PROFILE=1` also writes `build/perf/TAG/samples.txt`. The GPU numbers are llvmpipe's and mean nothing; the game's own CPU time (update, drawing) does |
+| `perf/profile.py SAMPLES [--callers TEXT]` | names an `OT_PROFILE` samples file with the DLL's symbols: self and inclusive time by function (callers of one function with `--callers`) |
+| `perf/compare.py TAG ...` | the mean `frame split` of each run's heavy half-seconds (3000+ draws a frame): the A/B for a CPU speed-up (same scene, old build then new) |
 
 ## Reconstruction (porting a retail function: `docs/working/RECONSTRUCTION.md`)
 

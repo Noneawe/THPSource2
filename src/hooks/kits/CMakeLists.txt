@@ -58,6 +58,7 @@ function(opentony_kits_runtime_library name)
 endfunction()
 opentony_kits_runtime_library(opentony_kits_runtime)
 target_compile_definitions(opentony_kits_runtime PUBLIC OPENTONY_GUEST_MEMORY_FLAT=1)
+target_compile_options(opentony_kits_runtime PRIVATE -fwrapv)
 opentony_kits_runtime_library(opentony_kits_runtime_fixture EXCLUDE_FROM_ALL)
 
 if(NOT OPENTONY_KITS64)
