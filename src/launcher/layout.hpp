@@ -5,7 +5,7 @@
 //   Config\       THPSource2.ini (the launcher's settings and the game's own [VIDEO] [JOYPAD] [KEYBOARD] ...), TH2_OPT.CFG
 //   Data\Game\    the player's own files: THawk2.exe, ALL.PKR, Music\, med\Movies\ (or an installed game elsewhere, [Launcher] GameDir)
 //   Data\Unpacked\  made on the first run, safe to delete: thawk2_static.img, data\ (ALL.PKR unpacked), stamps
-//   Saves\        *.SAV and *.PRK, highscores.tsv (every finished run, scores.hpp)
+//   Saves\        *.SAV and *.PRK, highscores.tsv (every finished run, scores.hpp), stats.tsv (stats.hpp)
 //   Mods\  Screenshots\  Logs\ (notes.txt, sessions.txt, crashes.txt, runs\)  Licenses\ (THIRD_PARTY_NOTICES.md and the licence texts)
 #pragma once
 
@@ -35,6 +35,7 @@ struct Layout {
     std::filesystem::path true_colour() const { return data() / "TrueColour"; }
     std::filesystem::path saves() const { return root / "Saves"; }
     std::filesystem::path scores() const { return saves() / "highscores.tsv"; }   // every finished run (scores.hpp); the memory card's scan of *.SAV passes it by
+    std::filesystem::path stats() const { return saves() / "stats.tsv"; }   // what the game collects as the player skates (stats.hpp); not a *.SAV, so the memory card's scan passes it by
     std::filesystem::path mods() const { return root / "Mods"; }
     std::filesystem::path screenshots() const { return root / "Screenshots"; }
     std::filesystem::path logs() const { return root / "Logs"; }

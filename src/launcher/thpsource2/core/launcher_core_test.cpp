@@ -3,6 +3,7 @@
 #include "launcher/layout.hpp"
 #include "launcher/music_library.hpp"
 #include "launcher/scores.hpp"
+#include "launcher/stats.hpp"
 #include "bindings.hpp"
 #include "game_files.hpp"
 #include "ini.hpp"
@@ -1069,6 +1070,177 @@ void test_music(const fs::path& scratch) {
     CHECK(value(launch_environment(s, ""), "OT_MUSIC_NOW_PLAYING").empty());
 }
 
+// The stats file (src/launcher/stats.hpp, stats plan S2): format, append, the reader's rules, the totals and OT_STATS_FILE
+void test_stats(const fs::path& scratch) {
+    namespace st = opentony::stats;
+    const fs::path dir = scratch / "stats";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto make = [](std::int64_t id, const char* date, const char* mode, int level, int skater, std::int64_t millis, bool cheat = false) {
+        st::Visit v;
+        v.id = id;
+        v.date = date;
+        v.mode = mode;
+        v.level = level;
+        v.level_name = opentony::scores::level_name(level);
+        v.skater = skater;
+        v.skater_name = opentony::scores::skater_name(skater);
+        v.millis = millis;
+        v.cheat = cheat;
+        return v;
+    };
+    // the names are the launcher's, and the file is not one the memory card's scan of *.SAV finds
+    CHECK(st::kLevelCount == static_cast<int>(kLevelNames.size()) + 1 && std::string(st::kFileName).find(".SAV") == std::string::npos);
+
+    // a round trip, with a trick, a record and an unknown counter
+    st::Visit a = make(100, "2026-11-26 21:04:33", "free", 12, 0, 312500);
+    a.counters = {{"tricks", 41}, {"bails", 7}, {"session", 99}, {"future_thing", 5}};
+    a.tricks = {{"kickflip", 12, 3}, {"BS Boardslide", 4, 0}};
+    a.records = {{"top_speed", 2110, "Warehouse"}, {"longest_air", 640, ""}};
+    const std::string text = st::header_text() + st::format_visit(a);
+    CHECK(text.find("# THPSource2 stats v1\nvisit\t100\t2026-11-26 21:04:33\tfree\t12\tWarehouse\t0\tTony Hawk\t0\t312.500\tbails=7\tfuture_thing=5\tsession=99\ttricks=41\n") == 0);
+    {
+        const st::File f = st::parse_text(text);
+        CHECK(f.visits.size() == 1 && f.bad_lines == 0 && f.unknown_lines == 0 && !f.missing);
+        const st::Visit& v = f.visits[0];
+        CHECK(v.id == 100 && v.date == "2026-11-26 21:04:33" && v.mode == "free" && v.level == 12 && v.level_name == "Warehouse" && v.skater == 0 &&
+              v.skater_name == "Tony Hawk" && !v.cheat && v.millis == 312500);
+        CHECK(v.counter("tricks") == 41 && v.counter("bails") == 7 && v.counter("future_thing") == 5 && v.counter("nothing") == 0);
+        CHECK(v.tricks.size() == 2 && v.tricks[0].name == "kickflip" && v.tricks[0].landed == 12 && v.tricks[0].switched == 3 && v.tricks[1].name == "BS Boardslide");
+        CHECK(v.records.size() == 2 && v.records[0].key == "top_speed" && v.records[0].value == 2110 && v.records[0].text == "Warehouse" && v.records[1].text.empty());
+    }
+
+    // append: the header once, a line end added after a hand edit, never a rewrite; a missing and an empty file
+    const fs::path file = dir / "stats.tsv";
+    CHECK(st::load(file).missing && st::load(file).visits.empty());
+    { std::ofstream(file, std::ios::binary); }
+    CHECK(!st::load(file).missing && st::load(file).visits.empty());
+    CHECK(st::append(file, a));
+    st::Visit b = make(101, "2026-11-26 22:10:00", "career", 3, 1, 90000, true);
+    b.counters = {{"tricks", 5}, {"session", 99}};
+    b.tricks = {{"Kickflip", 2, 0}, {"nollie", 1, 1}};
+    b.records = {{"top_speed", 2500, ""}};
+    { std::ofstream(file, std::ios::binary | std::ios::app) << "# a remark"; }   // no line end
+    CHECK(st::append(file, b));
+    {
+        std::ifstream in(file, std::ios::binary);
+        const std::string whole((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(whole.find("# THPSource2 stats v1") == 0 && whole.find("# THPSource2 stats v1", 1) == std::string::npos);
+        CHECK(whole.find("# a remark\nvisit\t101") != std::string::npos && whole.compare(0, text.size(), text) == 0);
+    }
+    st::File f = st::load(file);
+    CHECK(f.visits.size() == 2 && f.bad_lines == 0 && f.visits[1].cheat && f.visits[1].mode == "career");
+
+    // a checkpoint: the last visit line of an id wins, with its own trick and record lines; the visit keeps its place
+    st::Visit a2 = a;
+    a2.millis = 400000;
+    a2.counters["tricks"] = 60;
+    a2.tricks = {{"kickflip", 20, 0}};
+    a2.records = {};
+    CHECK(st::append(file, a2));
+    f = st::load(file);
+    CHECK(f.visits.size() == 2 && f.visits[0].id == 100 && f.visits[0].millis == 400000 && f.visits[0].counter("tricks") == 60 && f.visits[0].counter("bails") == 7);
+    CHECK(f.visits[0].tricks.size() == 1 && f.visits[0].tricks[0].landed == 20 && f.visits[0].records.empty() && f.visits[0].order == 0);
+    CHECK(f.visits[1].tricks.size() == 2 && f.visits[1].records.size() == 1);   // the other visit is untouched
+
+    // bad lines are skipped and counted, in the middle too; unknown kinds, columns and keys are kept out of the way; CRLF and a byte order mark
+    const std::string mixed =
+        "\xEF\xBB\xBF# THPSource2 stats v1\r\n"
+        "visit\t1\t2026-01-01 10:00:00\tsingle\t3\tNew York City\t0\tTony Hawk\t0\t60\ttricks=3\tweird\tbails=x\tmore=1\tnew_column_value\r\n"
+        "visit\tnope\t2026-01-01 10:00:00\tsingle\t3\tx\t0\tx\t0\t60\n"      // bad id
+        "visit\t2\t2026-01-01 10:00:00\tsingle\t99\tx\t0\tx\t0\t60\n"        // bad level
+        "visit\t3\t2026-01-01 10:00:00\tsingle\t3\tx\t0\tx\t0\t-4\n"         // bad seconds
+        "visit\t4\t2026-01-01\n"                                              // too short
+        "\n"
+        "trick\t1\tollie\t5\t0\n"
+        "trick\t1\tgrab\tmany\t0\n"                                          // bad number
+        "trick\t77\tollie\t5\t0\n"                                           // a visit the file does not have
+        "record\t1\tair\t300\n"
+        "record\t1\tair\tabc\n"                                              // bad value
+        "badge\t1\tfirst\t1\n"                                               // a later version's kind
+        "summary\t1\n"
+        "visit\t5\t2026-01-02 11:00:00\tfree\t0\t\t-1\t\t0\t1.5\tsession=7\n";
+    f = st::parse_text(mixed);
+    CHECK(f.visits.size() == 2 && f.bad_lines == 7 && f.unknown_lines == 2);
+    CHECK(f.visits[0].id == 1 && f.visits[0].counter("tricks") == 3 && f.visits[0].counter("more") == 1 && f.visits[0].counters.size() == 2 && f.visits[0].millis == 60000);
+    CHECK(f.visits[0].tricks.size() == 1 && f.visits[0].records.size() == 1 && f.visits[0].records[0].value == 300);
+    CHECK(f.visits[1].level_name == "Hangar" && f.visits[1].skater_name == "Unknown skater" && f.visits[1].millis == 1500);   // empty names come from the lists
+    CHECK(st::parse_text("").visits.empty() && st::parse_text("garbage without tabs\n").bad_lines == 0 && st::parse_text("garbage without tabs\n").unknown_lines == 1);
+    // seconds: whole and decimals; a value this writer never makes is refused
+    CHECK(st::format_visit_line(make(1, "d", "free", 0, 0, 5)).find("\t0.005") != std::string::npos && st::format_visit_line(make(1, "d", "free", 0, 0, 3600000)).find("\t3600.000") != std::string::npos);
+    CHECK(!st::parse_text("visit\t1\td\tfree\t0\tx\t0\tx\t0\t1.2345\n").visits.size() && !st::parse_text("visit\t1\td\tfree\t0\tx\t0\tx\t0\t.5\n").visits.size());
+    // a tab or a line end in a name never breaks the line
+    {
+        st::Visit odd = make(9, "d", "free", 0, 0, 1000);
+        odd.level_name = "a\tb\nc";
+        odd.counters = {{"k=ey", 1}};
+        odd.tricks = {{"two\twords", 1, 0}};
+        const st::File g = st::parse_text(st::format_visit(odd));
+        CHECK(g.visits.size() == 1 && g.bad_lines == 0 && g.visits[0].level_name == "a b c" && g.visits[0].counter("k_ey") == 1 && g.visits[0].tricks[0].name == "two words");
+    }
+
+    // the totals
+    st::Visit c = make(102, "2026-11-27 09:00:00", "single", 12, 0, 120000);
+    c.counters = {{"tricks", 10}, {"bails", 1}, {"session", 150}};
+    c.tricks = {{"KICKFLIP", 3, 1}, {"ollie", 9, 0}};
+    c.records = {{"top_speed", 2300, ""}, {"longest_air", 640, "later"}};
+    st::Visit d = make(103, "2026-11-27 09:30:00", "free", 12, 0, 30000);   // no session counter
+    d.records = {{"longest_air", 900, ""}};
+    std::vector<st::Visit> all = {a2, b, c, d};
+    const st::Totals life = st::lifetime(all);
+    CHECK(life.visits == 4 && life.millis == 400000 + 90000 + 120000 + 30000 && life.marked_visits == 1);
+    CHECK(life.counter("tricks") == 60 + 5 + 10 && life.counter("bails") == 7 + 1 && life.counter("session") == 0 && life.counter("future_thing") == 5);
+    const auto levels = st::by_level(all);
+    CHECK(levels.size() == 2 && levels.at(12).visits == 3 && levels.at(3).visits == 1 && levels.at(12).counter("tricks") == 70);
+    const auto skaters = st::by_skater(all);
+    CHECK(skaters.size() == 2 && skaters.at(0).visits == 3 && skaters.at(1).millis == 90000);
+    const auto modes = st::by_mode(all);
+    CHECK(modes.size() == 3 && modes.at("free").visits == 2 && modes.at("career").visits == 1 && modes.at("single").millis == 120000);
+    // the tricks: counted across visits without regard to case, the most landed first, the first spelling shown
+    const auto tricks = st::trick_counts(all);
+    CHECK(tricks.size() == 3 && tricks[0].name == "kickflip" && tricks[0].landed == 20 + 2 + 3 && tricks[0].switched == 1 && tricks[1].name == "ollie" && tricks[1].landed == 9 &&
+          tricks[2].name == "nollie");
+    // the records: the best value, the earlier visit on a tie, and a marked visit (b, 2500) sets none
+    const auto best = st::best_records(all);
+    CHECK(best.size() == 2 && best.at("top_speed").value == 2300 && best.at("top_speed").visit_id == 102 && best.at("longest_air").value == 900 &&
+          best.at("longest_air").visit_id == 103 && best.at("longest_air").level_name == "Warehouse");
+    {
+        st::Visit e = make(104, "2026-11-28 09:00:00", "free", 3, 1, 1000);
+        e.records = {{"longest_air", 900, "tie"}};
+        all.push_back(e);
+        CHECK(st::best_records(all).at("longest_air").visit_id == 103 && st::best_records(all).at("longest_air").text.empty());
+        all.pop_back();
+    }
+    // the days and the sessions
+    const auto days = st::visits_per_day(all);
+    CHECK(days.size() == 2 && days[0] == std::make_pair(std::string("2026-11-26"), 2) && days[1] == std::make_pair(std::string("2026-11-27"), 2));
+    const auto sessions = st::sessions(all);
+    CHECK(sessions.size() == 3 && sessions[0].key == 99 && sessions[0].visits == std::vector<std::size_t>({0, 1}) && sessions[1].key == 150 && sessions[1].visits.size() == 1 &&
+          sessions[2].key == 0 && sessions[2].visits == std::vector<std::size_t>({3}));
+    CHECK(st::lifetime({}).visits == 0 && st::best_records({}).empty() && st::sessions({}).empty() && st::visits_per_day({}).empty() && st::trick_counts({}).empty());
+
+    // the setting and the variable: on by default, off leaves OT_STATS_FILE empty, no file given leaves it empty
+    const auto value = [](const std::vector<std::pair<std::string, std::string>>& env, const char* name) {
+        for (const auto& [key, text] : env) {
+            if (key == name) {
+                return text;
+            }
+        }
+        return std::string("<absent>");
+    };
+    CHECK(default_settings().stats);
+    CHECK(value(launch_environment(default_settings(), "", 0, "", "", "", "", "", "C:\\Games\\THPS2\\Saves\\stats.tsv"), "OT_STATS_FILE") == "C:\\Games\\THPS2\\Saves\\stats.tsv");
+    CHECK(value(launch_environment(default_settings(), ""), "OT_STATS_FILE").empty());
+    Settings off = default_settings();
+    off.stats = false;
+    CHECK(value(launch_environment(off, "", 0, "", "", "", "", "", "C:\\x\\stats.tsv"), "OT_STATS_FILE").empty());
+    IniFile ini;
+    write_settings(ini, off);
+    CHECK(!read_settings(ini).stats && ini.get_bool("Game", "Stats", true) == false);
+    CHECK(read_settings(IniFile{}).stats);   // an old file has no key: on
+    CHECK(opentony::layout::Layout{"C:/THPS2"}.stats() == fs::path("C:/THPS2") / "Saves" / "stats.tsv");
+}
+
 // The score file (src/launcher/scores.hpp, high scores plan H3): format, append, read, the board's views and OT_SCORES_FILE
 void test_scores(const fs::path& scratch) {
     namespace sc = opentony::scores;
@@ -1640,6 +1812,7 @@ int main(int argc, char** argv) {
     test_moved_default_key();
     test_music(scratch);
     test_scores(scratch);
+    test_stats(scratch);
     test_disc_image(scratch);
     test_folder_import(scratch);
     test_real_tables();

@@ -424,6 +424,7 @@ Settings read_settings(const IniFile& ini) {
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
     s.hide_hud = ini.get_bool(kGame, "HideHUD", d.hide_hud);
     s.grind_meter = ini.get_bool(kGame, "GrindMeter", d.grind_meter);
+    s.stats = ini.get_bool(kGame, "Stats", d.stats);
     s.initials = normalize_initials(ini.get_string(kGame, "Initials", d.initials));
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {
         const std::string name = kHotkeys[k].ini_name;
@@ -542,6 +543,7 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
     ini.set_bool(kGame, "HideHUD", s.hide_hud);
     ini.set_bool(kGame, "GrindMeter", s.grind_meter);
+    ini.set_bool(kGame, "Stats", s.stats);
     const std::string initials = normalize_initials(s.initials);
     ini.set(kGame, "Initials", initials.empty() ? "" : "\"" + initials + "\"");   // quoted: the file's reader trims a trailing space
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {
@@ -571,7 +573,7 @@ int auto_hud_size(int picture_height) {
 
 std::vector<std::pair<std::string, std::string>> launch_environment(const Settings& settings, const std::string& screenshots_dir, int display_height,
                                                                   const std::string& music_dir, const std::string& scores_file, const std::string& texture_pack_dir,
-                                                                  const std::string& true_colour_dir, const std::string& lit_textures_file) {
+                                                                  const std::string& true_colour_dir, const std::string& lit_textures_file, const std::string& stats_file) {
     Settings s = settings;
     clamp_resolution(s);
     std::vector<std::pair<std::string, std::string>> env;
@@ -678,6 +680,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_INITIALS", normalize_initials(s.initials));
     env.emplace_back("OT_SCORES_FILE", scores_file);   // every finished career level and single session appended (standalone_scores.cpp); not a setting: always kept
     env.emplace_back("OT_SCORES_IN_GAME", !scores_file.empty() ? "1" : "");   // the game's own tables merged with the file's runs; not a setting: always, with the file
+    env.emplace_back("OT_STATS_FILE", s.stats ? stats_file : "");   // the collector (the Stats plan): unset, nothing is read and nothing written
     env.emplace_back("OT_SCREENSHOTS", screenshots_dir);   // always on: F8 always saves one
     // the hotkeys the game watches (standalone_platform.cpp), every one set so that an unbound one stays unbound; the pause on a lost focus (FrontScreens::update)
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {

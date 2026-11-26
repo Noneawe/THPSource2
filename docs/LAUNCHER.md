@@ -20,7 +20,7 @@ the system's code page (`C:\Users\Дмитрий\...` on a Western Windows): `op
 | `Data\TrueColour\` | the PC port's 24-bit bitmaps in all 8 bits a channel, `<key>.png` + `stamp.txt`: safe to delete | the launcher makes it at the first PLAY after an import (seconds); the game reads it (`OT_TEXTURE_PACK`) |
 | `Data\Upscaled\` | the upscaled set, `<key>.png` + `stamp.txt`: safe to delete | the upscaler writes it; the game reads it (`OT_TEXTURE_PACK`) |
 | `Data\Upscaler\` | `upscayl-bin.exe`, `models\`, `texture_classes.tsv` (downloaded, not shipped: `re/config/upscaler.yml`) | the upscaler |
-| `Saves\` | `*.SAV`, `*.PRK`; `highscores.tsv` (every finished run, "Scores" below) | the game (`OPENTONY_SAVES_DIR`; `OT_SCORES_FILE`); the launcher reads `highscores.tsv` |
+| `Saves\` | `*.SAV`, `*.PRK`; `highscores.tsv` (every finished run, "Scores" below); `stats.tsv` (what the game collects as you skate, "Stats" below) | the game (`OPENTONY_SAVES_DIR`; `OT_SCORES_FILE`; `OT_STATS_FILE`); the launcher reads both |
 | `Mods\` | loose files that replace the game's (docs/HOOKS.md) | the game (`OPENTONY_MODS`) |
 | `Screenshots\` | screenshot hotkey (F8) pictures | the game (`OT_SCREENSHOTS`) |
 | `Logs\` | `runs\`, `sessions.txt`, `reports\`; with Debug mode also `notes.txt`, `crashes.txt` | `opentony.exe`; the launcher (`reports\`) |
@@ -112,6 +112,7 @@ standalone logs what it made in `run.txt` (`video: window ...`, `video: picture 
 | Upscaled textures (Graphics) | `[Graphics] UpscaledTextures` (default 0); the set is made by "Upscale textures..." ("Upscaled textures" below) | `OT_TEXTURE_PACK` = `<install>\Data\Upscaled` when ticked, a set exists and textures are smooth with texture detail on; empty otherwise | sdl_video_gl.cpp (the backend's replacement, T2) |
 | Score file | n/a (always on) | `OT_SCORES_FILE` = `<install>\Saves\highscores.tsv`: the game appends every finished career level run, single session, speed run and competition session ("Scores" below); unset (every gate) records nothing | standalone_scores.cpp, score_recorder.hpp; runtime/score_hooks.hpp (front_states.cpp, front_update_late.cpp); the format: src/launcher/scores.hpp |
 | Scores in the game (no menu entry) | n/a, always on (an old file's `[Game] ScoresInGame` is ignored) | `OT_SCORES_IN_GAME` = `1` (with the score file): the game's 14 score tables (Options > High Scores, the table after a run) show the file's best runs, merged with what the tables hold | standalone_scores.cpp (`fill_tables`), score_recorder.hpp (`merge_table`) |
+| Stats file | `[Game] Stats` (default on; its checkbox comes with the Stats tab, S6) | `OT_STATS_FILE` = `<install>\Saves\stats.tsv` while the setting is on, else empty: the game collects the player's stats and appends them to it (the collector arrives in S3; until then nothing reads the variable); unset (every gate) collects nothing | the format and reader: src/launcher/stats.hpp; the launcher: `launch_environment` (core/settings.cpp) |
 | Trick tips (no menu entry) | n/a, always passed | `OT_TRICK_TIPS` = `0`: Options > Display Options > Trick Tips starts off at every launch, after retail's Options_Init (`0x00413f70`, which sets it on) and after a loaded save (`0x004165d0`): the live word `0x0055fcc0` (the menu's) and the save image's `0x0056a46c` (which `TrickTips_Show` reads). The in-game option still turns them on until the game closes; unset (every gate) leaves the game's | standalone_options.cpp (`options_after_options_reset`) |
 | Frame counter | `[Game] ShowFPS` | `OT_FPS` = `1` (drawn), `log` (to run.txt, with the shortest and longest frame of each half second) | standalone_video.cpp |
 | Screenshots | always on, no setting (an old `[Game] Screenshots` is ignored); Display > Capture opens the folder | `OT_SCREENSHOTS` = `<install>\Screenshots`, always; the screenshot hotkey (F8) writes a PNG of the render target, resampled to the picture's shape when the target is of another one (the PlayStation preset's 512 x 240 is saved at 4:3, 512 x 384). With the CRT scaling, the curved screen or the dither on, it is the picture as the window shows it instead (`ot_hal_sdl_video_gl_capture_shown`: the present's own pass run once more, no swap, read back at the window's resolution: scanlines, curve and dither are in the file) | standalone_video.cpp |
@@ -519,3 +520,20 @@ The launcher writes only what the game's reader accepts. That reader is `PadInpu
   picture and quits (`gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's).
 - `THPSource2.exe --play` starts the game at once with the saved settings. It also works as a desktop shortcut that skips the
   launcher's page.
+
+## Stats
+
+The Stats plan (`plans\stats.md`, in the person's plans folder). One file, `Saves\stats.tsv`, UTF-8, tab separated, that the game only ever **appends** to and the launcher's Stats tab
+(S6 to S8) reads. Its first line is `# THPSource2 stats v1`; the first column of a line is its kind, and a reader skips a kind or a column it does not know.
+
+| Kind | Columns |
+|---|---|
+| `visit` | id, local date and time of the start, mode (`career`, `free`, `single`), level number and name, skater number and name, cheat mark (`1`: the visit adds to the totals and sets no record), seconds skated (to the millisecond), then `key=value` counters (whole numbers; an unknown key is kept) |
+| `trick` | visit id, name, times landed, times done switch |
+| `record` | visit id, key, value (a whole number, larger is better), optional text |
+
+**A checkpoint** is the same visit id written again: the last `visit` line of an id wins, and the `trick` and `record` lines after it replace the earlier ones, so the game can save its
+progress during play without rewriting the file. The counter `session` is the game start's unix time, shared by the visits of one start. A line that cannot be read is skipped and counted
+(`File::bad_lines`; a later version's kinds in `unknown_lines`), never fatal. Names are compared without case (`trick_counts`). The code is `src/launcher/stats.hpp`, standard library only, shared by the
+launcher and the game's DLL: `parse_text`/`load`, `append` (one checkpoint in one write), and the pure totals (`lifetime`, `by_level`, `by_skater`, `by_mode`, `trick_counts`, `best_records`
+with marked visits left out, `visits_per_day`, `sessions`), tested in `core/launcher_core_test.cpp` (`test_stats`). The name `stats.tsv` is not a `*.SAV`, so the memory card's scan passes it by.
