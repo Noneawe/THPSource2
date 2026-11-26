@@ -91,3 +91,11 @@ they are tracked now.
 | `w4/run.py SCRIPT TAG LEVEL POLLS FRAMES [VAR=..]` | a player's input script (`scripts/input_log_to_script.py RUN/input.txt -o x.txt`) replayed in a quick start (32-bit, SDL GL under Wine + Xvfb) with e.g. `OT_ATMOSPHERE=hour=23.5 OT_FRAME_RATE=120`; the frames named come out as `build/w4/shots/TAG/frame_NNNNN.png` (about 3.5 minutes for 2,500 polls; the recorded stream of every frame is deleted) |
 | `w4/candidates.py DUMPDIR OUTDIR` | contact sheets (`cand_N.png`, the index in each cell) of the dumped world textures that might be light sources, and `cands.json`: how the built-in list `src/hal/sdl/lit_textures.h` was picked by eye |
 | `w4/litscore.py DUMPDIR TAG` | the score behind the candidates (bright share, dark share, warm tint) and what the strict rule calls lit in one run's textures (`pc-L3` = New York, PC set) |
+
+## Stats S1: the memory probe (plan `stats.md`)
+
+| Script | Does |
+|---|---|
+| `s1/s1_probe.hpp` + `s1/probe.patch` | the probe, **not in the tree**: copy the header to `src/hooks/kits/`, `git apply scripts/play/s1/probe.patch` (one include and one call in `options_each_poll`), `ninja -C build/hooks/kits opentony_standalone` (and `kits64`); with `OT_S1_PROBE=1` the game prints `s1:` lines to stdout: the level words when one changes (`G`: exit code, status, pause words, replay, demo, mode, players, level, player pointers, career words, cheats), the skater's words when one changes (`S`: state, manual, bail, counters, stack count, landing flags, position, velocity, gravity) with the stack's entries and the best combo's text, and a `SEC` line every 60 game ticks (polls, host ms, 30 Hz frames). `git checkout src/hooks/kits/standalone_options.cpp`, delete the header and rebuild after |
+| `s1/scenario.py RATE NAME TICKS EVENTS [poll:key:hold ...]` | the Warehouse scripted with action masks by game tick (as `fr/trick.py`) and menu keys by poll, at 30, 60 or 120, probe on: `build/s1/NAME_RATE.txt`. A pause is left with a key (Enter on Continue: the actions count physics frames, which stop while paused); at 60 the Enter by poll did not leave the pause |
+| `m12/replay_play.py` with `XTR_OT_S1_PROBE=1` | a player's recorded run with the probe (S1 replayed the person's runs of 11-24 and 11-25 at 120) |
