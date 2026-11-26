@@ -148,14 +148,17 @@ int main(int argc, char **argv) {
     upload(small, magenta);
     check(stats->pack_rejected == 2 && stats->pack_live == 0, "a picture smaller than the texture is refused");
 
-    // a cut-out whose picture has a smooth alpha: still the cut-out mip chain (coverage-preserving), made on the first world draw
+    // a cut-out whose picture has a smooth alpha: still the cut-out mip chain (coverage-preserving), made when the picture is uploaded (from the picture in hand, no
+    // read-back) and not again by the world draw
+    const uint32_t cutouts_before = stats->mip_cutouts;
+    const uint32_t builds_before = stats->mip_builds;
     const OtHalHandle fence = make(4, 4);
     upload(fence, cutout);
     check(stats->pack_live == 1, "a cut-out is replaced");
-    const uint32_t before = stats->mip_cutouts;
+    check(stats->mip_cutouts == cutouts_before + 1 && stats->mip_builds == builds_before + 1, "the picture's smooth alpha still gets the cut-out mip chain, at its upload");
     const uint32_t flat = stats->pack_flat_draws;
     (void)centre(fence, true);
-    check(stats->mip_cutouts == before + 1 && stats->mip_builds == 1, "the picture's smooth alpha still gets the cut-out mip chain");
+    check(stats->mip_cutouts == cutouts_before + 1 && stats->mip_builds == builds_before + 1, "the first world draw does not build the chain again");
     check(stats->pack_flat_draws == flat, "a world draw is not counted as 2D");
 
     // no pack in the options: nothing is hashed

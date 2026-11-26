@@ -729,6 +729,12 @@ void test_bindings() {
     Bindings bad = defaults;
     bad.keys[1][0] = 80;
     CHECK(!find_conflicts(bad, t).empty());
+    CHECK(key_label("PAD2") == "Numpad 2" && key_label("PAD+") == "Numpad +" && key_label("SPACE") == "SPACE" && key_label("PAD") == "PAD");
+    // the conflict messages say it the way the keyboard page does (the game's retail name for code 80 is PAD2)
+    RetailTables named = t;
+    named.key_names[80] = "PAD2";
+    const auto named_conflicts = find_conflicts(bad, named);
+    CHECK(!named_conflicts.empty() && named_conflicts[0].message.find("Numpad 2 is bound to both") == 0 && named_conflicts[0].message.find("PAD2") == std::string::npos);
     bad = defaults;
     bad.keys[4] = {0, 0, 0};
     CHECK(!find_conflicts(bad, t).empty());

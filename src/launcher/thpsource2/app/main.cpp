@@ -2063,11 +2063,6 @@ private:
         return "...";
     }
 
-    // A key as the player knows it: the game names the keypad's keys PAD2, PAD+ ...
-    static std::string key_label(const std::string& name) {
-        return name.size() > 3 && name.compare(0, 3, "PAD") == 0 ? "Numpad " + name.substr(3) : name;
-    }
-
     void gamepad_tab() {
         if (!tables_ready()) {
             return;
