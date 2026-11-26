@@ -8,6 +8,7 @@
 #include "kit_bridge.hpp"
 #include "standalone_options.hpp"
 #include "standalone_scores.hpp"
+#include "standalone_stats.hpp"
 #include "standalone_userdata.hpp"
 #include "seam_addresses_generated.hpp"
 
@@ -98,6 +99,7 @@ std::uint32_t crt_exit(const Args& args, const std::string&) {
     }
     std::fflush(nullptr);
     scores_shutdown();   // the score file (standalone_scores.cpp): a run held for its initials entry
+    stats_shutdown();    // the stats file (standalone_stats.cpp): a visit still open
     ExitProcess(args.empty() ? 0 : args[0]);
     return 0;
 }

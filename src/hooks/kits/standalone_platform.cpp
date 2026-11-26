@@ -25,6 +25,7 @@
 #include "standalone_options.hpp"
 #include "standalone_music.hpp"
 #include "standalone_scores.hpp"
+#include "standalone_stats.hpp"
 #include "seam_addresses_generated.hpp"
 #include "../../runtime/atmosphere.hpp"
 #include "../../runtime/host_options.hpp"
@@ -285,6 +286,7 @@ void run_hotkey(int id) {
         std::printf("hotkey: quit after %u input polls\n", static_cast<unsigned>(g_polls));
         std::fflush(stdout);
         scores_shutdown();
+        stats_shutdown();
         ExitProcess(0);
     case kHotFullscreen:
         if (g_platform.window != nullptr && g_platform.window->set_fullscreen != nullptr && g_platform.window->set_fullscreen(g_fullscreen ? 0 : 1) != 0) {
@@ -625,6 +627,7 @@ void platform_pump_window() {
             std::printf("window: closed after %u input polls\n", static_cast<unsigned>(g_polls));
             std::fflush(stdout);
             scores_shutdown();   // a run held for its initials entry is written with the letters it started from
+            stats_shutdown();    // a visit still open is written
             ExitProcess(0);
         }
     }

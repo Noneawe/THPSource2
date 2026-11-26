@@ -109,6 +109,7 @@ add_library(opentony_standalone SHARED
     standalone_music.cpp                    # the custom soundtrack (docs/LAUNCHER.md): the player's Bink files in Mods\Music for the level songs
     standalone_options.cpp                  # the player's options (docs/LAUNCHER.md): the display, fog, colour, controller options
     standalone_scores.cpp                   # the score file (docs/LAUNCHER.md, "Scores"): every finished run appended to OT_SCORES_FILE
+    standalone_stats.cpp                    # the stats file (docs/LAUNCHER.md, "Stats"): every visit to a level appended to OT_STATS_FILE
     standalone_challenge.cpp                # the quick start's Goals Speed Run and Competition Session (docs/LAUNCHER.md, "Quick start")
     standalone_freelook.cpp                # the free look's switches (runtime/free_look.hpp)
     standalone_audio.cpp

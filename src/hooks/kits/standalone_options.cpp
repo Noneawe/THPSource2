@@ -1,6 +1,7 @@
 // The player's options of the standalone (standalone_options.hpp; docs/LAUNCHER.md, "What the game reads").
 #include "standalone_options.hpp"
 #include "standalone_scores.hpp"
+#include "standalone_stats.hpp"
 
 #include "kit_bridge.hpp"
 
@@ -648,6 +649,7 @@ void options_each_poll() {
         std::fflush(stdout);
         challenge_shutdown();
         scores_shutdown();
+        stats_shutdown();
         ExitProcess(0);
     }
     write_wide_aspect();
@@ -658,6 +660,7 @@ void options_each_poll() {
         retail<std::uint32_t>(kTrickTipsImage) = retail<std::uint32_t>(kTrickTipsOption);
     }
     scores_each_poll();   // the score file (standalone_scores.cpp): nothing without OT_SCORES_FILE
+    stats_each_poll();    // the stats file (standalone_stats.cpp): reads only; nothing without OT_STATS_FILE
     if (o.has_quick_tricks && g_quick.level_select == 3 && !g_quick.summary_armed) {
         static int polls_in_level = 0;
         if (++polls_in_level == 60) {   // the rules screen comes after the level and its trick table are built; a second or two on

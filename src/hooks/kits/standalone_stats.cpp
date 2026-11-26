@@ -1,0 +1,127 @@
+// The stats file (docs/LAUNCHER.md, "Stats"; the Stats plan, S3): with OT_STATS_FILE set, each visit to a level is appended to it. The rules are
+// stats_collector.hpp's; this file only reads the game's words into a Sample at every input poll. It never writes a game word and never calls a game function.
+// Unset, nothing is installed and nothing is read.
+#include "standalone_stats.hpp"
+
+#include "stats_collector.hpp"
+
+#include "guest_arena.hpp"
+
+#include <windows.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <memory>
+#include <string>
+
+namespace opentony::kitdll {
+
+namespace {
+
+template <typename T>
+T retail(std::uint32_t address) {
+    return *arena::host<volatile T>(address);
+}
+
+constexpr std::uint32_t kLoopExit = 0x0056a8d0;        // the level loop's exit code: 0 while it runs, 7 while a level loads
+constexpr std::uint32_t kPlayerOne = 0x0056a858;       // the players' objects (stale in the shell and during a load)
+constexpr std::uint32_t kPlayers = 0x00533f3c;
+constexpr std::uint32_t kMode = 0x00533f38;
+constexpr std::uint32_t kDemo = 0x00561990;            // byte
+constexpr std::uint32_t kReplay = 0x0056e5d8;
+constexpr std::uint32_t kNet = 0x006a3b21;             // byte
+constexpr std::uint32_t kStatus = 0x00561bfc;
+constexpr std::uint32_t kPaused = 0x00561c04;
+constexpr std::uint32_t kPause2 = 0x0056a8e0;
+constexpr std::uint32_t kSimulationTime = 0x0056e320;
+constexpr std::uint32_t kLevel = 0x0056a898;
+constexpr std::uint32_t kCustomPark = 0x005614c4;      // byte
+constexpr std::uint32_t kCheats = 0x0056a374;          // 17 entries of 4 bytes
+
+constexpr std::uint32_t kSkaterCharacter = 0x2cc0;
+constexpr std::uint32_t kSkaterLanded = 0x172;
+constexpr std::uint32_t kSkaterBailed = 0x174;
+constexpr std::uint32_t kSkaterReach = 0x3300;         // the skater object is read up to here
+
+bool g_checked = false;
+std::unique_ptr<statscol::Collector> g_collector;
+
+void log_line(const std::string& line) {
+    std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+}
+
+std::wstring environment_wide(const wchar_t* name) {
+    const DWORD length = GetEnvironmentVariableW(name, nullptr, 0);
+    if (length <= 1) {
+        return {};
+    }
+    std::wstring value(length, L'\0');
+    const DWORD got = GetEnvironmentVariableW(name, value.data(), length);
+    value.resize(got < length ? got : 0);
+    return value;
+}
+
+void install() {
+    g_checked = true;
+    const std::wstring file = environment_wide(L"OT_STATS_FILE");
+    if (file.empty()) {
+        return;
+    }
+    g_collector = std::make_unique<statscol::Collector>(std::filesystem::path(file), log_line, std::time(nullptr));
+    std::atexit([] { stats_shutdown(); });   // ExitProcess runs the DLL's exit list: a visit still open is written
+    log_line("options: stats: " + std::string(reinterpret_cast<const char*>(std::filesystem::path(file).u8string().c_str())) + " (visits to a level are appended)");
+}
+
+bool cheat_on_now() {
+    std::uint8_t table[4 * scores::kCheatCount];
+    for (std::uint32_t k = 0; k < sizeof table; ++k) {
+        table[k] = retail<std::uint8_t>(kCheats + k);
+    }
+    return scores::cheat_on(table);
+}
+
+// the player's address is trusted only inside the game's image and heap, with the whole object before the arena's top
+bool plausible_object(std::uint32_t address) { return address >= 0x00400000u && address < 0x7ff00000u - kSkaterReach; }
+
+}  // namespace
+
+void stats_each_poll() {
+    if (!g_checked) {
+        install();
+    }
+    if (!g_collector) {
+        return;
+    }
+    statscol::Sample s;
+    s.loop_exit = retail<std::uint32_t>(kLoopExit);
+    s.player = retail<std::uint32_t>(kPlayerOne);
+    s.players = retail<std::uint32_t>(kPlayers);
+    s.mode = retail<std::uint32_t>(kMode);
+    s.demo = retail<std::uint8_t>(kDemo);
+    s.replay = retail<std::uint32_t>(kReplay);
+    s.net = retail<std::uint8_t>(kNet);
+    s.status = retail<std::uint32_t>(kStatus);
+    s.paused = retail<std::uint32_t>(kPaused);
+    s.pause2 = retail<std::uint32_t>(kPause2);
+    s.game_time = retail<std::uint32_t>(kSimulationTime);
+    s.level = retail<std::uint8_t>(kCustomPark) != 0 ? 13 : static_cast<std::int32_t>(retail<std::uint32_t>(kLevel));
+    s.cheat = cheat_on_now();
+    if (statscol::in_level_loop(s) && plausible_object(s.player)) {   // the player is followed only while the loop runs
+        s.have_player = true;
+        s.skater = static_cast<std::int32_t>(retail<std::uint32_t>(s.player + kSkaterCharacter));
+        s.landed = retail<std::uint16_t>(s.player + kSkaterLanded);
+        s.bailed = retail<std::uint16_t>(s.player + kSkaterBailed);
+    }
+    g_collector->poll(s, std::time(nullptr));
+}
+
+void stats_shutdown() {
+    if (g_collector) {
+        g_collector->shutdown();
+    }
+}
+
+}  // namespace opentony::kitdll

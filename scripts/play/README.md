@@ -99,3 +99,9 @@ they are tracked now.
 | `s1/s1_probe.hpp` + `s1/probe.patch` | the probe, **not in the tree**: copy the header to `src/hooks/kits/`, `git apply scripts/play/s1/probe.patch` (one include and one call in `options_each_poll`), `ninja -C build/hooks/kits opentony_standalone` (and `kits64`); with `OT_S1_PROBE=1` the game prints `s1:` lines to stdout: the level words when one changes (`G`: exit code, status, pause words, replay, demo, mode, players, level, player pointers, career words, cheats), the skater's words when one changes (`S`: state, manual, bail, counters, stack count, landing flags, position, velocity, gravity) with the stack's entries and the best combo's text, and a `SEC` line every 60 game ticks (polls, host ms, 30 Hz frames). `git checkout src/hooks/kits/standalone_options.cpp`, delete the header and rebuild after |
 | `s1/scenario.py RATE NAME TICKS EVENTS [poll:key:hold ...]` | the Warehouse scripted with action masks by game tick (as `fr/trick.py`) and menu keys by poll, at 30, 60 or 120, probe on: `build/s1/NAME_RATE.txt`. A pause is left with a key (Enter on Continue: the actions count physics frames, which stop while paused); at 60 the Enter by poll did not leave the pause |
 | `m12/replay_play.py` with `XTR_OT_S1_PROBE=1` | a player's recorded run with the probe (S1 replayed the person's runs of 11-24 and 11-25 at 120) |
+
+## Stats S3: the collector (plan `stats.md`)
+
+| Script | Does |
+|---|---|
+| `s3/scenario.py RATE NAME TICKS EVENTS` | `s1/scenario.py` with the collector on and no probe: `OT_STATS_FILE` = `build/s3/NAME_RATE.tsv`, the run's output `build/s3/NAME_RATE.txt`. Events as S1's (`ev1.txt`: the first action must not be at tick 0, it moves through the menus); the run ends at the scenario's delivery cap, so its visit is a prefix of the script. The 32-bit DLL runs it: `tony hooks build` first. `m12/replay_play.py` with `XTR_OT_STATS_FILE='Z:\...\x.tsv'` replays a player's run with the collector on |
