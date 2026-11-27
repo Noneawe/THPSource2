@@ -93,6 +93,8 @@ they are tracked now.
 |---|---|
 | `w4/run.py SCRIPT TAG LEVEL POLLS FRAMES [VAR=..]` | a player's input script (`scripts/input_log_to_script.py RUN/input.txt -o x.txt`) replayed in a quick start (32-bit, SDL GL under Wine + Xvfb) with e.g. `OT_ATMOSPHERE=hour=23.5 OT_FRAME_RATE=120`; the frames named come out as `build/w4/shots/TAG/frame_NNNNN.png` (about 3.5 minutes for 2,500 polls; the recorded stream of every frame is deleted) |
 | `w4/candidates.py DUMPDIR OUTDIR` | contact sheets (`cand_N.png`, the index in each cell) of the dumped world textures that might be light sources, and `cands.json`: how the built-in list `src/hal/sdl/lit_textures.h` was picked by eye |
+| `w5/cover.sh` | the cover map of each outdoor level as a picture (`build/w5/cover_L<level>.ppm`, `cover_sheet.png`): grey by height, red where there is ground under a roof (`OT_COVER_DUMP`) |
+| `w5/weather.sh LEVEL PREFIX [FRAME]` | one level in the game's own picture and each weather (misty, rain, storm, snow, sunny) side by side -> `build/w2/<PREFIX>_sheet.png` |
 | `w4/litscore.py DUMPDIR TAG` | the score behind the candidates (bright share, dark share, warm tint) and what the strict rule calls lit in one run's textures (`pc-L3` = New York, PC set) |
 
 ## Stats S1: the memory probe (plan `stats.md`)

@@ -5,6 +5,7 @@
 #include "host_options.hpp"
 #include "retail_memory.hpp"
 #include "retail_services.hpp"
+#include "weather.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -190,6 +191,16 @@ private:
     std::vector<OtHalVertex> sky_vertices_;
     bool backdrop_pending_ = false;        // W3 follow-up: this scene's sky gradient is drawn after the clear
     OtHalAtmosphere backdrop_look_{};      // the look it is worked out from (the camera and the two colours)
+    // W5: rain and snow, drawn once a scene just before the first draw of the 2D layer (after the world, before the HUD), depth-tested against the world; the cover map of the level is read
+    // from the game's memory once (when the environment list changes)
+    bool precipitation_pending_ = false;
+    weather::Precipitation precipitation_{};
+    weather::Camera precipitation_camera_{};
+    weather::Cover cover_;
+    std::uint32_t cover_head_ = 0;
+    int cover_level_ = -1;
+    std::vector<OtHalVertex> precipitation_vertices_;
+    void precipitation_pass();
     void backdrop_pass();
     void sky_pass();
     void atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear);   // start_scene: the grade of this scene, handed to the video; the clear colour graded

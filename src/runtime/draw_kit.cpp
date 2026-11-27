@@ -1,5 +1,6 @@
 #include "auto_views.hpp"
 #include "atmosphere.hpp"
+#include "weather_guest.hpp"
 #include "frame_pacing.hpp"
 #include "draw_kit.hpp"
 
@@ -8,10 +9,12 @@
 #include "render_presentation.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace opentony::runtime::drawkit {
 
@@ -193,6 +196,7 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     atmosphere_active_ = false;
     sky_pending_ = false;
     backdrop_pending_ = false;
+    precipitation_pending_ = false;
     shadow_fade_ = 1.0f;
     const atmosphere::State& state = atmosphere::state();
     if (!state.on || g_output.atmosphere == nullptr || global_word(m_, kSkaterCamera) == 0) {
@@ -216,7 +220,10 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     // The camera's rotation, position and projection (they are the same at the first draw): the sky is placed by the rotation, the video gives a pixel its place in the world from
     // all of it (W4: lamp light on the ground). Read only; the game's words are not written.
     const std::uint32_t view = global_word(m_, kViewRecord);
-    const bool in_view = state.hour >= 0.0f && view != 0 && edges != 0;
+    // W5: what falls (rain, snow) is placed by the same camera; only in the open (an indoor level's weather is drops you do not see)
+    const atmosphere::WeatherLook weather_now = atmosphere::weather_look(state);
+    const bool precipitation_wanted = weather_now.precipitation != 0 && !atmosphere::level_info(static_cast<int>(level_number)).indoor && g_output.video != nullptr;
+    const bool in_view = (state.hour >= 0.0f || precipitation_wanted) && view != 0 && edges != 0;
     atmosphere::SkyView seen{};
     if (in_view) {
         for (std::uint32_t k = 0; k < 9; ++k) {
@@ -246,6 +253,41 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         sky_seconds_ += framepacing::pacing().period_ticks / 60.0;
     }
     shadow_fade_ = atmosphere::shadow_strength(state, static_cast<int>(level_number));
+    if (in_view && precipitation_wanted) {
+        const std::uint32_t head = weather::environment_head(m_);
+        if (!cover_.built() || head != cover_head_ || cover_level_ != static_cast<int>(level_number)) {
+            if (weather::collect_cover(m_, cover_)) {   // an empty list (a load not done) is tried again next scene
+                cover_head_ = head;
+                cover_level_ = static_cast<int>(level_number);
+                // OT_COVER_DUMP=<prefix>: a picture of the cover map (red: ground under a roof) at <prefix>_L<level>.ppm, for a check by eye
+                if (const char* dump = std::getenv("OT_COVER_DUMP"); dump != nullptr && *dump != '\0') {
+                    const std::string path = std::string(dump) + "_L" + std::to_string(level_number) + ".ppm";
+                    std::fprintf(stderr, "weather: cover map of level %u: %zu faces, %zu of %zu cells, %zu with something under (%s)\n", level_number, cover_.faces(), cover_.filled_cells(), cover_.cells(),
+                                 cover_.stacked_cells(), cover_.write_image(path.c_str()) ? "written" : "not written");
+                }
+            }
+        }
+        precipitation_.kind = weather_now.precipitation == 2 ? weather::kSnow : weather::kRain;
+        precipitation_.storm = weather_now.storm;
+        precipitation_.intensity = state.intensity;
+        precipitation_.wind = state.wind;
+        precipitation_.ambient = atmosphere::daylight(state, static_cast<int>(level_number));
+        precipitation_.seconds = sky_seconds_;
+        weather::Camera& camera = precipitation_camera_;
+        for (int k = 0; k < 9; ++k) {
+            camera.rot[k] = seen.rot[static_cast<std::size_t>(k)];
+        }
+        camera.position[0] = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4)));
+        camera.position[1] = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8)));
+        camera.position[2] = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)));
+        camera.focal = seen.focal;
+        camera.cx = seen.cx;
+        camera.cy = seen.cy;
+        camera.width = seen.width;
+        camera.height = seen.height;
+        camera.near_depth = static_cast<float>(half_at(m_, edges + 8));
+        precipitation_pending_ = camera.focal > 0.0f && camera.near_depth > 0.0f;
+    }
     if (in_view && g_output.video != nullptr && !atmosphere::level_info(static_cast<int>(level_number)).indoor) {
         sky_view_ = seen;
         sky_pending_ = sky_view_.focal > 0.0f;
@@ -269,6 +311,27 @@ void DrawKit::backdrop_pass() {
     OtHalDrawState state{};
     state.texture = OT_HAL_INVALID_HANDLE;
     g_output.video->draw(&state, OT_HAL_TRIANGLES, sky_vertices_.data(), static_cast<std::uint32_t>(sky_vertices_.size()));
+}
+
+// W5: rain and snow: one alpha-blended list of triangles, depth-tested against the world (the game's reversed depth: a drop passes where it is nearer) and not written, drawn
+// before the 2D layer. Placed by the game's own camera words; not in the recorded stream, nothing of the game's memory written.
+void DrawKit::precipitation_pass() {
+    precipitation_pending_ = false;
+    if (g_output.video == nullptr || host_options().draws_muted) {
+        return;
+    }
+    precipitation_vertices_.clear();
+    weather::build_precipitation(precipitation_, precipitation_camera_, &cover_, precipitation_vertices_);
+    if (precipitation_vertices_.empty()) {
+        return;
+    }
+    OtHalDrawState state{};
+    state.texture = OT_HAL_INVALID_HANDLE;
+    state.flags = OT_HAL_DRAW_BLEND | OT_HAL_DRAW_DEPTH_TEST | OT_HAL_DRAW_DEPTH_GREATER;
+    state.src_factor = OT_HAL_FACTOR_SRC_ALPHA;
+    state.dst_factor = OT_HAL_FACTOR_INV_SRC_ALPHA;
+    state.blend_op = OT_HAL_BLEND_OP_ADD;
+    g_output.video->draw(&state, OT_HAL_TRIANGLES, precipitation_vertices_.data(), static_cast<std::uint32_t>(precipitation_vertices_.size()));
 }
 
 // W3: the sky pass, drawn before the first draw of the level's own world (the sky models and the distant scenery are in the stream before it; the nearer world covers it): one
@@ -362,6 +425,9 @@ void DrawKit::present_frame() {
     s_.note("engine_004d40d0");
     (void)s_.value("engine_004d40d0");
     software_renderer_check();
+    if (precipitation_pending_) {
+        precipitation_pass();   // a scene with no 2D layer draw: the drops go last
+    }
     if (g_output.video != nullptr) {
         g_output.video->present();
     }
@@ -440,6 +506,7 @@ std::uint32_t DrawKit::fogged(std::uint32_t colour, std::uint32_t alpha, int fog
 }
 
 void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t count) {
+    const bool flat_draw = flat_next_;
     std::uint8_t head[sizeof(OtHalDrawState) + 8];
     std::memcpy(head, &state, sizeof state);
     std::memcpy(head + sizeof state, &topology, 4);
@@ -458,6 +525,9 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
     if (g_output.video != nullptr && !host_options().draws_muted) {
         if (sky_pending_ && (atmosphere_class == OT_HAL_ATMOSPHERE_WORLD || atmosphere_class == OT_HAL_ATMOSPHERE_SKATER)) {
             sky_pass();
+        }
+        if (precipitation_pending_ && flat_draw) {
+            precipitation_pass();
         }
         if (!texture_is_hal) {
             state.texture = hal_texture(state.texture);   // the game's surface word to the HAL's handle (the movie's texture already is one)

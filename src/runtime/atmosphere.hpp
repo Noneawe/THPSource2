@@ -10,13 +10,13 @@
 
 namespace opentony::runtime::atmosphere {
 
-enum Weather : int { kClear = 0, kOvercast, kMist, kRain, kStorm, kSnow, kWeatherCount };
+enum Weather : int { kClear = 0, kOvercast, kMist, kRain, kStorm, kSnow, kSunny, kWeatherCount };
 
 // The state every milestone shares (the mod menu will drive it): one struct, changeable any frame. Nothing derived is cached across a change.
 struct State {
     bool on = false;          // OT_ATMOSPHERE was given: the draws of a level carry the atmosphere's class and light
     float hour = -1.0f;       // 0..24; negative: the level's own hour (the picture as the art shows it, graded by nothing)
-    int weather = kClear;     // W5 on; only clear changes the picture today
+    int weather = kClear;     // W5: overcast and mist change the light, rain and storm drop rain, snow drops snow
     float intensity = 0.6f;   // 0..1: how hard it rains or snows, how thick the mist is (W5)
     float wind = 0.0f;        // (W5)
     bool moon_full = false;   // W3: the moon is always full; otherwise it has the real date's phase (OT_ATMOSPHERE moon=full|real)
@@ -54,6 +54,25 @@ struct Scene {
     std::uint32_t clear;
 };
 [[nodiscard]] Scene evaluate(const State& state, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale);
+
+// ---- W5: the weather's light ------------------------------------------------------------------------------------------------------------------------------------------
+// What the weather does to the picture, from the state alone: how much of the sky the clouds hide (0..1: the sun, moon and stars fade with it), how much darker and greyer the
+// light is, how much nearer and paler the fog, and what falls (0 nothing, 1 rain, 2 snow). `evaluate` applies it over the clock's picture (the level's own picture too); indoor
+// levels take none of it.
+struct WeatherLook {
+    float cloud = 0.0f;
+    float darken = 0.0f;
+    float desat = 0.0f;
+    float haze = 0.0f;
+    float lighten = 0.0f;
+    float sun = 0.0f;      // 0..1: a clear, warm, saturated day (Sunny): the haze thins and the colours deepen
+    float nearer = 1.0f;   // how many times nearer than the far plane the haze is at full strength
+    int precipitation = 0;
+    bool storm = false;
+};
+[[nodiscard]] WeatherLook weather_look(const State& state);
+// How bright the day is in a level at the state's hour (the level's own when none), 0..1: the colour of the drops follows it
+[[nodiscard]] float daylight(const State& state, int level);
 
 // ---- W4: night lights ------------------------------------------------------------------------------------------------------------------------------------------------
 // How far the lights of a place are on at an hour, 0..1: off by day, coming on from 17.5 h to 20.5 h, off again from 5 h to 7 h

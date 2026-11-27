@@ -107,6 +107,78 @@ int main() {
     const auto zero = atmo::evaluate(small_hours, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
     CHECK(std::fabs(zero.look.grade[0][0] - venice_night.look.grade[0][0]) < 1e-4f);
 
+    // W5: the weather's light. Clear is the clock's picture untouched; the rest is greyer, darker and foggier, a storm more than an overcast sky; indoor levels take none of it
+    {
+        atmo::State clear_state;
+        clear_state.on = true;
+        clear_state.hour = -1.0f;
+        const auto base = atmo::evaluate(clear_state, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
+        CHECK(base.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] == 1.0f && base.look.fog[3] == 0.0f);
+        float previous_world = 1.0f;
+        for (const int weather : {atmo::kOvercast, atmo::kRain, atmo::kStorm}) {
+            atmo::State w = clear_state;
+            w.weather = weather;
+            const auto scene = atmo::evaluate(w, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
+            CHECK(scene.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] < previous_world);   // darker with each
+            CHECK(scene.look.tone[OT_HAL_ATMOSPHERE_WORLD][0] < 1.0f && scene.look.tone[OT_HAL_ATMOSPHERE_SKY][0] < 0.6f);
+            CHECK(scene.look.fog[3] > 0.1f);
+            CHECK(scene.clear != base.clear);
+            previous_world = scene.look.grade[OT_HAL_ATMOSPHERE_WORLD][0];
+            // an indoor level (the Warehouse) and a level with its fog off get no haze, and the indoor one nothing at all
+            const auto indoor = atmo::evaluate(w, 12, 0x00000000, 0x80000000, 0.5f);
+            CHECK(indoor.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] == 1.0f && indoor.look.fog[3] == 0.0f && indoor.clear == 0u);
+        }
+        atmo::State snow = clear_state;
+        snow.weather = atmo::kSnow;
+        const auto snowy = atmo::evaluate(snow, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
+        CHECK(snowy.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 1.0f);   // snow lights the day, it does not darken it
+        CHECK(atmo::weather_look(snow).precipitation == 2 && atmo::weather_look(clear_state).precipitation == 0);
+        // Sunny: a warmer, brighter, more saturated clear day with thinner haze; nothing falls; indoor levels untouched
+        atmo::State sunny = clear_state;
+        CHECK(atmo::parse("weather=sunny", sunny) && sunny.weather == atmo::kSunny);
+        sunny = clear_state;
+        sunny.weather = atmo::kSunny;
+        const auto bright = atmo::evaluate(sunny, 6, 0x007080a0, 0x007477aa, 0.5f);
+        const auto plain = atmo::evaluate(clear_state, 6, 0x007080a0, 0x007477aa, 0.5f);
+        CHECK(bright.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 1.05f && bright.look.grade[OT_HAL_ATMOSPHERE_WORLD][2] < 1.0f);
+        CHECK(bright.look.tone[OT_HAL_ATMOSPHERE_WORLD][0] > 1.1f && bright.look.tone[OT_HAL_ATMOSPHERE_SKY][0] > 1.2f);
+        CHECK(bright.clear != plain.clear && atmo::weather_look(sunny).precipitation == 0);
+        const auto sunny_indoor = atmo::evaluate(sunny, 12, 0x00000000, 0x80000000, 0.5f);
+        CHECK(sunny_indoor.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] == 1.0f);
+        atmo::State storm = clear_state;
+        storm.weather = atmo::kStorm;
+        CHECK(atmo::weather_look(storm).storm && atmo::weather_look(storm).precipitation == 1);
+        // with an hour set the weather is over the clock's picture: night rain is darker than night
+        atmo::State night = clear_state;
+        night.hour = 23.5f;
+        const auto night_clear = atmo::evaluate(night, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
+        night.weather = atmo::kRain;
+        const auto night_rain = atmo::evaluate(night, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
+        CHECK(night_rain.look.grade[OT_HAL_ATMOSPHERE_WORLD][2] < night_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][2]);
+        // the clouds hide the sun, the moon and the stars; a clear night has them
+        atmo::SkyView view;
+        std::vector<OtHalVertex> clear_sky, rainy_sky;
+        night.weather = atmo::kClear;
+        atmo::build_sky(night, 4, view, 5.0, 1.7e9, clear_sky);
+        night.weather = atmo::kStorm;
+        atmo::build_sky(night, 4, view, 5.0, 1.7e9, rainy_sky);
+        const auto brightest = [](const std::vector<OtHalVertex>& list) {
+            int best = 0;
+            for (const OtHalVertex& v : list) {
+                best = std::max(best, static_cast<int>(std::max({(v.color >> 16) & 0xffu, (v.color >> 8) & 0xffu, v.color & 0xffu})));
+            }
+            return best;
+        };
+        CHECK(!clear_sky.empty() && brightest(clear_sky) > 40 && brightest(rainy_sky) * 10 < brightest(clear_sky));
+        // a cloudy day has a fainter shadow
+        atmo::State noon = clear_state;
+        noon.hour = 12.5f;
+        const float shadow_clear = atmo::shadow_strength(noon, 4);
+        noon.weather = atmo::kRain;
+        CHECK(atmo::shadow_strength(noon, 4) < shadow_clear);
+        CHECK(atmo::daylight(noon, 4) > 0.95f && atmo::daylight(night, 4) < 0.05f);
+    }
+
     // W3: the sky
     CHECK(atmo::parse("hour=23.5,moon=full,rare=off", s) && s.moon_full && !s.rare);
     CHECK(atmo::parse("hour=23.5,moon=real", s) && !s.moon_full && s.rare);

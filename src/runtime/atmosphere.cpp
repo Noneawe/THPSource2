@@ -116,7 +116,7 @@ State& state() {
 }
 
 const char* weather_name(int weather) {
-    static const char* const names[kWeatherCount] = {"clear", "overcast", "mist", "rain", "storm", "snow"};
+    static const char* const names[kWeatherCount] = {"clear", "overcast", "mist", "rain", "storm", "snow", "sunny"};
     return weather >= 0 && weather < kWeatherCount ? names[weather] : "clear";
 }
 
@@ -272,7 +272,7 @@ bool fill_view(OtHalAtmosphere& look, const float position[3], const float rot[9
     return true;
 }
 
-Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale) {
+static Scene evaluate_clock(const State& st, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale) {
     Scene scene{};
     OtHalAtmosphere& look = scene.look;
     look.serial = st.revision;
@@ -653,10 +653,11 @@ float moon_phase(double unix_seconds) {
 }
 
 float shadow_strength(const State& st, int level) {
+    const float cloudy = 1.0f - 0.7f * weather_look(st).cloud;   // under clouds the shadow is faint
     if (st.hour < 0.0f || level_info(level).indoor) {
-        return 1.0f;
+        return level_info(level).indoor ? 1.0f : cloudy;
     }
-    return smooth_between(-3.0f, 22.0f, sky_bodies(st.hour, level).sun_elevation);
+    return smooth_between(-3.0f, 22.0f, sky_bodies(st.hour, level).sun_elevation) * cloudy;
 }
 
 void build_sky(const State& st, int level, const SkyView& view, double seconds, double now, std::vector<OtHalVertex>& out) {
@@ -664,6 +665,7 @@ void build_sky(const State& st, int level, const SkyView& view, double seconds, 
         return;
     }
     const SkyBodies bodies = sky_bodies(st.hour, level);
+    const std::size_t first_vertex = out.size();
     Mesh mesh{view, out};
     const float e = bodies.sun_elevation;
     const Vec3 sun = {bodies.sun[0], bodies.sun[1], bodies.sun[2]};
@@ -840,6 +842,159 @@ void build_sky(const State& st, int level, const SkyView& view, double seconds, 
             }
         }
     }
+    // W5: clouds hide the sky: the sun, the moon, the stars and the glow of the horizon (all additive) fade with the weather's cloud
+    const float visible = 1.0f - 0.97f * weather_look(st).cloud;
+    if (visible < 1.0f) {
+        for (std::size_t k = first_vertex; k < out.size(); ++k) {
+            std::uint32_t scaled = out[k].color & 0xff000000u;
+            for (int shift = 0; shift < 24; shift += 8) {
+                scaled |= static_cast<std::uint32_t>(static_cast<float>((out[k].color >> shift) & 0xffu) * visible + 0.5f) << shift;
+            }
+            out[k].color = scaled;
+        }
+    }
+}
+
+// ---- W5: the weather's light -------------------------------------------------------------------------------------------------------------------------------------------
+
+WeatherLook weather_look(const State& st) {
+    WeatherLook w{};
+    const float i = clampf(st.intensity, 0.0f, 1.0f);
+    switch (st.weather) {
+    case kOvercast:
+        w.cloud = 0.55f;
+        w.darken = 0.10f;
+        w.desat = 0.30f;
+        w.haze = 0.12f;
+        w.nearer = 2.0f;
+        break;
+    case kSunny:
+        w.sun = 1.0f;
+        break;
+    case kMist:
+        w.cloud = 0.60f;
+        w.darken = 0.04f;
+        w.desat = 0.30f;
+        w.haze = 0.45f + 0.50f * i;
+        w.nearer = 5.0f + 10.0f * i;
+        w.lighten = 0.08f;
+        break;
+    case kRain:
+        w.cloud = 0.80f;
+        w.darken = 0.16f + 0.10f * i;
+        w.desat = 0.40f;
+        w.haze = 0.30f + 0.25f * i;
+        w.nearer = 3.0f + 2.0f * i;
+        w.precipitation = 1;
+        break;
+    case kStorm:
+        w.cloud = 1.0f;
+        w.darken = 0.30f + 0.12f * i;
+        w.desat = 0.50f;
+        w.haze = 0.40f + 0.25f * i;
+        w.nearer = 4.0f + 2.0f * i;
+        w.precipitation = 1;
+        w.storm = true;
+        break;
+    case kSnow:
+        w.cloud = 0.90f;
+        w.darken = 0.0f;
+        w.desat = 0.45f;
+        w.haze = 0.35f + 0.35f * i;
+        w.nearer = 3.0f + 3.0f * i;
+        w.lighten = 0.25f;
+        w.precipitation = 2;
+        break;
+    default:
+        break;
+    }
+    return w;
+}
+
+float daylight(const State& st, int level) {
+    const float hour = st.hour < 0.0f ? level_info(level).own_hour : st.hour;
+    return smooth_between(-6.0f, 14.0f, sky_bodies(hour, level).sun_elevation);
+}
+
+// The weather over the clock's picture: the light grey and darker, the sky and the clear colour toward grey, the fog nearer and paler. The level's own picture (no hour) takes the same
+// changes over what the art shows. Indoor levels take none of it: their weather is drops you do not see.
+Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale) {
+    Scene scene = evaluate_clock(st, level, clear_colour, fog_colour, fog_scale);
+    const WeatherLook w = weather_look(st);
+    const LevelInfo info = level_info(level);
+    if ((w.cloud <= 0.0f && w.sun <= 0.0f) || info.indoor) {
+        return scene;
+    }
+    OtHalAtmosphere& look = scene.look;
+    if (w.sun > 0.0f) {
+        // Sunny: a clear, warm day over whatever the clock gives: warmer and brighter light, deeper colours, bluer sky models, thinner haze. (A level's own overcast art, Philadelphia's, is
+        // cleared by it too.)
+        const float warm[3] = {1.08f, 1.04f, 0.94f};
+        for (int c = 0; c < 3; ++c) {
+            look.grade[OT_HAL_ATMOSPHERE_WORLD][c] *= warm[c];
+            look.grade[OT_HAL_ATMOSPHERE_SKATER][c] *= std::sqrt(warm[c]);
+            look.grade[OT_HAL_ATMOSPHERE_SKY][c] *= 1.04f;
+        }
+        look.tone[OT_HAL_ATMOSPHERE_WORLD][0] *= 1.15f;
+        look.tone[OT_HAL_ATMOSPHERE_SKATER][0] *= 1.08f;
+        look.tone[OT_HAL_ATMOSPHERE_SKY][0] *= 1.3f;
+        float clear[3];
+        unpack(scene.clear, clear);
+        const float grey = 0.299f * clear[0] + 0.587f * clear[1] + 0.114f * clear[2];
+        for (int c = 0; c < 3; ++c) {
+            clear[c] = clampf(lerp(grey, clear[c], 1.25f), 0.0f, 1.0f);
+        }
+        scene.clear = pack(clear);
+        look.fog[3] *= 0.5f;
+        look.distance *= 0.8f;   // and what haze is left starts further out
+        return scene;
+    }
+    const float cloud = w.cloud;
+    const float dim = 1.0f - w.darken;
+    const float lift = 1.0f + w.lighten;
+    const auto luma = [](const float c[3]) { return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]; };
+    // the world: darker and greyer; the skater a little less (it has to stay readable), the sky models much greyer
+    for (int c = 0; c < 3; ++c) {
+        look.grade[OT_HAL_ATMOSPHERE_WORLD][c] *= dim * lift;
+        look.grade[OT_HAL_ATMOSPHERE_SKATER][c] *= std::sqrt(dim) * std::sqrt(lift);
+        look.grade[OT_HAL_ATMOSPHERE_SKY][c] *= std::min(dim, 1.0f - 0.12f * cloud) * std::sqrt(lift);   // clouds are never bright blue, even in snow
+    }
+    look.tone[OT_HAL_ATMOSPHERE_WORLD][0] *= 1.0f - w.desat;
+    look.tone[OT_HAL_ATMOSPHERE_SKATER][0] *= 1.0f - 0.5f * w.desat;
+    look.tone[OT_HAL_ATMOSPHERE_SKY][0] *= 1.0f - 0.95f * cloud;
+    // a colour toward the weather's grey (its own brightness, dimmed and lifted): the clear colour, the fog, the sky gradient
+    const auto greyer = [&](float c[3], float amount) {
+        const float grey = luma(c) * dim * lift;
+        for (int k = 0; k < 3; ++k) {
+            c[k] = clampf(lerp(c[k], grey, amount), 0.0f, 1.0f);
+        }
+    };
+    float clear[3];
+    unpack(scene.clear, clear);
+    greyer(clear, 0.9f * cloud);
+    scene.clear = pack(clear);
+    if (fog_colour != 0x80000000u) {
+        float fog[3] = {look.fog[0], look.fog[1], look.fog[2]};
+        greyer(fog, 0.6f * cloud);
+        look.fog[0] = fog[0];
+        look.fog[1] = fog[1];
+        look.fog[2] = fog[2];
+        look.fog[3] = std::max(look.fog[3], w.haze);
+        look.distance *= w.nearer;   // the haze reaches its full strength at 1 / nearer of the far plane: the weather's fog comes close
+    }
+    if (look.sky_horizon[0] + look.sky_horizon[1] + look.sky_horizon[2] + look.sky_zenith[0] + look.sky_zenith[1] + look.sky_zenith[2] > 0.0f) {
+        // the backdrop follows the clear colour; overhead it is flatter (an overcast sky has no zenith)
+        float horizon[3] = {look.sky_horizon[0], look.sky_horizon[1], look.sky_horizon[2]};
+        float zenith[3] = {look.sky_zenith[0], look.sky_zenith[1], look.sky_zenith[2]};
+        greyer(horizon, 0.75f * cloud);
+        greyer(zenith, 0.75f * cloud);
+        for (int k = 0; k < 3; ++k) {
+            look.sky_horizon[k] = horizon[k];
+            look.sky_zenith[k] = lerp(zenith[k], horizon[k], 0.8f * cloud);
+        }
+        look.sky_zenith[3] = std::max(look.sky_zenith[3], info.sky_band ? cloud * 0.8f : 0.0f);
+    }
+    return scene;
 }
 
 }  // namespace opentony::runtime::atmosphere

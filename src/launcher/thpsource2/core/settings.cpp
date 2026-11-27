@@ -90,7 +90,7 @@ const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
 const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night"};
-const std::array<const char*, 6> kWeatherNames = {"Clear", "Overcast", "Mist", "Rain", "Storm", "Snow"};
+const std::array<const char*, 5> kWeatherNames = {"Default", "Misty", "Rain", "Snow", "Sunny"};
 float time_of_day_hour(int time_of_day) {
     static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
     return time_of_day >= 0 && time_of_day < 5 ? kHours[time_of_day] : -1.0f;
@@ -419,6 +419,8 @@ Settings read_settings(const IniFile& ini) {
     s.max_stats = ini.get_bool(kGame, "MaxStats", d.max_stats);
     s.time_of_day = std::clamp(ini.get_int(kAtmosphere, "TimeOfDay", d.time_of_day), 0, static_cast<int>(kTimeOfDayNames.size()) - 1);
     s.weather = std::clamp(ini.get_int(kAtmosphere, "Weather", d.weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
+    s.weather_intensity = std::clamp(ini.get_int(kAtmosphere, "WeatherIntensity", d.weather_intensity), 0, 10);
+    s.weather_wind = std::clamp(ini.get_int(kAtmosphere, "WeatherWind", d.weather_wind), -10, 10);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
     s.speed_run_cash = ini.get_bool(kGame, "SpeedRunCash", d.speed_run_cash);
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
@@ -538,6 +540,8 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kGame, "MaxStats", s.max_stats);
     ini.set_int(kAtmosphere, "TimeOfDay", s.time_of_day);
     ini.set_int(kAtmosphere, "Weather", s.weather);
+    ini.set_int(kAtmosphere, "WeatherIntensity", s.weather_intensity);
+    ini.set_int(kAtmosphere, "WeatherWind", s.weather_wind);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
     ini.set_bool(kGame, "SpeedRunCash", s.speed_run_cash);
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
@@ -664,9 +668,14 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
         std::string atmosphere;
         if (s.quick_start && (s.time_of_day > 0 || s.weather > 0)) {
             const float hour = time_of_day_hour(s.time_of_day);
-            static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "mist", "rain", "storm", "snow"};
+            static constexpr const char* kWeatherKeys[] = {"clear", "mist", "rain", "snow", "sunny"};
             atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
-                         kWeatherKeys[std::clamp(s.weather, 0, 5)];
+                         kWeatherKeys[std::clamp(s.weather, 0, 4)];
+            if (s.weather > 0) {
+                // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
+                const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };
+                atmosphere += ",intensity=" + tenths(std::clamp(s.weather_intensity, 0, 10)) + ",wind=" + tenths(std::clamp(s.weather_wind, -10, 10));
+            }
         }
         env.emplace_back("OT_ATMOSPHERE", atmosphere);
         env.emplace_back("OT_LIT_TEXTURES", !atmosphere.empty() ? lit_textures_file : "");   // the lit textures' overrides (W4): read only with an atmosphere
