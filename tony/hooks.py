@@ -1515,12 +1515,52 @@ def smoke_session() -> bool:
 
     from . import session_scenarios
 
-    started = time.time()
     document = session_scenarios.load_session("boot-menu")
-    ok = session_scenarios.session_run("smoke-boot-menu", document, ParityVariant("smoke", "all"))
-    print(f"{'ok  ' if ok else 'FAIL'} boot-menu, every row native: "
-          f"{'finished' if ok else 'no session.done (crash or hang): bisect with build/p51t/crashbis.py'} ({time.time() - started:.0f}s)")
-    return ok
+    for attempt in range(1, SMOKE_SESSION_ATTEMPTS + 1):
+        started = time.time()
+        # 120 s: a finished run takes ~17 s, and two attempts must fit the gate step's 300 s
+        ok = session_scenarios.session_run("smoke-boot-menu", document, ParityVariant("smoke", "all"), timeout=120.0)
+        print(f"{'ok  ' if ok else 'FAIL'} boot-menu, every row native, attempt {attempt}: "
+              f"{'finished' if ok else 'no session.done (crash or hang)'} ({time.time() - started:.0f}s)")
+        if ok:
+            if attempt > 1:
+                print("WARNING smoke/session passed only on a later attempt: the failed one's evidence is in build/gates/smoke-failures "
+                      "(open item: gates full in one go fails at smoke/session)")
+            return True
+        _keep_smoke_failure(session_scenarios.run_dir("smoke-boot-menu"), attempt)
+    print("FAIL every attempt: a hook that crashes the front end? Bisect with build/p51t/crashbis.py")
+    return False
+
+
+# The open item "gates full in one go fails at smoke/session" (intermittent, seen beside the CPU lane only): a failed attempt keeps what it left, and the step
+# tries once more. A hook that crashes the front end fails every attempt; the intermittent failure is reported and its evidence kept for the next look.
+SMOKE_SESSION_ATTEMPTS = 2
+SMOKE_FAILURES = "build/gates/smoke-failures"
+
+
+def _keep_smoke_failure(run: Path, attempt: int) -> Path:
+    """Copy a failed smoke run's folder with what else ran at the time (processes, X lock files) to build/gates/smoke-failures/<time>-<attempt>."""
+
+    target = resolve(SMOKE_FAILURES) / f"{time.strftime('%Y%m%d-%H%M%S')}-{attempt}"
+    target.mkdir(parents=True, exist_ok=True)
+    if run.is_dir():
+        for entry in run.iterdir():
+            if entry.is_file() and entry.name != "session.trace":   # the trace is megabytes and says nothing of why the game ended
+                shutil.copy2(entry, target / entry.name)
+    processes = subprocess.run(["ps", "-eo", "pid,ppid,etime,rss,cmd", "--sort=start_time"], capture_output=True, text=True, check=False).stdout
+    locks = sorted(path.name for path in Path("/tmp").glob(".X*-lock"))
+    from . import workers
+
+    worker = workers.worker_id()
+    (target / "context.txt").write_text(
+        f"worker {worker} display :{workers.display_number(worker) if worker else '-'}\n"
+        f"X locks: {' '.join(locks)}\n\n{processes}")
+    log = target / "opentony.log"
+    tail = log.read_text(errors="replace").splitlines()[-8:] if log.is_file() else ["(no opentony.log)"]
+    print(f"kept in {target}; the log's last lines:")
+    for line in tail:
+        print(f"    {line[:200]}")
+    return target
 
 
 def smoke_capture(scenario: str) -> bool:

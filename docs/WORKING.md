@@ -68,8 +68,11 @@ i5-12600 (12 threads), 15 GB in WSL. pytest runs `-n auto`; builds and ctest tak
    `build/gates/status.txt` for `exit [1-9]`, `aborted`, `DONE` (the `fault-*` controls print `exit 1` by design; the parent step counts).
    - Known flakes: `could not translate path for Wine`, `timed out waiting for Xvfb display metadata`, `no session.done` over a run of `session/`
      steps, a `fault-*` control: rerun with `--only PREFIX`.
-   - `gates full` in one go has stopped at `smoke/session` since 11-17 (open item in `OPEN_ITEMS.md`): run the two lanes apart,
-     `gates full --only smoke session standalone parity` and `gates full --only native-build ctest verify-all pytest selftest replay32 hooks-build-64`.
+   - `gates full` in one go stopped at `smoke/session` now and then from 11-17 to 11-19; it passed in one go 4 times out of 4 on 11-27. A failed smoke attempt now
+     keeps its run folder, the processes and the X lock files in `build/gates/smoke-failures/<time>-<attempt>`, and the step tries once more (a hook that crashes the
+     front end fails both). A `WARNING smoke/session passed only on a later attempt` in `build/gates/logs/smoke_session.log` is that intermittent failure: look at
+     the kept folder. If it fails in one go every time again, run the two lanes apart, `gates full --only smoke session standalone parity` and
+     `gates full --only native-build ctest verify-all pytest selftest replay32 hooks-build-64`.
    - Orphaned Wine `services.exe` from an earlier run can fail `smoke/session` repeatedly: kill them by PID, rerun.
 3. Before committing matching work: `tony verify --all` and `pytest -q` (`AGENTS.md`).
    - `pytest -q` skips the Wine tests. With `OPENTONY_WINE_TESTS=1` they run under `-n auto` on one shared headless prefix at once, and the
