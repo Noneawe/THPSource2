@@ -294,10 +294,19 @@ std::string hex_address(std::uint32_t address) {
     return text;
 }
 
-std::uint32_t resolve_and_call(std::uint32_t address, std::vector<std::uint32_t> args, const std::string& text, const std::string& what, bool virtual_call = false);
+// What a call is, for the message of a fault ("service 'name'", "call from a seam"): the text is made only when a fault is thrown, not on every call
+struct CallWhat {
+    const char* text = "";
+    const std::string* service = nullptr;   // a named service: "service '<name>'"
+    [[nodiscard]] std::string str() const { return service != nullptr ? "service '" + *service + "'" : std::string(text); }
+};
+
+CallWhat service_what(const std::string& name) { return {"", &name}; }
+
+std::uint32_t resolve_and_call(std::uint32_t address, std::vector<std::uint32_t> args, const std::string& text, const CallWhat& what, bool virtual_call = false);
 
 // Call the native or the seam at `address` with the arguments a Kit reported (a thiscall's object first).
-std::uint32_t resolve_and_call_raw(std::uint32_t address, std::vector<std::uint32_t> args, const std::string& text, const std::string& what,
+std::uint32_t resolve_and_call_raw(std::uint32_t address, std::vector<std::uint32_t> args, const std::string& text, const CallWhat& what,
                                    bool virtual_call) {
     // 9: OT_RESOLVER_WATCH=<hex address>,... logs every call to those addresses with its arguments and the native that made it (a measurement mode)
     static const std::vector<std::uint32_t> watched = [] {
@@ -354,7 +363,7 @@ std::uint32_t resolve_and_call_raw(std::uint32_t address, std::vector<std::uint3
         const bool self = native->convention == Convention::Thiscall;
         const std::size_t reported = static_cast<std::size_t>(native->stack_args) + (self ? 1u : 0u);
         if (args.size() != reported) {
-            throw runtime::ServiceFault(what + ": reported with " + std::to_string(args.size()) + " arguments, the native " + native->name + " (0x" +
+            throw runtime::ServiceFault(what.str() + ": reported with " + std::to_string(args.size()) + " arguments, the native " + native->name + " (0x" +
                                         hex_address(address) + ") takes " + std::to_string(reported));
         }
         const CallTarget target{reinterpret_cast<std::uintptr_t>(native->function), native->convention, native->stack_args};
@@ -384,13 +393,13 @@ std::uint32_t resolve_and_call_raw(std::uint32_t address, std::vector<std::uint3
     if (thunk != std::end(kThunks) && thunk->address == address) {
         return resolve_and_call(thunk->target, std::move(args), text, what, virtual_call);
     }
-    throw runtime::ServiceFault(what + ": 0x" + hex_address(address) + " is neither a native nor a seam with an implementation");
+    throw runtime::ServiceFault(what.str() + ": 0x" + hex_address(address) + " is neither a native nor a seam with an implementation");
 }
 
 std::uint32_t scenario_live_address(std::uint32_t address) { return g_memory.live_address(address); }
 
 // 10f: a Warehouse scenario (standalone_scenario.cpp) sees every call before and after it: the retail capture's seams, in the order a recorded run reaches them
-std::uint32_t resolve_and_call(std::uint32_t address, std::vector<std::uint32_t> args, const std::string& text, const std::string& what, bool virtual_call) {
+std::uint32_t resolve_and_call(std::uint32_t address, std::vector<std::uint32_t> args, const std::string& text, const CallWhat& what, bool virtual_call) {
     const MusicLevelScope music_level(address);   // the custom soundtrack replaces songs only while a level runs (standalone_music.cpp)
     if (!scenario_active()) {
         if (is_options_reset(address)) {
@@ -471,22 +480,23 @@ private:
             }
         }
         std::uint32_t address = 0;
-        std::vector<std::uint32_t> full = args;
         std::uint32_t answer = 0;
-        // the Bink imports and the Win32 calls of the natives (standalone_movie.cpp): host code, so an argument into the Kits' scratch window is where that memory
-        // really is, as for a seam
-        std::vector<std::uint32_t> host_args = args;
-        for (std::uint32_t& argument : host_args) {
-            argument = g_memory.live_address(argument);
-        }
-        if (call_movie_service(name, host_args, answer)) {
-            return answer;
+        // the Bink imports and the Win32 calls of the natives (standalone_movie.cpp, every name `win32_...`): host code, so an argument into the Kits' scratch window is
+        // where that memory really is, as for a seam
+        if (name.compare(0, 6, "win32_") == 0) {
+            std::vector<std::uint32_t> host_args = args;
+            for (std::uint32_t& argument : host_args) {
+                argument = g_memory.live_address(argument);
+            }
+            if (call_movie_service(name, host_args, answer)) {
+                return answer;
+            }
         }
         if (call_surface_service(g_memory, name, args, answer)) {  // the DirectDraw surfaces of the texture layer (standalone_surfaces.cpp)
             return answer;
         }
         if (parse_address(name, address)) {
-            return resolve_and_call(address, args, text, "service '" + name + "'", name.compare(0, 6, "vcall_") == 0);
+            return resolve_and_call(address, std::move(args), text, service_what(name), name.compare(0, 6, "vcall_") == 0);
         }
         // Services the window base and the font report by name that are virtual calls on their first argument: a font's Draw (slot 1: x, y, text,
         // argument; Font_Draw 0x0044a070) and a sprite's draw (slot 3: x, y, argument; the window's sprites and each glyph of Font_Draw). The probe names
@@ -514,12 +524,12 @@ private:
                 if (trace && traced_.insert(name + "@" + hex_address(target)).second) {
                     log_line("resolve: " + name + " -> 0x" + hex_address(target) + " (vtable 0x" + hex_address(runtime::guest::read_scalar<std::uint32_t>(g_memory, args[0])) + ")");
                 }
-                return resolve_and_call(target, args, text, "service '" + name + "'", true);
+                return resolve_and_call(target, std::move(args), text, service_what(name), true);
             }
         }
         if (const LiveCall* named = find_call(name)) {
             address = named->address;
-            full.insert(full.begin(), named->lead, named->lead_value);
+            args.insert(args.begin(), named->lead, named->lead_value);
         } else {
             const ServiceAddress* service = std::find_if(kServices, kServices + kServiceCount, [&](const ServiceAddress& item) { return name == item.name; });
             if (service == kServices + kServiceCount) {
@@ -527,7 +537,7 @@ private:
             }
             address = service->address;
         }
-        return resolve_and_call(address, std::move(full), text, "service '" + name + "'");
+        return resolve_and_call(address, std::move(args), text, service_what(name));
     }
 
     std::set<std::string> seen_;
@@ -541,7 +551,7 @@ StandaloneHost g_standalone_host;
 
 #ifdef OPENTONY_STANDALONE
 std::uint32_t call_native_or_seam(std::uint32_t address, const std::vector<std::uint32_t>& args) {
-    return resolve_and_call(address, args, {}, "call from a seam");
+    return resolve_and_call(address, args, {}, CallWhat{"call from a seam"});
 }
 
 #endif  // OPENTONY_STANDALONE
@@ -666,7 +676,7 @@ extern "C" __declspec(dllexport) const OtKitEntry* __cdecl ot_kit_attach_standal
 extern "C" __declspec(dllexport) std::uint32_t __cdecl ot_standalone_call(std::uint32_t address, const std::uint32_t* args, std::uint32_t count) {
     using namespace opentony::kitdll;
     try {
-        return resolve_and_call(address, std::vector<std::uint32_t>(args, args + count), {}, "call from the program");
+        return resolve_and_call(address, std::vector<std::uint32_t>(args, args + count), {}, CallWhat{"call from the program"});
     } catch (const std::exception& error) {
         fatal(("0x" + hex_address(address)).c_str(), error.what());
     }

@@ -171,6 +171,9 @@ std::uint32_t DrawKit::hal_texture(std::uint32_t surface) {
     if (g_output.video == nullptr || !s_.live() || surface == 0) {
         return OT_HAL_INVALID_HANDLE;
     }
+    if (g_output.texture_for != nullptr) {
+        return g_output.texture_for(surface);
+    }
     s_.note("ddraw_hal_texture_for", {surface});
     return static_cast<std::uint32_t>(s_.value("ddraw_hal_texture_for"));
 }

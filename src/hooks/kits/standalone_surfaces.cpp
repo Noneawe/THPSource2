@@ -18,6 +18,7 @@ namespace {
 std::unique_ptr<runtime::surfaces::SurfaceStore> g_store;
 const OtHalVideoBackend* g_video = nullptr;                              // set by the program (ot_standalone_set_video_hal)
 std::unique_ptr<runtime::surfaces::HalTextureCache> g_textures;          // made on first use, over the store and the backend
+RetailMemory* g_store_memory = nullptr;                                  // the memory the store was made over (one for the process)
 
 // 11b (docs/PORT64_AUDIT.md D2): the pixels are a block of the guest heap, so a Lock answers a guest address on both builds
 std::uint32_t allocate(std::uint32_t size) { return arena::heap_allocate(size); }
@@ -29,6 +30,7 @@ void release(std::uint32_t address) { arena::heap_release(address); }
 runtime::surfaces::SurfaceStore& surface_store(RetailMemory& memory) {
     if (!g_store) {
         g_store = std::make_unique<runtime::surfaces::SurfaceStore>(memory, &allocate, &release);
+        g_store_memory = &memory;
     }
     return *g_store;
 }
@@ -80,6 +82,25 @@ bool read_surface_texels(RetailMemory& memory, std::uint32_t handle, std::uint32
     return true;
 }
 
+namespace {
+
+std::uint32_t hal_texture_for(RetailMemory& memory, std::uint32_t surface) {
+    if (g_video == nullptr) {
+        return OT_HAL_INVALID_HANDLE;
+    }
+    if (!g_textures) {
+        g_textures = std::make_unique<runtime::surfaces::HalTextureCache>(memory, surface_store(memory), *g_video);
+    }
+    return g_textures->texture_for(surface);
+}
+
+// The draw path's direct question (drawkit::Output::texture_for): the service's answer. With no store yet there is no surface, so no texture.
+std::uint32_t draw_texture_for(std::uint32_t surface) {
+    return g_store_memory == nullptr ? OT_HAL_INVALID_HANDLE : hal_texture_for(*g_store_memory, surface);
+}
+
+}  // namespace
+
 // The surface services of the texture layer (ddraw_*), and the one a draw handler asks: ddraw_hal_texture_for(surface) answers the HAL texture to draw the surface
 // with, uploading it when its pixels changed since the last answer (src/runtime/hal_texture_cache.hpp); 0 (untextured) when no video backend is set.
 bool call_surface_service(RetailMemory& memory, const std::string& name, const std::vector<std::uint32_t>& args, std::uint32_t& result) {
@@ -87,13 +108,7 @@ bool call_surface_service(RetailMemory& memory, const std::string& name, const s
         return false;
     }
     if (name == "ddraw_hal_texture_for") {
-        result = OT_HAL_INVALID_HANDLE;
-        if (g_video != nullptr && !args.empty()) {
-            if (!g_textures) {
-                g_textures = std::make_unique<runtime::surfaces::HalTextureCache>(memory, surface_store(memory), *g_video);
-            }
-            result = g_textures->texture_for(args[0]);
-        }
+        result = args.empty() ? OT_HAL_INVALID_HANDLE : hal_texture_for(memory, args[0]);
         return true;
     }
     const bool handled = surface_store(memory).call(name, args, result);
@@ -120,6 +135,7 @@ extern "C" __declspec(dllexport) void __cdecl ot_standalone_set_video_hal(const 
     opentony::kitdll::g_video = video;
     opentony::kitdll::g_draw_output.video = video;
     opentony::kitdll::g_draw_output.movie_texture = &opentony::kitdll::movie_overlay_texture;   // the level select's video box
+    opentony::kitdll::g_draw_output.texture_for = &opentony::kitdll::draw_texture_for;
     opentony::runtime::drawkit::set_output(opentony::kitdll::g_draw_output);
 }
 

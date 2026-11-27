@@ -83,6 +83,9 @@ struct Output {
     void* user = nullptr;
     std::uint32_t (*movie_texture)() = nullptr;                // the HAL texture of the open in-game clip, current, or 0: what the quad of the movie's record (0x006a69f8) shows
     void (*atmosphere)(const OtHalAtmosphere* look) = nullptr; // the video's atmosphere program takes the grade of the scene about to be drawn (atmosphere.hpp); null: it has none
+    // The HAL texture of a game surface, asked once a textured draw: the program's surface layer answers it directly (the same answer as the service
+    // `ddraw_hal_texture_for`, without the named call's strings and copies). Null: the draw asks the service (a test's host, a program that sets none).
+    std::uint32_t (*texture_for)(std::uint32_t surface) = nullptr;
 };
 void set_output(const Output& output);
 
