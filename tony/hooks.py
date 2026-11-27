@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import datetime
 import functools
 import json
 import os
@@ -854,6 +855,28 @@ def build_kits(*, clean: bool = False, arch: int = 32) -> None:
         stamp.write_text(configuration)
     subprocess.run(["cmake", "--build", str(build_dir)], cwd=ROOT, check=True)
     check_production_memory(build_dir, toolchain, arch)
+    write_build_info(build_dir)
+
+
+def write_build_info(build_dir: Path) -> Path:
+    """`build_info.txt` beside the programs: the commit they were built from, whether the tree had changes then, and when (opentony.exe copies it into each run's
+    build.txt; the release ships it in Build/). Only the commit and a count: no path, no name."""
+
+    def git(*arguments: str) -> str:
+        done = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True)
+        return done.stdout.strip() if done.returncode == 0 else ""
+
+    commit = git("rev-parse", "HEAD") or "unknown"
+    subject = git("log", "-1", "--format=%s")[:100]
+    changed = [line for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line.strip()]
+    lines = [
+        f"commit {commit}" + (f" with {len(changed)} changed files" if changed else ""),
+        f"subject {subject}",
+        f"built {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+    ]
+    path = build_dir / "build_info.txt"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\r\n")
+    return path
 
 
 # 11d (docs/PORT64_AUDIT.md D3): the production DLLs hold the arena backend of RetailMemory only. retail_memory.hpp puts each flavour in

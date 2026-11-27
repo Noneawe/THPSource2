@@ -298,6 +298,35 @@ void extract_package(const fs::path& pkr, const fs::path& directory) {
     }
 }
 
+// The game's OT_ and OPENTONY_ variables as NAME=value lines, sorted, with the user's profile folder (a user name) written as %USERPROFILE%
+std::vector<std::string> game_environment() {
+    std::vector<std::string> lines;
+    char profile[MAX_PATH] = {};
+    const DWORD profile_length = GetEnvironmentVariableA("USERPROFILE", profile, sizeof profile);
+    const std::string home = profile_length != 0 && profile_length < sizeof profile ? std::string(profile) : std::string();
+    if (char* block = GetEnvironmentStringsA()) {
+        for (const char* entry = block; *entry != '\0'; entry += std::strlen(entry) + 1) {
+            std::string line = entry;
+            if (line.rfind("OT_", 0) != 0 && line.rfind("OPENTONY_", 0) != 0 && line.rfind("XTR_", 0) != 0) {
+                continue;
+            }
+            if (line.rfind("OT_HEARTBEAT=", 0) == 0) {
+                continue;   // a name with this process's id: says nothing about the run
+            }
+            for (std::size_t at; !home.empty() && (at = line.find(home)) != std::string::npos;) {
+                line.replace(at, home.size(), "%USERPROFILE%");
+            }
+            if (line.size() > 400) {
+                line = line.substr(0, 400) + "...";   // the quick start's trick set is 212 hex digits; nothing needs more
+            }
+            lines.push_back(line);
+        }
+        FreeEnvironmentStringsA(block);
+    }
+    std::sort(lines.begin(), lines.end());
+    return lines;
+}
+
 void set_default(const char* name, const std::string& value) {
     if (GetEnvironmentVariableA(name, nullptr, 0) == 0) {
         SetEnvironmentVariableA(name, value.c_str());
@@ -429,6 +458,7 @@ int main(int argc, char** argv) {
     if (debug) {
         set_default("OT_TEXTURE_DUMP", fs::path(where.texture_dump()).make_preferred().string());   // every texture the game draws, <key>.png + index.tsv + seen.tsv (the upscaler reads it)
         set_default("OT_TEXTURE_PACK_LOG", "1");   // run.txt: which textures a pack replaced and which it missed
+        set_default("OT_DIAG", "1");   // run.txt: the frame times by scene, slow frames, scene summaries, driver messages; profile.txt (docs/LAUNCHER.md, "Diagnostics")
     }
     // every run gets its own folder Logs/runs/<date_time> (run.txt, and whatever else the game writes: opentony.log, session.trace, dumps)
     const ULONGLONG began = GetTickCount64();
@@ -553,10 +583,20 @@ int main(int argc, char** argv) {
         final_dir = run_dir;
     }
     const fs::path final_log = final_dir / "run.txt";
-    // which build ran: the date and size of the three program files (a stale test folder shows up here)
+    // which build ran: the date and size of the three program files (a stale test folder shows up here), the commit they were built from (Build\build_info.txt, written
+    // by tony hooks build), and the game's environment: every OT_ and OPENTONY_ variable it ran with, the user's profile folder written as %USERPROFILE%
     std::string build_stamp;
     {
         std::ofstream build_file(final_dir / "build.txt");
+        {
+            std::ifstream info(bin / "build_info.txt");
+            for (std::string line; std::getline(info, line);) {
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                build_file << line << '\n';
+            }
+        }
         for (const fs::path& file : {bin / "opentony.exe", spike, standalone}) {
             WIN32_FILE_ATTRIBUTE_DATA info = {};
             SYSTEMTIME when = {};
@@ -572,6 +612,10 @@ int main(int argc, char** argv) {
             if (file == standalone) {
                 build_stamp = std::string(line, 16);
             }
+        }
+        build_file << "environment:\n";
+        for (const std::string& line : game_environment()) {
+            build_file << "  " << line << '\n';
         }
     }
     const unsigned long long seconds = (GetTickCount64() - began) / 1000;

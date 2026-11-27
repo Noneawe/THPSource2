@@ -157,6 +157,13 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_options(opentony_stats_collector_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_stats_collector_test COMMAND opentony_stats_collector_test)
 
+    # The diagnostics' rules (OT_DIAG, docs/LAUNCHER.md "Diagnostics"): scenes, the slow-frame rule, a scene's percentiles
+    add_executable(opentony_diag_frames_test src/hooks/kits/diag_frames_test.cpp)
+    target_include_directories(opentony_diag_frames_test PRIVATE src)
+    target_compile_features(opentony_diag_frames_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_diag_frames_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_diag_frames_test COMMAND opentony_diag_frames_test)
+
     add_executable(opentony_frame_pacing_test src/runtime/frame_pacing_test.cpp)
     target_compile_features(opentony_frame_pacing_test PRIVATE cxx_std_20)
     target_compile_options(opentony_frame_pacing_test PRIVATE -Wall -Wextra -Wpedantic)

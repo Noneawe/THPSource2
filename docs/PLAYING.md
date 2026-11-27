@@ -145,7 +145,8 @@ Inside a run folder:
 
 - `run.txt`: everything the game printed
 - `input.txt`: every key, pad button and window event with its time in seconds and the input poll it fell in (the evidence of what was pressed; `scripts/input_log_to_script.py` turns it into a headless replay)
-- `build.txt`: date and size of the program files that ran
+- `build.txt`: date and size of the program files that ran, the commit they were built from, and the game's settings as it read them (the `OT_` variables)
+- `profile.txt`: (Debug mode) where the game's time went, level by level; `run.txt` then also has the frame times by level, every slow frame and a summary of each level (docs/LAUNCHER.md, "Diagnostics")
 - `result.txt`: this run's `sessions.txt` line
 - `watchdog.txt`, `hang.dmp`: only after a hang (the game pumped no events for 60 s); `hang.dmp` (a minidump) holds every thread's stack. The game is left running.
 

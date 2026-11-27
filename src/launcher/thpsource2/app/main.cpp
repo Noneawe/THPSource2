@@ -3511,7 +3511,8 @@ private:
         }
 
         section("Diagnostics");
-        check_row("Debug logging", "Keeps the logs of every run, and dumps the textures the game draws to Data\\TextureDump. Off keeps only the latest runs.",
+        check_row("Debug logging", "Keeps the logs of every run, records the frame times, slow frames and where the time went in each level, and dumps the textures the game draws to Data\\TextureDump. "
+                                   "Costs a little speed while on. Off keeps only the latest runs.",
                   settings.debug_mode);
         row("Logs", "Opens the folder with the logs of the latest runs (every run with Debug logging on).");
         if (button("Open logs")) {

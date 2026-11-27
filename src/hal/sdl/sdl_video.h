@@ -66,6 +66,8 @@ typedef struct OtHalSdlVideoOptions {
                                240-line target. Off: no GL call differs */
     int32_t crt_curve;         /* 1: the present bends the picture as on a curved tube (a barrel warp, the screen's edge a rounded rectangle, black outside it), whatever the
                                present filter and the target's size. Off: the picture is as it was before the option */
+    int32_t diagnostics;       /* 1 (OT_DIAG, the launcher's Debug mode): the driver's debug messages (KHR_debug) are asked for, asynchronous so the game never waits on
+                               them; each is counted (driver_messages) and the first of each kind kept for ot_hal_sdl_video_gl_driver_message. Off: no GL call differs */
 } OtHalSdlVideoOptions;
 void ot_hal_sdl_video_gl_options(const OtHalSdlVideoOptions *options);
 /* The grade of the scene about to be drawn (weather.md): the first call builds a second shader program, which only the draws that carry OT_HAL_DRAW_ATMOSPHERE use (a
@@ -83,6 +85,12 @@ int32_t ot_hal_sdl_video_gl_supersample(void);
  * in the render target (no swap) and the picture's rectangle read back at the window's resolution, 32-bit X8R8G8B8, top row first; the backend owns the
  * pixels until the next call. 0 (use read_back) when none of those is on or there is no frame. */
 int ot_hal_sdl_video_gl_capture_shown(OtHalImage *image);
+/* The video memory as the driver says (GL_NVX_gpu_memory_info: all four; GL_ATI_meminfo: free only, the rest -1): 0 when it says nothing. A glGet: the
+ * caller's thread waits for the driver's, so ask at a scene change, never every frame. */
+int ot_hal_sdl_video_gl_memory(int32_t *total_mb, int32_t *free_mb, int32_t *evictions, int32_t *evicted_mb);
+/* With options.diagnostics: the next driver message of a kind not seen before ("error high #1282: ..."), copied into text; 0 when none is waiting. The messages come
+ * on the driver's thread; this is called on the game's. */
+int ot_hal_sdl_video_gl_driver_message(char *text, int capacity);
 
 typedef struct OtHalVideoStats {
     uint32_t frames;
@@ -121,6 +129,11 @@ typedef struct OtHalVideoStats {
     uint64_t gpu_ao_us;    /* time_draws: GPU microseconds in the ambient occlusion passes, in all */
     uint64_t gpu_present_us; /* time_draws: GPU microseconds in the present's passes (dither, scaling to the window), in all */
     uint32_t gl_draws;     /* GL draw calls of the game's draws: a run of draws with the same state is one (draws counts the game's) */
+    uint32_t shader_compiles; /* shaders compiled (the programs are made at init and the first time a look needs one) */
+    uint64_t shader_us;    /* microseconds spent compiling them, in all */
+    uint32_t driver_messages; /* options.diagnostics: the driver's debug messages, in all; of them errors and performance warnings */
+    uint32_t driver_errors;
+    uint32_t driver_performance;
 } OtHalVideoStats;
 const OtHalVideoStats *ot_hal_sdl_video_stats(void);
 

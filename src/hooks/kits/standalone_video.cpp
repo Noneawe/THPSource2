@@ -35,7 +35,10 @@
 //                           target's lines, a soft blur across them, a faint aperture mask from four output pixels a line; a target larger than the window is box-filtered instead)
 //   OT_CRT_CURVE=1          the picture bent as on a curved tube (a barrel warp, rounded corners, black outside), with any OT_SCALING and any target size
 //   OT_PSX_DITHER=1         the PlayStation's 4 x 4 dither and 5 bits a channel over the finished picture, before the scaling (meant for OT_INTERNAL_RESOLUTION=psx)
-//   OT_FPS=1                a frame counter in the picture's top right corner
+//   OT_FPS=1                a frame counter in the picture's top right corner, and the FPS log's lines in run.txt (OT_FPS=log the same)
+//   OT_DIAG=1               the diagnostics (standalone_diag.cpp; the launcher's Debug mode sets it): the FPS log without the counter, scenes, slow frames, scene
+//                           summaries, the driver's messages and the light profile (profile.txt)
+//   OT_PROFILE=<file>       every sample of the game's thread's stack, about 1 ms apart, written at exit (scripts/play/perf/profile.py)
 //   OT_SCREENSHOTS=<dir>    F8 writes the frame as a PNG there
 //   OT_SCREENSHOT_AT=<n>    (tests) the n-th presented frame is saved too, as the key would
 //   OT_TEXTURE_DUMP=<dir>   write the game's textures there as PNGs named by key, with an index (standalone_texture_dump.hpp); needs no window
@@ -45,6 +48,7 @@
 #include "../../hal/movie.h"
 #include "../../hal/video.h"
 
+#include "standalone_diag.hpp"
 #include "standalone_png.hpp"
 #include "standalone_texture_dump.hpp"
 
@@ -57,6 +61,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+namespace diag = opentony::kitdll::diag;
 
 namespace {
 
@@ -97,6 +103,10 @@ struct FrameSplit {
     std::int64_t present_from = 0;
     // over the half second being counted
     std::int64_t update = 0, drawing = 0, present = 0, kinds[kSplitKinds] = {};
+    // this frame's, for the diagnostics (OT_DIAG): its update and drawing, its texture calls, the longest backend call and which it was
+    std::int64_t frame_update = 0, frame_drawing = 0, frame_texture = 0, longest = 0;
+    diag::Call longest_call = diag::kCallNone;
+    std::uint64_t wait_us_at_frame = 0;
 } g_split;
 std::uint64_t(__cdecl* g_limiter_wait_us)() = nullptr;   // the standalone DLL's frame limiter wait, in all
 
@@ -108,13 +118,19 @@ std::int64_t split_now() {
 
 struct SplitTimer {
     SplitKind kind;
+    diag::Call call;
     std::int64_t from;
-    explicit SplitTimer(SplitKind k) : kind(k), from(g_split.on ? split_now() : 0) {}
+    SplitTimer(SplitKind k, diag::Call c) : kind(k), call(c), from(g_split.on ? split_now() : 0) {}
     ~SplitTimer() {
         if (g_split.on) {
             const std::int64_t spent = split_now() - from;
             g_split.video_total += spent;
             g_split.kinds[kind] += spent;
+            g_split.frame_texture += kind == kSplitTexture ? spent : 0;
+            if (spent > g_split.longest) {
+                g_split.longest = spent;
+                g_split.longest_call = call;
+            }
         }
     }
 };
@@ -132,14 +148,17 @@ void split_present_start() {
         return;
     }
     const std::int64_t now = split_now();
+    g_split.frame_update = g_split.frame_drawing = 0;
     if (g_split.frame_from != 0) {
         if (g_split.first_draw != 0) {
-            g_split.update += (g_split.first_draw - g_split.frame_from) - (g_split.video_at_first - g_split.video_at_from);
-            g_split.drawing += (now - g_split.first_draw) - (g_split.video_total - g_split.video_at_first);
+            g_split.frame_update = (g_split.first_draw - g_split.frame_from) - (g_split.video_at_first - g_split.video_at_from);
+            g_split.frame_drawing = (now - g_split.first_draw) - (g_split.video_total - g_split.video_at_first);
         } else {
-            g_split.update += (now - g_split.frame_from) - (g_split.video_total - g_split.video_at_from);
+            g_split.frame_update = (now - g_split.frame_from) - (g_split.video_total - g_split.video_at_from);
         }
     }
+    g_split.update += g_split.frame_update;
+    g_split.drawing += g_split.frame_drawing;
     g_split.present_from = now;
 }
 
@@ -148,10 +167,34 @@ void split_present_end() {
         return;
     }
     const std::int64_t now = split_now();
-    if (g_split.present_from != 0) {
-        g_split.present += now - g_split.present_from;
+    const std::int64_t present = g_split.present_from != 0 ? now - g_split.present_from : 0;
+    g_split.present += present;
+    if (diag::on() && g_split.frame_from != 0) {
+        // the frame, from the end of the last present to now, for the diagnostics (slow frames, the scene's summary)
+        const double tick_ms = 1000.0 / static_cast<double>(g_split.frequency.QuadPart);
+        const std::uint64_t wait_us = g_limiter_wait_us != nullptr ? g_limiter_wait_us() : 0;
+        diag::Frame f;
+        f.ms = static_cast<double>(now - g_split.frame_from) * tick_ms;
+        f.update_ms = static_cast<double>(g_split.frame_update) * tick_ms;
+        f.wait_ms = static_cast<double>(wait_us - g_split.wait_us_at_frame) / 1000.0;
+        f.drawing_ms = static_cast<double>(g_split.frame_drawing) * tick_ms;
+        f.video_ms = static_cast<double>(g_split.video_total - g_split.video_at_from) * tick_ms;
+        f.texture_ms = static_cast<double>(g_split.frame_texture) * tick_ms;
+        f.present_ms = static_cast<double>(present) * tick_ms;
+        f.longest_call_ms = static_cast<double>(g_split.longest) * tick_ms;
+        f.longest_call = g_split.longest_call;
+        f.draws = g_frame.draws + g_frame.sprites;
+        f.texture_creates = g_frame.texture_creates;
+        f.texture_updates = g_frame.texture_updates;
+        diag::frame(f);
+        g_split.wait_us_at_frame = wait_us;
+    } else if (diag::on() && g_limiter_wait_us != nullptr) {
+        g_split.wait_us_at_frame = g_limiter_wait_us();
     }
-    g_split.frame_from = now;
+    g_split.frame_texture = 0;
+    g_split.longest = 0;
+    g_split.longest_call = diag::kCallNone;
+    g_split.frame_from = now;   // the diagnostics' own time above is in the next frame's update, as any other work between two presents
     g_split.video_at_from = g_split.video_total;
     g_split.first_draw = 0;
 }
@@ -167,25 +210,25 @@ std::uint32_t OT_HAL_CALL rec_enumerate_modes(OtHalVideoMode* modes, std::uint32
 }
 OtHalHandle OT_HAL_CALL rec_texture_create(const OtHalTextureDesc* desc) {
     ++g_frame.texture_creates;
-    const SplitTimer timed(kSplitTexture);
+    const SplitTimer timed(kSplitTexture, diag::kCallTextureCreate);
     const OtHalHandle handle = g_inner != nullptr ? g_inner->texture_create(desc) : g_next_texture++;
     texdump::on_texture_create(handle, desc);   // OT_TEXTURE_DUMP: these and the draws below; a no-op when it is unset
     return handle;
 }
 void OT_HAL_CALL rec_texture_update(OtHalHandle texture, const OtHalRect* area, const void* pixels, std::int32_t pitch) {
     ++g_frame.texture_updates;
-    const SplitTimer timed(kSplitTexture);
+    const SplitTimer timed(kSplitTexture, diag::kCallTextureUpdate);
     texdump::on_texture_update(texture, area, pixels, pitch);
     if (g_inner != nullptr) g_inner->texture_update(texture, area, pixels, pitch);
 }
 void OT_HAL_CALL rec_texture_destroy(OtHalHandle texture) {
-    const SplitTimer timed(kSplitTexture);
+    const SplitTimer timed(kSplitTexture, diag::kCallTextureDestroy);
     texdump::on_texture_destroy(texture);
     if (g_inner != nullptr) g_inner->texture_destroy(texture);
 }
 OtHalHandle OT_HAL_CALL rec_palette_create(std::uint32_t count) { return g_inner != nullptr ? g_inner->palette_create(count) : g_next_texture++; }
 void OT_HAL_CALL rec_palette_update(OtHalHandle palette, std::uint32_t first, std::uint32_t count, const std::uint32_t* colors) {
-    const SplitTimer timed(kSplitTexture);
+    const SplitTimer timed(kSplitTexture, diag::kCallPaletteUpdate);
     if (g_inner != nullptr) g_inner->palette_update(palette, first, count, colors);
 }
 void OT_HAL_CALL rec_palette_destroy(OtHalHandle palette) {
@@ -193,26 +236,26 @@ void OT_HAL_CALL rec_palette_destroy(OtHalHandle palette) {
 }
 void OT_HAL_CALL rec_begin_frame() {
     g_frame = FrameCounts{};
-    const SplitTimer timed(kSplitOther);
+    const SplitTimer timed(kSplitOther, diag::kCallBeginFrame);
     if (g_inner != nullptr) g_inner->begin_frame();
 }
 void OT_HAL_CALL rec_clear(std::uint32_t flags, std::uint32_t color, float depth, const OtHalRect* area) {
     ++g_frame.clears;
-    const SplitTimer timed(kSplitClear);
+    const SplitTimer timed(kSplitClear, diag::kCallClear);
     if (g_inner != nullptr) g_inner->clear(flags, color, depth, area);
 }
 void OT_HAL_CALL rec_set_viewport(const OtHalRect* area) {
     ++g_frame.viewports;
-    const SplitTimer timed(kSplitOther);
+    const SplitTimer timed(kSplitOther, diag::kCallViewport);
     if (g_inner != nullptr) g_inner->set_viewport(area);
 }
 void OT_HAL_CALL rec_set_scissor(const OtHalRect* area) {
-    const SplitTimer timed(kSplitOther);
+    const SplitTimer timed(kSplitOther, diag::kCallScissor);
     if (g_inner != nullptr) g_inner->set_scissor(area);
 }
 void OT_HAL_CALL rec_draw(const OtHalDrawState* state, std::uint32_t topology, const OtHalVertex* vertices, std::uint32_t count) {
     split_first_draw();
-    const SplitTimer timed(kSplitDraw);
+    const SplitTimer timed(kSplitDraw, diag::kCallDraw);
     ++g_frame.draws;
     g_frame.vertices += count;
     g_frame.textured_draws += state->texture != OT_HAL_INVALID_HANDLE ? 1u : 0u;
@@ -221,106 +264,11 @@ void OT_HAL_CALL rec_draw(const OtHalDrawState* state, std::uint32_t topology, c
 }
 void OT_HAL_CALL rec_draw_sprite(const OtHalDrawState* state, const OtHalRect* source, const OtHalRect* target, std::uint32_t color) {
     split_first_draw();
-    const SplitTimer timed(kSplitDraw);
+    const SplitTimer timed(kSplitDraw, diag::kCallSprite);
     ++g_frame.sprites;
     texdump::on_sprite(state);
     if (g_inner != nullptr) g_inner->draw_sprite(state, source, target, color);
 }
-// ---- OT_PROFILE=<file>: a sampling profiler for the game's thread (diagnosis only; nothing else touches it) --------------------------------------------
-// A thread suspends the game's thread every millisecond or so, reads its registers and walks up to 24 return addresses with the PE unwind tables (x86-64; the
-// 32-bit build keeps the instruction pointer only), into memory made beforehand (a suspended thread may hold the heap lock). At exit the stacks are written,
-// one line each, as `module+offset ...` (the leaf first): scripts/play/perf/profile.py names them from the DLLs' symbols and totals self and inclusive time.
-struct Sampler {
-    static constexpr int kDepth = 24;
-    static constexpr std::size_t kCapacity = 400000;
-    struct Sample { std::uint64_t at[kDepth]; std::uint8_t depth; };
-    HANDLE game = nullptr;
-    HANDLE thread = nullptr;
-    volatile bool stop = false;
-    std::vector<Sample> samples;
-    std::size_t count = 0;
-    std::string path;
-} g_sampler;
-
-DWORD WINAPI sampler_thread(void*) {
-    while (!g_sampler.stop) {
-        Sleep(1);
-        if (g_sampler.count >= g_sampler.samples.size() || SuspendThread(g_sampler.game) == static_cast<DWORD>(-1)) {
-            continue;
-        }
-        CONTEXT context = {};
-        context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-        Sampler::Sample& sample = g_sampler.samples[g_sampler.count];
-        sample.depth = 0;
-        if (GetThreadContext(g_sampler.game, &context)) {
-#if defined(_WIN64)
-            for (int level = 0; level < Sampler::kDepth && context.Rip != 0; ++level) {
-                sample.at[sample.depth++] = context.Rip;
-                DWORD64 image = 0;
-                const RUNTIME_FUNCTION* entry = RtlLookupFunctionEntry(context.Rip, &image, nullptr);
-                if (entry == nullptr) {   // a leaf without unwind data: the return address is at the stack pointer
-                    context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
-                    context.Rsp += 8;
-                    continue;
-                }
-                void* handler_data = nullptr;
-                DWORD64 frame = 0;
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, const_cast<RUNTIME_FUNCTION*>(entry), &context, &handler_data, &frame, nullptr);
-            }
-#else
-            sample.at[sample.depth++] = context.Eip;
-#endif
-        }
-        ResumeThread(g_sampler.game);
-        if (sample.depth != 0) {
-            ++g_sampler.count;
-        }
-    }
-    return 0;
-}
-
-void sampler_write() {
-    g_sampler.stop = true;
-    if (g_sampler.thread != nullptr) {
-        WaitForSingleObject(g_sampler.thread, 2000);
-    }
-    std::FILE* out = std::fopen(g_sampler.path.c_str(), "wb");
-    if (out == nullptr) {
-        return;
-    }
-    auto name_of = [&](std::uint64_t address) {
-        HMODULE module = nullptr;
-        char file[MAX_PATH] = "?";
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(address), &module)) {
-            GetModuleFileNameA(module, file, sizeof file);
-        }
-        const char* base = std::strrchr(file, '\\');
-        char text[MAX_PATH + 32];
-        std::snprintf(text, sizeof text, "%s+%llx", base != nullptr ? base + 1 : file, static_cast<unsigned long long>(address - reinterpret_cast<std::uint64_t>(module)));
-        return std::string(text);
-    };
-    for (std::size_t i = 0; i < g_sampler.count; ++i) {
-        const Sampler::Sample& sample = g_sampler.samples[i];
-        for (int k = 0; k < sample.depth; ++k) {
-            std::fputs(k == 0 ? "" : " ", out);
-            std::fputs(name_of(sample.at[k]).c_str(), out);
-        }
-        std::fputc('\n', out);
-    }
-    std::fclose(out);
-    std::printf("profile: %zu samples written to %s\n", g_sampler.count, g_sampler.path.c_str());
-}
-
-void sampler_start(const char* path) {
-    g_sampler.path = path;
-    g_sampler.samples.resize(Sampler::kCapacity);
-    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_sampler.game, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0)) {
-        return;
-    }
-    g_sampler.thread = CreateThread(nullptr, 0, &sampler_thread, nullptr, 0, nullptr);
-    std::atexit(&sampler_write);
-}
-
 // ---- the frame counter and the screenshot key (the player's options) ------------------------------------------------------------------------------
 bool g_show_fps = false;
 bool g_log_fps = false;   // OT_FPS=log: the counter also goes to the log, once a half second
@@ -355,8 +303,8 @@ void put_rectangle(std::vector<OtHalVertex>& out, float x, float y, float w, flo
     }
 }
 
-// the frames presented in the last half second, as a number in the top right corner of the picture (mode pixels; a cell is 2 x 2)
-void draw_fps() {
+// the frames presented in the last half second, counted (and with the FPS log, logged) at every present; draw_fps shows the number
+void count_fps() {
     LARGE_INTEGER now, frequency;
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&frequency);
@@ -390,6 +338,9 @@ void draw_fps() {
                         static_cast<double>(stats->swap_us - last_swap_us) / 1000.0 / frames);
             if (stats->ao_passes != 0) {   // ambient occlusion: the passes per frame, and how many of them were followed by more world draws in the same frame
                 std::printf(", %.2f occlusion passes (%.2f late)", static_cast<double>(stats->ao_passes - last_ao) / frames, static_cast<double>(stats->ao_late - last_ao_late) / frames);
+            }
+            if (diag::on()) {
+                std::printf(" | scene %s", diag::scene());   // the diagnostics: which level (or the menus, a load) the half second was in
             }
             std::printf("\n");
             // where the frame's time went: the game (its update, less the frame limiter's wait, and its drawing), the backend's calls by kind, the present; then the GPU's
@@ -457,6 +408,10 @@ void draw_fps() {
         g_frame_shortest = 0.0;
         g_frame_longest = 0.0;
     }
+}
+
+// the number in the top right corner of the picture (mode pixels; a cell is 2 x 2)
+void draw_fps() {
     char text[16];
     const int length = std::snprintf(text, sizeof text, "%u", static_cast<unsigned>((std::min)(g_fps, 9999u)));
     const float cell = 2.0f;
@@ -611,6 +566,9 @@ void OT_HAL_CALL rec_present() {
     if (!g_screenshots.empty()) {
         ++g_presents;
         screenshot_key();   // before the counter is drawn: the picture is the game's
+    }
+    if (g_show_fps || g_log_fps) {
+        count_fps();
     }
     if (g_show_fps) {
         draw_fps();
@@ -963,12 +921,15 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
             options.psx_dither = std::atoi(dither) != 0 ? 1 : 0;
         }
         if (const char* profile = std::getenv("OT_PROFILE"); profile != nullptr && *profile != '\0') {
-            sampler_start(profile);
+            diag::profile_raw(profile);
         }
-        g_show_fps = std::getenv("OT_FPS") != nullptr && std::strcmp(std::getenv("OT_FPS"), "0") != 0;
-        g_log_fps = g_show_fps;   // the launcher's FPS counter sets OT_FPS=1: its run.txt then carries the half-second lines too
+        const bool diagnostics = diag::start(kits);   // OT_DIAG (the launcher's Debug mode): the FPS log's lines without the counter, and standalone_diag.cpp's
+        g_show_fps = std::getenv("OT_FPS") != nullptr && std::strcmp(std::getenv("OT_FPS"), "0") != 0 && *std::getenv("OT_FPS") != '\0';
+        g_log_fps = g_show_fps || diagnostics;   // the launcher's FPS counter sets OT_FPS=1: its run.txt then carries the half-second lines too
         options.time_draws = g_log_fps ? 1 : 0;   // OT_FPS=log also reports draws a frame and the time spent in the draw calls (G6)
         g_split.on = g_log_fps;                    // ... and where each frame's time goes (the frame split lines)
+        const char* driver = std::getenv("OT_DIAG_DRIVER");   // 0: the diagnostics without the driver's debug messages
+        options.diagnostics = diagnostics && !(driver != nullptr && std::strcmp(driver, "0") == 0) ? 1 : 0;
         QueryPerformanceFrequency(&g_split.frequency);
         g_limiter_wait_us = reinterpret_cast<decltype(g_limiter_wait_us)>(GetProcAddress(kits, "ot_standalone_limiter_wait_us"));
         ot_hal_sdl_video_gl_options(&options);

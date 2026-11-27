@@ -8,7 +8,9 @@ Read `docs/WORKING.md` first. Scripts named here are in `scripts/play/` (index: 
 1. **Evidence from the person's play** (the test install's `Logs\`; its path is in `AGENTS.local.md`): `sessions.txt` first (one
    line per run: NORMAL QUIT / CRASH / HANG SUSPECTED), then `crashes.txt` or the run's folder under `Logs\runs\` (`run.txt`, `input.txt`,
    `build.txt`); `notes.txt` holds the person's remarks. With the launcher's Debug mode off only the active session and the last crashes are kept.
-   **A stale install is the first suspect:** compare `build.txt` with the build's date. Settings and the game's bindings are one file,
+   With Debug mode on, `run.txt` also has the diagnostics (frame times by scene, every slow frame with its longest backend call, scene summaries, driver
+   messages) and the run's `profile.txt`: start with `perf/session_report.py <run folder>` (docs/LAUNCHER.md, "Diagnostics").
+   **A stale install is the first suspect:** compare `build.txt` (the commit it was built from, then the game's `OT_` settings) with the build's date. Settings and the game's bindings are one file,
    `Config\THPSource2.ini`; the install's layout is `docs/LAUNCHER.md` "The install folder".
 2. **Reproduce headless** before changing anything: replay the person's run (`scripts/input_log_to_script.py RUN\input.txt -o x.txt`, then
    `m12/replay_play.py x.txt POLLS NAME`; set `XTR_OT_FRAME_RATE=120` when they played at 120), a level idle (`m12/levels_spin.py`), random input

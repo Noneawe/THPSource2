@@ -1,6 +1,8 @@
-"""Names and totals an OT_PROFILE samples file (scripts/play/perf/run.py ... OT_PROFILE=1): python scripts/play/perf/profile.py SAMPLES [--dir build/hooks/kits64] [--top 40] [--from N --to M]
+r"""Names and totals an OT_PROFILE samples file (scripts/play/perf/run.py ... OT_PROFILE=1): python scripts/play/perf/profile.py SAMPLES [--dir build/hooks/kits64] [--top 40] [--from N --to M]
+or a light profile (OT_DIAG, the launcher's Debug mode: Logs\runs\<run>\profile.txt): ... profile.txt --dir <the install's Build folder, same build> [--scene TEXT] [--scenes]
 
-Each line of the file is one sample, the leaf first: `module+hexoffset ...`. A function's name is the nearest symbol before the offset in the module's `llvm-nm`.
+Each line of a samples file is one sample, the leaf first: `module+hexoffset ...`; a light profile's lines are `count module+hexoffset ...`, each scene's under a
+`# scene N label | M samples` line (--scene keeps the scenes whose line holds TEXT, --scenes lists them). A function's name is the nearest symbol before the offset in the module's `llvm-nm`.
 Prints self time (the leaf) and inclusive time (any frame; a function counted once a sample) as a share of the samples in the game's own DLLs; samples whose leaf is
 outside them (a wait in ntdll, the GL driver) are totalled apart as `elsewhere`."""
 import argparse
@@ -17,6 +19,8 @@ ap.add_argument("--top", type=int, default=40)
 ap.add_argument("--from", dest="first", type=int, default=0, help="first sample to count")
 ap.add_argument("--callers", help="instead: the callers (parent, grandparent) of samples whose leaf name contains this text")
 ap.add_argument("--to", dest="last", type=int, default=10**9)
+ap.add_argument("--scene", help="a light profile: only the scenes whose `# scene` line holds this text (a level's name, or the scene's number)")
+ap.add_argument("--scenes", action="store_true", help="a light profile: list its scenes and stop")
 args = ap.parse_args()
 nm = shutil.which("llvm-nm") or shutil.which("llvm-nm-18") or shutil.which("nm")
 tables = {}
@@ -71,28 +75,45 @@ self_t, incl_t = Counter(), Counter()
 total = ours = 0
 elsewhere = Counter()
 callers = Counter()
+scene_on = True
 with open(args.samples) as f:
     for n, line in enumerate(f):
+        if line.startswith("# scene "):
+            if args.scenes:
+                print(line[2:].rstrip())
+            scene_on = args.scene is None or args.scene in line[len("# scene "):].split(" | ")[0]
+            continue
+        if line.startswith("#") or not line.strip() or not scene_on:
+            continue
         if n < args.first or n >= args.last:
             continue
         frames = line.split()
-        total += 1
+        weight = 1
+        if frames[0].isdigit():   # a light profile: the stack's count first
+            weight = int(frames[0])
+            frames = frames[1:]
+            if not frames:
+                continue
+        total += weight
         if frames[0].rpartition("+")[0] not in OURS:
-            elsewhere[frames[0].rpartition("+")[0]] += 1
+            elsewhere[frames[0].rpartition("+")[0]] += weight
             continue
-        ours += 1
+        ours += weight
         names = [name(t) if t.rpartition("+")[0] in OURS else None for t in frames]
         if args.callers and names[0] and args.callers in names[0]:
-            callers[" <- ".join(x[:70] for x in names[:3] if x)] += 1
-        self_t[names[0]] += 1
+            callers[" <- ".join(x[:70] for x in names[:3] if x)] += weight
+        self_t[names[0]] += weight
         seen = set()
         for nm_ in names:
             if nm_ and nm_ not in seen:
                 seen.add(nm_)
-                incl_t[nm_] += 1
+                incl_t[nm_] += weight
+if args.scenes:
+    raise SystemExit(0)
 if args.callers:
     pass
 print(f"{total} samples; {ours} with the leaf in the game's DLLs; elsewhere: " + ", ".join(f"{m} {c}" for m, c in elsewhere.most_common(6)))
+ours = ours or 1
 print(f"\nSELF (share of {ours})")
 for fn, c in self_t.most_common(args.top):
     print(f"{100 * c / ours:5.1f}%  {fn}")

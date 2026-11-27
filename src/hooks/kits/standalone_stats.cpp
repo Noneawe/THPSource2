@@ -125,3 +125,19 @@ void stats_shutdown() {
 }
 
 }  // namespace opentony::kitdll
+
+// The diagnostics (OT_DIAG, standalone_diag.cpp in the video DLL, which has no view of the guest memory): the words that say what scene a frame is in, read at each
+// present. Ten words in diag_frames.hpp's SceneWords order (loop exit, player, level, mode, players, demo, replay, status, paused, pause2). Reads only.
+extern "C" __declspec(dllexport) void __cdecl ot_standalone_scene_words(std::uint32_t* words) {
+    using namespace opentony::kitdll;
+    words[0] = retail<std::uint32_t>(kLoopExit);
+    words[1] = retail<std::uint32_t>(kPlayerOne);
+    words[2] = retail<std::uint8_t>(kCustomPark) != 0 ? 13u : retail<std::uint32_t>(kLevel);
+    words[3] = retail<std::uint32_t>(kMode);
+    words[4] = retail<std::uint32_t>(kPlayers);
+    words[5] = retail<std::uint8_t>(kDemo);
+    words[6] = retail<std::uint32_t>(kReplay);
+    words[7] = retail<std::uint32_t>(kStatus);
+    words[8] = retail<std::uint32_t>(kPaused);
+    words[9] = retail<std::uint32_t>(kPause2);
+}

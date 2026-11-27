@@ -727,6 +727,23 @@ bool g_gpu_ready = false;
 int g_gpu_slot = 0;
 bool g_gpu_open = false;               // the current frame's start is stamped
 uint64_t g_mip_ticks = 0;  // performance-counter ticks spent building mip chains (build_mips), all textures
+uint64_t g_shader_ticks = 0; // performance-counter ticks spent compiling shaders
+int g_memory_kind = 0;     // log_gpu: 0 no memory query, 1 GL_NVX_gpu_memory_info, 2 GL_ATI_meminfo
+// options.diagnostics: the driver's debug messages (KHR_debug), which come on the driver's own thread. Each kind (source, type, id) is counted; the first of a kind is
+// queued for ot_hal_sdl_video_gl_driver_message. Asynchronous output only: GL_DEBUG_OUTPUT_SYNCHRONOUS would make the driver call back inside each GL call, which
+// on NVIDIA takes its threaded optimisation away (the thing the frame times measure). glGetError is never asked per frame for the same reason: it waits for the driver.
+const int kDriverKinds = 128;
+const int kDriverQueue = 16;
+const int kDriverText = 320;
+struct DriverKind {
+    uint32_t source, type, id;
+};
+DriverKind g_driver_kinds[kDriverKinds];
+int g_driver_kind_count = 0;
+char g_driver_queue[kDriverQueue][kDriverText];
+int g_driver_queued = 0;         // waiting in g_driver_queue, oldest first
+SDL_Mutex *g_driver_lock = 0;
+bool g_driver_on = false;
 uint64_t g_pack_ticks = 0; // performance-counter ticks spent in pack_replace (the folder scan, hashing, decoding, uploading), all uploads
 const int32_t kPackMaxSide = 1024; // a larger picture is refused (a 256 x 256 texture at 4x)
 
@@ -921,6 +938,7 @@ void log_gpu() {
         }
     }
     gl.glGetError(); // a query the driver refused leaves an error that is not the draws'
+    g_memory_kind = memory_kind;
     // (no snprintf: the 32-bit VC6 SDK has none)
     printf("video: GPU %s | %s | OpenGL %s", vendor != 0 ? vendor : "?", renderer != 0 ? renderer : "?", version != 0 ? version : "?");
     if (memory_kind == 1) {
@@ -931,12 +949,152 @@ void log_gpu() {
     printf("\n");
 }
 
+const char *driver_type_name(GLenum type) {
+    switch (type) {
+    case GL_DEBUG_TYPE_ERROR: return "error";
+    case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR: return "deprecated";
+    case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR: return "undefined";
+    case GL_DEBUG_TYPE_PORTABILITY: return "portability";
+    case GL_DEBUG_TYPE_PERFORMANCE: return "performance";
+    case GL_DEBUG_TYPE_MARKER: return "marker";
+    default: return "other";
+    }
+}
+
+const char *driver_severity_name(GLenum severity) {
+    switch (severity) {
+    case GL_DEBUG_SEVERITY_HIGH: return "high";
+    case GL_DEBUG_SEVERITY_MEDIUM: return "medium";
+    case GL_DEBUG_SEVERITY_LOW: return "low";
+    default: return "note";
+    }
+}
+
+// appends text to out (used of capacity), always terminated; no snprintf in the 32-bit VC6 SDK
+void append_text(char *out, int *used, int capacity, const char *text, int length) {
+    for (int k = 0; (length < 0 ? text[k] != '\0' : k < length) && *used + 1 < capacity; ++k) {
+        const char c = text[k];
+        out[(*used)++] = c == '\n' || c == '\r' ? ' ' : c;
+    }
+    out[*used] = '\0';
+}
+
+void append_number(char *out, int *used, int capacity, uint32_t value) {
+    char digits[12];
+    int count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + value % 10u);
+        value /= 10u;
+    } while (value != 0 && count < 11);
+    char text[12];
+    for (int k = 0; k < count; ++k) {
+        text[k] = digits[count - 1 - k];
+    }
+    append_text(out, used, capacity, text, count);
+}
+
+void GLAPIENTRY on_driver_message(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *message, const void *) {
+    if (g_driver_lock == 0) {
+        return;
+    }
+    OT_SDL(SDL_LockMutex)(g_driver_lock);
+    ++g_stats.driver_messages;
+    g_stats.driver_errors += type == GL_DEBUG_TYPE_ERROR ? 1u : 0u;
+    g_stats.driver_performance += type == GL_DEBUG_TYPE_PERFORMANCE ? 1u : 0u;
+    bool known = false;
+    for (int k = 0; k < g_driver_kind_count && !known; ++k) {
+        known = g_driver_kinds[k].source == source && g_driver_kinds[k].type == type && g_driver_kinds[k].id == id;
+    }
+    if (!known && g_driver_kind_count < kDriverKinds) {
+        DriverKind &kind = g_driver_kinds[g_driver_kind_count++];
+        kind.source = source;
+        kind.type = type;
+        kind.id = id;
+        if (g_driver_queued < kDriverQueue) {
+            char *text = g_driver_queue[g_driver_queued++];
+            int used = 0;
+            text[0] = '\0';
+            append_text(text, &used, kDriverText, driver_type_name(type), -1);
+            append_text(text, &used, kDriverText, " ", -1);
+            append_text(text, &used, kDriverText, driver_severity_name(severity), -1);
+            append_text(text, &used, kDriverText, " #", -1);
+            append_number(text, &used, kDriverText, id);
+            append_text(text, &used, kDriverText, ": ", -1);
+            append_text(text, &used, kDriverText, message != 0 ? message : "", message != 0 ? static_cast<int>(length) : 0);
+        }
+    }   // a kind past kDriverKinds is counted, not shown
+    OT_SDL(SDL_UnlockMutex)(g_driver_lock);
+}
+
+// options.diagnostics: the driver's messages asked for, where it has KHR_debug (GL 4.3) or ARB_debug_output (the latter only speaks in a debug context)
+void start_driver_messages() {
+    if (!g_options.diagnostics || g_driver_on) {
+        return;
+    }
+    typedef void(GLAPIENTRY * Callback)(GLDEBUGPROC, const void *);
+    Callback set = reinterpret_cast<Callback>(OT_SDL(SDL_GL_GetProcAddress)("glDebugMessageCallback"));
+    const char *which = "KHR_debug";
+    if (set == 0) {
+        set = reinterpret_cast<Callback>(OT_SDL(SDL_GL_GetProcAddress)("glDebugMessageCallbackARB"));
+        which = "ARB_debug_output";
+    }
+    if (set == 0) {
+        printf("video: driver messages: the driver has no debug output\n");
+        return;
+    }
+    if (g_driver_lock == 0) {
+        g_driver_lock = OT_SDL(SDL_CreateMutex)();
+    }
+    if (g_driver_lock == 0) {
+        return;
+    }
+    set(&on_driver_message, 0);
+    gl.glEnable(GL_DEBUG_OUTPUT);
+    gl.glGetError();   // ARB_debug_output has no GL_DEBUG_OUTPUT switch: the enable is refused there
+    // every severity but the notes: NVIDIA sends a note for each buffer it places ("will use VIDEO memory"), thousands a second with the draws' vertex buffer
+    typedef void(GLAPIENTRY * Control)(GLenum, GLenum, GLenum, GLsizei, const GLuint *, GLboolean);
+    typedef void(GLAPIENTRY * Insert)(GLenum, GLenum, GLuint, GLenum, GLsizei, const GLchar *);
+    const bool khr = which[0] == 'K';
+    Control control = reinterpret_cast<Control>(OT_SDL(SDL_GL_GetProcAddress)(khr ? "glDebugMessageControl" : "glDebugMessageControlARB"));
+    Insert insert = reinterpret_cast<Insert>(OT_SDL(SDL_GL_GetProcAddress)(khr ? "glDebugMessageInsert" : "glDebugMessageInsertARB"));
+    if (control != 0) {
+        control(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, 0, GL_TRUE);
+        control(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, 0, GL_FALSE);
+        gl.glGetError();   // ARB_debug_output has no notes to switch off
+    }
+    g_driver_on = true;
+    printf("video: driver messages on (%s, asynchronous, notes left out)\n", which);
+    if (insert != 0) {   // one message of our own: the run's log shows the way from the driver to it works (a "marker" line)
+        insert(GL_DEBUG_SOURCE_APPLICATION, khr ? GL_DEBUG_TYPE_MARKER : GL_DEBUG_TYPE_OTHER, 1, GL_DEBUG_SEVERITY_LOW, -1, "THPSource2: the driver's messages reach run.txt");
+        gl.glGetError();
+    }
+}
+
+void stop_driver_messages() {
+    if (!g_driver_on) {
+        return;
+    }
+    typedef void(GLAPIENTRY * Callback)(GLDEBUGPROC, const void *);
+    Callback set = reinterpret_cast<Callback>(OT_SDL(SDL_GL_GetProcAddress)("glDebugMessageCallback"));
+    if (set == 0) {
+        set = reinterpret_cast<Callback>(OT_SDL(SDL_GL_GetProcAddress)("glDebugMessageCallbackARB"));
+    }
+    gl.glDisable(GL_DEBUG_OUTPUT);
+    if (set != 0) {
+        set(0, 0);
+    }
+    g_driver_on = false;
+}
+
 GLuint compile(GLenum type, const char *source) {
+    const uint64_t from = OT_SDL(SDL_GetPerformanceCounter)();
     GLuint shader = gl.glCreateShader(type);
     gl.glShaderSource(shader, 1, &source, 0);
     gl.glCompileShader(shader);
     GLint ok = 0;
-    gl.glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    gl.glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);   // the status waits for the compile: the time below is the compile's
+    g_shader_ticks += OT_SDL(SDL_GetPerformanceCounter)() - from;
+    ++g_stats.shader_compiles;
     if (!ok) {
         gl.glGetShaderInfoLog(shader, sizeof(g_error), 0, g_error);
         gl.glDeleteShader(shader);
@@ -1770,6 +1928,9 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
         return 0;
     }
     log_gpu();
+    memset(&g_stats, 0, sizeof(g_stats));   // before the first compile, which counts (the rest of the state is reset below, as before)
+    g_shader_ticks = 0;
+    start_driver_messages();
     GLuint vertex = compile(GL_VERTEX_SHADER, kVertexShader);
     GLuint fragment = compile(GL_FRAGMENT_SHADER, kFragmentShader);
     if (vertex == 0 || fragment == 0) {
@@ -1826,7 +1987,14 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
     gl.glEnable(GL_SCISSOR_TEST);
     memset(g_textures, 0, sizeof(g_textures));
     memset(g_palettes, 0, sizeof(g_palettes));
-    memset(&g_stats, 0, sizeof(g_stats));
+    {   // the counts so far are this init's own shaders and messages
+        const uint32_t compiles = g_stats.shader_compiles, messages = g_stats.driver_messages, errors = g_stats.driver_errors, performance = g_stats.driver_performance;
+        memset(&g_stats, 0, sizeof(g_stats));
+        g_stats.shader_compiles = compiles;
+        g_stats.driver_messages = messages;
+        g_stats.driver_errors = errors;
+        g_stats.driver_performance = performance;
+    }
     g_pack_scanned = false; // the folder is read at the first upload that could use it
     g_pack_ticks = 0;
     g_mip_ticks = 0;
@@ -1916,6 +2084,7 @@ void OT_HAL_CALL video_shutdown(void) {
     }
     g_run_count = 0;   // nothing is shown after this
     g_queued = 0;
+    stop_driver_messages();   // the callback is not called on a context that is gone
     OT_SDL(SDL_free)(g_runs);
     OT_SDL(SDL_free)(g_queue);
     g_runs = 0;
@@ -3763,5 +3932,48 @@ extern "C" const char *ot_hal_sdl_video_error(void) {
 }
 
 extern "C" const OtHalVideoStats *ot_hal_sdl_video_stats(void) {
+    g_stats.shader_us = g_shader_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
     return &g_stats;
+}
+
+extern "C" int ot_hal_sdl_video_gl_memory(int32_t *total_mb, int32_t *free_mb, int32_t *evictions, int32_t *evicted_mb) {
+    *total_mb = *free_mb = *evictions = *evicted_mb = -1;
+    if (g_context == 0 || g_memory_kind == 0) {
+        return 0;
+    }
+    GLint kb[4] = {0, 0, 0, 0};
+    if (g_memory_kind == 1) {
+        gl.glGetIntegerv(0x9047 /* GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX */, kb);
+        *total_mb = kb[0] / 1024;
+        gl.glGetIntegerv(0x9049 /* GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX */, kb);
+        *free_mb = kb[0] / 1024;
+        gl.glGetIntegerv(0x904A /* GPU_MEMORY_INFO_EVICTION_COUNT_NVX */, kb);
+        *evictions = kb[0];
+        gl.glGetIntegerv(0x904B /* GPU_MEMORY_INFO_EVICTED_MEMORY_NVX */, kb);
+        *evicted_mb = kb[0] / 1024;
+    } else {
+        gl.glGetIntegerv(0x87FC /* TEXTURE_FREE_MEMORY_ATI */, kb);
+        *free_mb = kb[0] / 1024;
+    }
+    gl.glGetError();
+    return g_memory_kind;
+}
+
+extern "C" int ot_hal_sdl_video_gl_driver_message(char *text, int capacity) {
+    if (g_driver_lock == 0 || capacity <= 0) {
+        return 0;
+    }
+    OT_SDL(SDL_LockMutex)(g_driver_lock);
+    const int got = g_driver_queued > 0 ? 1 : 0;
+    if (got) {
+        int used = 0;
+        text[0] = '\0';
+        append_text(text, &used, capacity, g_driver_queue[0], -1);
+        for (int k = 1; k < g_driver_queued; ++k) {
+            memcpy(g_driver_queue[k - 1], g_driver_queue[k], kDriverText);
+        }
+        --g_driver_queued;
+    }
+    OT_SDL(SDL_UnlockMutex)(g_driver_lock);
+    return got;
 }

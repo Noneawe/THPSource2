@@ -142,6 +142,7 @@ endif()
 set(OPENTONY_HAL_DIR "${OPENTONY_ROOT}/src/hal")
 add_library(opentony_spike_video SHARED
     standalone_video.cpp
+    standalone_diag.cpp                     # the diagnostics (OT_DIAG, the launcher's Debug mode) and the sampling profiler (OT_PROFILE)
     standalone_png.cpp
     standalone_texture_dump.cpp
     "${OPENTONY_HAL_DIR}/video.cpp"
