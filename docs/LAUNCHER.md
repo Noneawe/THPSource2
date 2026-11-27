@@ -586,5 +586,7 @@ session answers it without a second run with a timer added (`src/hooks/kits/stan
 The cost: every frame is timed (the FPS log's timers) and the scene's words are read; the times include it. Measured headless (School II at 120 fps under Wine
 and llvmpipe, `perf/compare.py` over the heavy half seconds, two rounds each): the FPS log alone 8.56 and 8.75 ms a frame; the diagnostics without the light profile
 8.52 and 8.66, without it and the driver's messages 8.69 and 8.82 (no cost that the noise shows); with the light profile every 4 ms 9.30 and 9.51 (a sample under
-Wine suspends the thread through the wineserver, about 0.3 ms), hence 10 ms. On Windows a suspend is much cheaper: the `profile:` line says what it cost there.
-Numbers taken with Debug mode on are comparable with each other and with an `OT_FPS=log` run.
+Wine suspends the thread through the wineserver, about 0.3 ms), hence 10 ms. On the real GPU (Windows 11, RTX 5070 Ti, School II at 120 fps in a 1280 x 720
+window with the texture pack, `perf/windows_rig.sh`, the busy part of a frame by `perf/windows_compare.py`): the FPS log alone 2.72 and 2.72 ms of the 8.33, the
+diagnostics 2.96 and 2.76, with the profile every 4 ms 2.97; still 120 fps with 5.3 ms of the limiter's wait left. A sample holds the game's thread about 0.05 ms
+there: 0.46% of a scene at 10 ms, 0.95% at 4 ms. Numbers taken with Debug mode on are comparable with each other and with an `OT_FPS=log` run.

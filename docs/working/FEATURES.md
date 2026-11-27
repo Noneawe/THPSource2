@@ -63,7 +63,7 @@ Read `docs/WORKING.md` first. Scripts named here are in `scripts/play/` (index: 
   holds copies of live words (sound levels, trick tips) that screens read: set both.
 - **Paths are UTF-8:** a path that goes to FFmpeg, SDL or `std::filesystem` is read wide (`GetEnvironmentVariableW`) and converted; the programs run
   with the UTF-8 code page (`utf8.manifest`). Test with a linked folder named `Gäme` (`nb/umedia.py`).
-- **The person's PC is the reference for feel and speed:** time it there when it matters (a slow boot was SDL's DirectInput pad scan:
+- **The person's PC is the reference for feel and speed:** time it there when it matters, from WSL with `perf/windows_rig.sh` (a windowed copy of the test install, runs that end by themselves, `perf/windows_compare.py`; a slow boot was SDL's DirectInput pad scan:
   `[Gamepad] DirectInput`, off by default).
 - **Bisect by behaviour:** flip the one option or row and rerun the one scenario before reading code. A difference is first a question about the
   input (settings, start image, working directory, path form). Smoke before any gate chain: a failure in the first minute means stop, not wait.
