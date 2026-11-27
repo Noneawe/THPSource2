@@ -33,6 +33,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -470,6 +471,131 @@ inline std::vector<Session> sessions(const std::vector<Visit>& visits) {
             out.push_back(Session{found->second, {i}});
         } else {
             out[known->second].visits.push_back(i);
+        }
+    }
+    return out;
+}
+
+
+// ------------------------------------------------------------ what the launcher's Stats page shows (S6)
+
+// "12 h 34 min", "34 min", "45 s", "0 s": a time skated, to the minute above an hour
+inline std::string duration_text(std::int64_t millis) {
+    const std::int64_t seconds = std::max<std::int64_t>(millis, 0) / 1000;
+    if (seconds >= 3600) {
+        return std::to_string(seconds / 3600) + " h " + std::to_string(seconds % 3600 / 60) + " min";
+    }
+    if (seconds >= 60) {
+        return std::to_string(seconds / 60) + " min";
+    }
+    return std::to_string(seconds) + " s";
+}
+
+// The game's units to a distance: 291 units a metre (the plan's S4 decides the unit the tab keeps), "1,234 m" below 10 km, "12.3 km" above
+inline std::string distance_text(std::int64_t units) {
+    const std::int64_t metres = std::max<std::int64_t>(units, 0) / 291;
+    if (metres < 10000) {
+        return opentony::scores::thousands(metres) + " m";
+    }
+    const std::int64_t tenths = metres / 100;
+    return opentony::scores::thousands(tenths / 10) + "." + std::to_string(tenths % 10) + " km";
+}
+
+// A counter or record key as the tab words it: the ones the collector writes get a name, any other (a later milestone's) is shown by its key
+inline std::string key_label(const std::string& key) {
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"tricks", "Tricks landed"}, {"bails", "Bails"}, {"dist", "Distance"}, {"grind_dist", "Distance ground"}, {"air_s", "Time in the air"},
+        {"grind_s", "Time grinding"}, {"manual_s", "Time in manuals"}, {"wall_s", "Time riding walls"}, {"lip_s", "Time on lips"},
+        {"top_speed", "Top speed"}, {"highest_air", "Highest air"}, {"longest_air_s", "Longest air"}, {"longest_grind_s", "Longest grind"},
+        {"longest_manual_s", "Longest manual"}, {"longest_clean_s", "Longest without a bail"}, {"longest_line", "Biggest combo"},
+    };
+    for (const auto& [k, name] : kNames) {
+        if (key == k) {
+            return name;
+        }
+    }
+    return key;
+}
+
+// One row of the Lifetime table: a label and its value as text
+struct Row {
+    std::string label;
+    std::string value;
+};
+
+// How a counter's number reads: the `_s` ones are seconds, `dist` ones the game's units, the rest counts with thousands separators
+inline std::string counter_text(const std::string& key, std::int64_t value) {
+    if (key.size() > 2 && key.compare(key.size() - 2, 2, "_s") == 0) {
+        return duration_text(value * 1000);
+    }
+    if (key == "dist" || key == "grind_dist") {
+        return distance_text(value);
+    }
+    return opentony::scores::thousands(value);
+}
+
+// Every total the file has, in a fixed order: the time and the visits, then the counters the plan lists first, then any other counter by its key
+inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits) {
+    const Totals t = lifetime(visits);
+    std::vector<Row> rows;
+    rows.push_back({"Time skating", duration_text(t.millis)});
+    rows.push_back({"Visits to levels", opentony::scores::thousands(t.visits)});
+    rows.push_back({"Sessions played", opentony::scores::thousands(static_cast<std::int64_t>(sessions(visits).size()))});
+    rows.push_back({"Days played", opentony::scores::thousands(static_cast<std::int64_t>(visits_per_day(visits).size()))});
+    static const char* const kFirst[] = {"tricks", "bails", "dist", "grind_dist", "air_s", "grind_s", "manual_s", "wall_s", "lip_s"};
+    std::set<std::string> done;
+    for (const char* key : kFirst) {
+        const auto found = t.counters.find(key);
+        if (found != t.counters.end()) {
+            rows.push_back({key_label(key), counter_text(key, found->second)});
+            done.insert(key);
+        }
+    }
+    for (const auto& [key, value] : t.counters) {
+        if (done.count(key) == 0 && key != kSessionKey) {
+            rows.push_back({key_label(key), counter_text(key, value)});
+        }
+    }
+    return rows;
+}
+
+// The newest session (the visits of the last game start): what it added, and the records it holds now ("new record": the best of all the visits is one of its own)
+struct SessionSummary {
+    bool any = false;
+    std::int64_t millis = 0;
+    int visits = 0;
+    std::vector<std::string> levels;                 // the levels visited, in the order of the first visit
+    std::map<std::string, std::int64_t> counters;
+    std::vector<std::pair<std::string, BestRecord>> new_records;   // by key
+};
+
+inline SessionSummary last_session(const std::vector<Visit>& visits) {
+    SessionSummary out;
+    const std::vector<Session> all = sessions(visits);
+    if (all.empty()) {
+        return out;
+    }
+    const Session& s = all.back();
+    out.any = true;
+    std::set<std::int64_t> ids;
+    for (const std::size_t i : s.visits) {
+        const Visit& v = visits[i];
+        ids.insert(v.id);
+        ++out.visits;
+        out.millis += v.millis;
+        for (const auto& [key, value] : v.counters) {
+            if (key != kSessionKey) {
+                out.counters[key] += value;
+            }
+        }
+        const std::string name = v.level_name.empty() ? opentony::scores::level_name(v.level) : v.level_name;
+        if (std::find(out.levels.begin(), out.levels.end(), name) == out.levels.end()) {
+            out.levels.push_back(name);
+        }
+    }
+    for (const auto& [key, best] : best_records(visits)) {
+        if (ids.count(best.visit_id) != 0) {
+            out.new_records.emplace_back(key, best);
         }
     }
     return out;

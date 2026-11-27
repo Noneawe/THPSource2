@@ -10,6 +10,7 @@
 #include "launcher/layout.hpp"
 #include "launcher/music_library.hpp"
 #include "launcher/scores.hpp"
+#include "launcher/stats.hpp"
 
 #include "bindings.hpp"
 #include "game_files.hpp"
@@ -392,7 +393,7 @@ private:
     enum class Screen { Setup, Main };
     // what the main screen shows under the header: the settings' tabs, or the Quick Start page, which takes the whole area and has three tabs of its own: the
     // Session, its Tricks (the trick sets' editor) and the High Scores (the header's gold button opens that one)
-    enum class View { Settings, QuickStart, Scores };   // Scores: the High Scores page, apart from Quick Start so the footer keeps Quick Start where it is
+    enum class View { Settings, QuickStart, Scores, Stats };   // Scores: the High Scores page, apart from Quick Start so the footer keeps Quick Start where it is; Stats: the Stats page (the header's button beside it)
     enum class QuickTab { Session, Tricks };
     View view = View::Settings;
     QuickTab quick_tab = QuickTab::Session;
@@ -470,6 +471,9 @@ private:
     std::string last_run;
     // the High Scores page (the header's button): the score file as last read, what it shows, and how many runs it had before the last PLAY (the runs after are marked new)
     opentony::scores::File board;
+    // the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv as last read (when the page opens and when the game returns)
+    opentony::stats::File stat_file;
+    bool stat_loaded = false;
     bool board_loaded = false;
     static constexpr int kAllLevels = -1;   // board_level: the best run of each level, best first
     static constexpr std::size_t kBoardRows = 20;
@@ -914,6 +918,7 @@ private:
             last_run = last_session_line(where.sessions());
             note_crash(last_run);
             load_scores();   // the runs this session added are marked on the High Scores page
+            load_stats();    // and the Stats page's last session is this one
             note_banner();
             // the game's own Options menu may have changed the bindings in the settings file
             if (tables) {
@@ -1203,6 +1208,21 @@ private:
             ImGui::SetTooltip("Open THPSource2 on GitHub:\n%s", kRepoUrl);
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 SDL_OpenURL(kRepoUrl);
+            }
+        }
+        if (screen == Screen::Main && view != View::Stats) {   // the Stats button, left of the High Scores one (hidden on its own page: the back arrow leaves it)
+            const float width = px(120.0f);
+            const float height = ImGui::GetFrameHeight() * 1.4f;
+            ImGui::SameLine();
+            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            const float y = top + (size - height) * 0.5f;
+            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetCursorPosX(), right - px(180.0f) - px(12.0f) - width), y));
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
+            const bool stats_pressed = ImGui::Button("Stats", ImVec2(width, height));
+            ImGui::PopFont();
+            tooltip("What you have done in the game: time skating, tricks, bails, and your last session.");
+            if (stats_pressed) {
+                open_stats();
             }
         }
         if (screen == Screen::Main && view != View::Scores) {   // the score board, apart from the settings' tabs: a gold button that opens the High Scores page (hidden on that page: the back arrow leaves it)
@@ -1658,6 +1678,9 @@ private:
         } else if (page == "scores") {   // --page scores, --page quickstart: the header buttons' pages
             page.clear();
             open_scores();
+        } else if (page == "stats") {   // --page stats: the Stats page
+            page.clear();
+            open_stats();
         } else if (page == "quickstart") {
             page.clear();
             open_quick(QuickTab::Session);
@@ -1717,6 +1740,17 @@ private:
             scores_page();
             ImGui::EndChild();
             // Escape goes back, unless a list or a box has it
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+                view = View::Settings;
+            }
+            footer_bar();
+            return;
+        }
+        if (view == View::Stats) {   // the header's Stats button: a page of its own, like the High Scores
+            page_title("Stats", "What you have done in the game, added up from every visit to a level (free skate included). Nothing here is typed in.");
+            ImGui::BeginChild("##statspage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
+            stats_page();
+            ImGui::EndChild();
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
                 view = View::Settings;
             }
@@ -2597,6 +2631,123 @@ private:
     void load_scores() {
         board = opentony::scores::load(where.scores());
         board_loaded = true;
+    }
+
+    // ------------------------------------------------------------ the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv, which the game appends to
+
+    void load_stats() {
+        stat_file = opentony::stats::load(where.stats());
+        stat_loaded = true;
+    }
+
+    void open_stats() {
+        load_stats();   // read each time the page opens, and when the game returns
+        view = View::Stats;
+    }
+
+    // One of the top row's big numbers: its value large, its name small under it
+    void big_number(const char* label, const std::string& value) {
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 2.0f);
+        ImGui::TextUnformatted(value.c_str());
+        ImGui::PopFont();
+        ImGui::TextColored(kDim, "%s", label);
+    }
+
+    void stats_page() {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        ImGui::Spacing();
+        {   // the setting, and the file's folder, at the right of the row
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            ImGui::Checkbox("Record my stats", &settings.stats);
+            tooltip("The game appends one line a visit to Saves\\stats.tsv while this is on. Turning it off stops new lines; the file and what it has so far stay.");
+            const float open_width = ImGui::CalcTextSize("Open Saves folder").x + style.FramePadding.x * 2.0f;
+            const std::string skipped = stat_file.bad_lines > 0 ? std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
+            const float skipped_width = skipped.empty() ? 0.0f : ImGui::CalcTextSize(skipped.c_str()).x + style.ItemSpacing.x;
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - open_width - skipped_width));
+            if (!skipped.empty()) {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(kNote, "%s", skipped.c_str());
+                ImGui::SameLine();
+            }
+            if (button("Open Saves folder", "The stats are kept in Saves\\stats.tsv, a plain text file that opens in a spreadsheet or a text editor. Delete it to start again.")) {
+                std::error_code ec;
+                fs::create_directories(where.saves(), ec);
+                open_in_explorer(where.saves());
+            }
+        }
+        ImGui::Spacing();
+        const std::vector<st::Visit>& visits = stat_file.visits;
+        if (visits.empty()) {
+            ImGui::TextColored(kDim, "%s", settings.stats ? "No stats yet: go skate." : "Stats recording is off, and there are no stats yet.");
+            return;
+        }
+        const st::Totals life = st::lifetime(visits);
+        // the top row: four big numbers
+        if (ImGui::BeginTable("##topnumbers", 4, ImGuiTableFlags_SizingStretchSame)) {
+            const auto cell = [this](const char* label, const std::string& value) {
+                ImGui::TableNextColumn();
+                big_number(label, value);
+            };
+            cell("Time skating", st::duration_text(life.millis));
+            cell("Distance", life.counters.count("dist") != 0 ? st::distance_text(life.counter("dist")) : std::string("-"));
+            cell("Tricks landed", sc::thousands(life.counter("tricks")));
+            cell("Bails", sc::thousands(life.counter("bails")));
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        // the last session: what the newest game start added, and any record it holds
+        const st::SessionSummary last = st::last_session(visits);
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
+        ImGui::TextUnformatted("Last session");
+        ImGui::PopFont();
+        if (last.any) {
+            std::string line = st::duration_text(last.millis) + " skating, " + std::to_string(last.visits) + (last.visits == 1 ? " visit" : " visits");
+            for (const char* key : {"tricks", "bails"}) {
+                const auto found = last.counters.find(key);
+                line += ", " + sc::thousands(found == last.counters.end() ? 0 : found->second) + (std::string(key) == "tricks" ? " tricks landed" : " bails");
+            }
+            ImGui::TextUnformatted(line.c_str());
+            std::string levels;
+            for (std::size_t k = 0; k < last.levels.size(); ++k) {
+                levels += (k == 0 ? "" : ", ") + last.levels[k];
+            }
+            ImGui::TextColored(kDim, "%s", ("Played: " + levels).c_str());
+            for (const auto& [key, best] : last.new_records) {
+                std::string text = st::key_label(key) + ": " + st::counter_text(key, best.value);
+                if (!best.text.empty()) {
+                    text += " (" + best.text + ")";
+                }
+                ImGui::TextColored(kAccent, "New record  %s", text.c_str());
+            }
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        // lifetime: every total the file has
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
+        ImGui::TextUnformatted("Lifetime");
+        ImGui::PopFont();
+        if (ImGui::BeginTable("##lifetime", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp, ImVec2(px(520.0f), 0))) {
+            ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+            ImGui::TableSetupColumn("##total", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            for (const st::Row& row : st::lifetime_rows(visits)) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(row.label.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(row.value.c_str());
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        ImGui::TextColored(kDim, "%s", life.marked_visits > 0 ? (std::to_string(life.marked_visits) + (life.marked_visits == 1 ? " visit was" : " visits were") +
+                                                                " played with a cheat on: they count in the totals and set no records.").c_str()
+                                                              : "A visit played with a cheat on counts in the totals and sets no records.");
     }
 
     // The Quick Start page on one of its tabs

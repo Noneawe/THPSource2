@@ -1239,6 +1239,27 @@ void test_stats(const fs::path& scratch) {
           sessions[2].key == 0 && sessions[2].visits == std::vector<std::size_t>({3}));
     CHECK(st::lifetime({}).visits == 0 && st::best_records({}).empty() && st::sessions({}).empty() && st::visits_per_day({}).empty() && st::trick_counts({}).empty());
 
+    // the Stats page: durations, distances, the lifetime rows and the newest session
+    CHECK(st::duration_text(0) == "0 s" && st::duration_text(45999) == "45 s" && st::duration_text(60000) == "1 min" && st::duration_text(3599000) == "59 min" &&
+          st::duration_text(3600000) == "1 h 0 min" && st::duration_text(45240000) == "12 h 34 min" && st::duration_text(-5) == "0 s");
+    CHECK(st::distance_text(0) == "0 m" && st::distance_text(291 * 1234) == "1,234 m" && st::distance_text(291 * 12345) == "12.3 km");
+    CHECK(st::key_label("tricks") == "Tricks landed" && st::key_label("future_thing") == "future_thing" && st::counter_text("air_s", 90) == "1 min" && st::counter_text("tricks", 12345) == "12,345");
+    {
+        const std::vector<st::Row> rows = st::lifetime_rows(all);
+        CHECK(rows.size() == 7 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&
+              rows[3].label == "Days played" && rows[3].value == "2" && rows[4].label == "Tricks landed" && rows[4].value == "75" && rows[5].label == "Bails" && rows[6].label == "future_thing");
+        const std::vector<st::Row> none = st::lifetime_rows({});
+        CHECK(none.size() == 4 && none[0].value == "0 s" && none[1].value == "0");
+        const st::SessionSummary last = st::last_session(all);   // d alone: no session counter, a session of its own
+        CHECK(last.any && last.visits == 1 && last.millis == 30000 && last.levels == std::vector<std::string>({"Warehouse"}) && last.counters.empty() &&
+              last.new_records.size() == 1 && last.new_records[0].first == "longest_air" && last.new_records[0].second.value == 900);
+        const st::SessionSummary mid = st::last_session({a2, b, c});   // c is the newest session and holds both records (a marked visit sets none)
+        CHECK(mid.visits == 1 && mid.counters.at("tricks") == 10 && mid.counters.count("session") == 0 && mid.new_records.size() == 2 && mid.new_records[0].first == "longest_air" && mid.new_records[1].first == "top_speed");
+        const st::SessionSummary first = st::last_session({a2, b});   // two visits of one game start
+        CHECK(first.visits == 2 && first.millis == 400000 + 90000 && first.counters.at("tricks") == 65);
+        CHECK(!st::last_session({}).any);
+    }
+
     // the setting and the variable: on by default, off leaves OT_STATS_FILE empty, no file given leaves it empty
     const auto value = [](const std::vector<std::pair<std::string, std::string>>& env, const char* name) {
         for (const auto& [key, text] : env) {
