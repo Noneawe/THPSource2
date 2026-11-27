@@ -12,6 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
 #define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
@@ -534,6 +538,7 @@ struct Texture {
     uint8_t hashed;           // the last whole upload was hashed: `key` is its key (replaced or not)
     uint8_t logged;           // texture_pack_log: bit 0 a 2D draw of this upload was logged, bit 1 a world draw
     uint64_t key;
+    uint32_t serial;          // which upload (or creation) of this texture it is now, from g_pack_serial: a picture decoded for an earlier one is not used
     // lit textures (weather.md, W4; only with the atmosphere's list on): a whole upload whose key is on the list is a light source
     uint8_t lit;
     uint8_t lit_offset;       // 0..255 from the key: this texture's lights come on a little before or after the rest at dusk
@@ -700,6 +705,13 @@ struct PackKey {
 PackKey *g_pack_keys = 0;
 uint32_t g_pack_count = 0;
 bool g_pack_scanned = false;
+// Pictures decoded off the game's thread (see pack_replace_timed): the frame count of the last burst of uploads (a level's load), and how many uploads this frame has had
+uint32_t g_pack_serial = 0;
+uint32_t g_pack_upload_frame = 0;
+uint32_t g_pack_frame_uploads = 0;
+uint32_t g_pack_burst_frame = 0;
+bool g_pack_burst_seen = false;
+void pack_worker_stop();   // joins the decoding thread, drops what it had not delivered
 uint64_t g_draw_ticks = 0; // time_draws: ticks inside video_draw
 uint64_t g_swap_ticks = 0; // time_draws: ticks inside SDL_GL_SwapWindow
 uint64_t g_present_ticks = 0; // time_draws: ticks inside video_present before the swap
@@ -1997,6 +2009,10 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
     }
     g_pack_scanned = false; // the folder is read at the first upload that could use it
     g_pack_ticks = 0;
+    g_pack_upload_frame = 0;
+    g_pack_frame_uploads = 0;
+    g_pack_burst_frame = 0;
+    g_pack_burst_seen = false;
     g_mip_ticks = 0;
     g_draw_ticks = 0;
     g_swap_ticks = 0;
@@ -2100,6 +2116,7 @@ void OT_HAL_CALL video_shutdown(void) {
             OT_SDL(SDL_free)(g_textures[index].indices);
         }
     }
+    pack_worker_stop();
     OT_SDL(SDL_free)(g_pack_keys);
     g_pack_keys = 0;
     g_pack_count = 0;
@@ -2353,60 +2370,16 @@ void pack_release(Texture &texture, bool respecify) {
     }
 }
 
-// Whether a whole-texture upload has a picture in the pack; if so, the picture is level 0 and true is returned (the texels are not uploaded)
-bool pack_replace_timed(Texture &texture, const OtHalRect *area, const void *pixels, int32_t pitch);
-
-bool pack_replace(Texture &texture, const OtHalRect *area, const void *pixels, int32_t pitch) {
-    const uint64_t start = OT_SDL(SDL_GetPerformanceCounter)();
-    const bool replaced = pack_replace_timed(texture, area, pixels, pitch);
-    g_pack_ticks += OT_SDL(SDL_GetPerformanceCounter)() - start;
-    g_stats.pack_us = g_pack_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
-    return replaced;
-}
-
-bool pack_replace_timed(Texture &texture, const OtHalRect *area, const void *pixels, int32_t pitch) {
-    texture.hashed = 0;
-    texture.logged = 0;
-    if (texture.indices != 0 || area->x != 0 || area->y != 0 || area->w != texture.width || area->h != texture.height || texture.width > 512 || texture.height > 512) {
-        return false;
-    }
-    const int32_t bytes = texture.format == OT_HAL_PIXEL_ARGB8888 ? 4
-                          : (texture.format == OT_HAL_PIXEL_ARGB1555 || texture.format == OT_HAL_PIXEL_ARGB4444 || texture.format == OT_HAL_PIXEL_RGB565) ? 2
-                                                                                                                                                        : 0;
-    if (bytes == 0 || pitch != texture.width * bytes) {
-        return false;
-    }
-    if (!g_pack_scanned) {
-        pack_scan();
-    }
-    if (g_pack_count == 0) {
-        return false;
-    }
-    const uint64_t key = ot_hal_texture_key(texture.width, texture.height, texture.format, pixels, static_cast<size_t>(texture.width) * texture.height * bytes);
-    ++g_stats.pack_hashes;
-    texture.key = key;
-    texture.hashed = 1;
-    const PackKey *found = static_cast<const PackKey *>(bsearch(&key, g_pack_keys, g_pack_count, sizeof(PackKey), compare_key_only));
-    if (found == 0) {
-        return false;
-    }
-    char path[1100];
-    const char *folder_start = 0;
-    size_t length = 0;
-    if (!pack_folder(found->dir, folder_start, length) || length >= 1024) {
-        return false;
-    }
-    memcpy(path, folder_start, length);
-    if (length > 0 && path[length - 1] != '\\' && path[length - 1] != '/') {
-        path[length++] = '/';
-    }
-    for (int index = 15; index >= 0; --index) {
-        path[length++] = "0123456789abcdef"[(key >> (4 * index)) & 0xfu];
-    }
-    memcpy(path + length, ".png", 5);
+// The picture of a pack file as ARGB8888, or 0. Touches no GL and no state of ours: the worker thread runs it too.
+SDL_Surface *pack_decode(const char *path) {
     SDL_Surface *loaded = OT_SDL(SDL_LoadPNG)(path);
     SDL_Surface *picture = loaded != 0 ? OT_SDL(SDL_ConvertSurface)(loaded, SDL_PIXELFORMAT_ARGB8888) : 0;
     OT_SDL(SDL_DestroySurface)(loaded);
+    return picture;
+}
+
+// Make the texture's level 0 the picture (and its mip chain, from the picture in hand). Takes the picture: false, and it is freed, when it is not the texture's shape.
+bool pack_apply(Texture &texture, SDL_Surface *picture, uint8_t cutout) {
     // the same shape, never smaller, not past the cap: anything else is a file made for another texture
     if (picture == 0 || picture->pixels == 0 || picture->w < texture.width || picture->h < texture.height || picture->w > kPackMaxSide || picture->h > kPackMaxSide ||
         static_cast<int64_t>(picture->w) * texture.height != static_cast<int64_t>(picture->h) * texture.width || picture->pitch < picture->w * 4) {
@@ -2414,7 +2387,6 @@ bool pack_replace_timed(Texture &texture, const OtHalRect *area, const void *pix
         ++g_stats.pack_rejected;
         return false;
     }
-    const uint8_t cutout = original_cutout(texture.format, pixels, texture.width, texture.height);
     pack_release(texture, false);
     gl.glBindTexture(GL_TEXTURE_2D, texture.name);
     gl.glPixelStorei(GL_UNPACK_ROW_LENGTH, picture->pitch / 4);
@@ -2442,6 +2414,245 @@ bool pack_replace_timed(Texture &texture, const OtHalRect *area, const void *pix
     return true;
 }
 
+// ---- Pictures decoded off the game's thread ----
+// Decoding a picture takes 5-40 ms. At a level's load that is hidden by the loading screen (and the frame is 800 ms anyway), but a texture the game uploads later (a
+// frame in the level; 6 of them cost a 50 ms frame, one big one 22 ms) was a hitch. So once a load's burst of uploads is over, an upload whose picture is in the pack
+// goes up as the game's own texels at once and its picture is decoded by a worker thread; the next frames take the finished ones (at most two a frame) and make them
+// level 0, as the upload would have. A texture uploaded or destroyed in between is not touched (the job's `serial` is no longer its own).
+const uint32_t kPackBurst = 8;          // uploads of pack textures in one frame that make it a load's
+const uint32_t kPackSettle = 60;        // frames after the last burst before pictures are decoded off the thread
+const int kPackTakenPerFrame = 2;
+
+// A fixed table of jobs, one lock, one semaphore counting the queued ones (plain Win32: this file builds with no C++ library)
+enum { kPackJobs = 32 };
+enum { kJobFree = 0, kJobQueued = 1, kJobDecoding = 2, kJobDone = 3 };
+
+struct PackJob {
+    int state;
+    uint32_t order;      // FIFO: the lowest queued is decoded first, the lowest finished is taken first
+    uint32_t handle;
+    uint32_t serial;
+    uint8_t cutout;
+    SDL_Surface *picture;
+    char path[1100];
+};
+
+struct PackWorker {
+    bool started;
+    bool stop;
+    uint32_t next_order;
+    PackJob jobs[kPackJobs];
+#ifdef _WIN32
+    CRITICAL_SECTION lock;
+    HANDLE queued;       // a semaphore: one count per queued job
+    HANDLE thread;
+#endif
+};
+
+PackWorker g_pack_worker;
+
+#ifdef _WIN32
+// The job in `wanted` state with the lowest order, or -1. The lock is held.
+int pack_pick(int wanted) {
+    int best = -1;
+    for (int index = 0; index < kPackJobs; ++index) {
+        const PackJob &job = g_pack_worker.jobs[index];
+        if (job.state == wanted && (best < 0 || static_cast<int32_t>(job.order - g_pack_worker.jobs[best].order) < 0)) {
+            best = index;
+        }
+    }
+    return best;
+}
+
+DWORD WINAPI pack_worker_main(LPVOID) {
+    for (;;) {
+        WaitForSingleObject(g_pack_worker.queued, INFINITE);
+        EnterCriticalSection(&g_pack_worker.lock);
+        const int index = g_pack_worker.stop ? -1 : pack_pick(kJobQueued);
+        if (index < 0) {
+            LeaveCriticalSection(&g_pack_worker.lock);
+            return 0;
+        }
+        PackJob &job = g_pack_worker.jobs[index];
+        job.state = kJobDecoding;
+        char path[sizeof(job.path)];
+        memcpy(path, job.path, sizeof(path));
+        LeaveCriticalSection(&g_pack_worker.lock);
+        SDL_Surface *picture = pack_decode(path);
+        EnterCriticalSection(&g_pack_worker.lock);
+        job.picture = picture;
+        job.state = kJobDone;
+        LeaveCriticalSection(&g_pack_worker.lock);
+    }
+}
+
+// Joins the decoding thread and drops what it had not delivered.
+void pack_worker_stop() {
+    if (!g_pack_worker.started) {
+        return;
+    }
+    EnterCriticalSection(&g_pack_worker.lock);
+    g_pack_worker.stop = true;
+    LeaveCriticalSection(&g_pack_worker.lock);
+    ReleaseSemaphore(g_pack_worker.queued, 1, 0);
+    WaitForSingleObject(g_pack_worker.thread, INFINITE);
+    CloseHandle(g_pack_worker.thread);
+    CloseHandle(g_pack_worker.queued);
+    for (int index = 0; index < kPackJobs; ++index) {
+        if (g_pack_worker.jobs[index].picture != 0) {
+            OT_SDL(SDL_DestroySurface)(g_pack_worker.jobs[index].picture);
+        }
+    }
+    DeleteCriticalSection(&g_pack_worker.lock);
+    memset(&g_pack_worker, 0, sizeof(g_pack_worker));
+}
+
+// Hand a picture to the worker; false when the table is full (the upload then decodes at once).
+bool pack_queue(uint32_t handle, const Texture &texture, uint8_t cutout, const char *path) {
+    if (!g_pack_worker.started) {
+        memset(&g_pack_worker, 0, sizeof(g_pack_worker));
+        InitializeCriticalSection(&g_pack_worker.lock);
+        g_pack_worker.queued = CreateSemaphoreA(0, 0, kPackJobs, 0);
+        g_pack_worker.thread = g_pack_worker.queued != 0 ? CreateThread(0, 0, pack_worker_main, 0, 0, 0) : 0;
+        if (g_pack_worker.thread == 0) {
+            if (g_pack_worker.queued != 0) {
+                CloseHandle(g_pack_worker.queued);
+            }
+            DeleteCriticalSection(&g_pack_worker.lock);
+            memset(&g_pack_worker, 0, sizeof(g_pack_worker));
+            return false;
+        }
+        g_pack_worker.started = true;
+    }
+    EnterCriticalSection(&g_pack_worker.lock);
+    int slot = -1;
+    for (int index = 0; index < kPackJobs && slot < 0; ++index) {
+        slot = g_pack_worker.jobs[index].state == kJobFree ? index : -1;
+    }
+    if (slot >= 0) {
+        PackJob &job = g_pack_worker.jobs[slot];
+        job.order = g_pack_worker.next_order++;
+        job.handle = handle;
+        job.serial = texture.serial;
+        job.cutout = cutout;
+        job.picture = 0;
+        strcpy(job.path, path);
+        job.state = kJobQueued;
+    }
+    LeaveCriticalSection(&g_pack_worker.lock);
+    if (slot < 0) {
+        return false;
+    }
+    ReleaseSemaphore(g_pack_worker.queued, 1, 0);
+    return true;
+}
+
+// Between frames: take the finished pictures (the queued draws are flushed).
+void pack_take() {
+    if (!g_pack_worker.started) {
+        return;
+    }
+    const uint64_t start = OT_SDL(SDL_GetPerformanceCounter)();
+    bool any = false;
+    for (int taken = 0; taken < kPackTakenPerFrame; ++taken) {
+        EnterCriticalSection(&g_pack_worker.lock);
+        const int index = pack_pick(kJobDone);
+        PackJob job;
+        if (index >= 0) {
+            job = g_pack_worker.jobs[index];
+            g_pack_worker.jobs[index].state = kJobFree;
+            g_pack_worker.jobs[index].picture = 0;
+        }
+        LeaveCriticalSection(&g_pack_worker.lock);
+        if (index < 0) {
+            break;
+        }
+        any = true;
+        Texture &texture = g_textures[job.handle];
+        if (texture.name != 0 && texture.serial == job.serial) {
+            pack_apply(texture, job.picture, job.cutout);
+        } else {
+            OT_SDL(SDL_DestroySurface)(job.picture);
+        }
+    }
+    if (any) {
+        g_pack_ticks += OT_SDL(SDL_GetPerformanceCounter)() - start;
+        g_stats.pack_us = g_pack_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
+    }
+}
+#else
+void pack_worker_stop() {}
+bool pack_queue(uint32_t, const Texture &, uint8_t, const char *) { return false; }
+void pack_take() {}
+#endif
+
+// Whether a whole-texture upload has a picture in the pack; if so, the picture is level 0 and true is returned (the texels are not uploaded)
+bool pack_replace_timed(OtHalHandle handle, Texture &texture, const OtHalRect *area, const void *pixels, int32_t pitch);
+
+bool pack_replace(OtHalHandle handle, Texture &texture, const OtHalRect *area, const void *pixels, int32_t pitch) {
+    const uint64_t start = OT_SDL(SDL_GetPerformanceCounter)();
+    const bool replaced = pack_replace_timed(handle, texture, area, pixels, pitch);
+    g_pack_ticks += OT_SDL(SDL_GetPerformanceCounter)() - start;
+    g_stats.pack_us = g_pack_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
+    return replaced;
+}
+
+bool pack_replace_timed(OtHalHandle handle, Texture &texture, const OtHalRect *area, const void *pixels, int32_t pitch) {
+    texture.hashed = 0;
+    texture.logged = 0;
+    if (texture.indices != 0 || area->x != 0 || area->y != 0 || area->w != texture.width || area->h != texture.height || texture.width > 512 || texture.height > 512) {
+        return false;
+    }
+    const int32_t bytes = texture.format == OT_HAL_PIXEL_ARGB8888 ? 4
+                          : (texture.format == OT_HAL_PIXEL_ARGB1555 || texture.format == OT_HAL_PIXEL_ARGB4444 || texture.format == OT_HAL_PIXEL_RGB565) ? 2
+                                                                                                                                                        : 0;
+    if (bytes == 0 || pitch != texture.width * bytes) {
+        return false;
+    }
+    if (!g_pack_scanned) {
+        pack_scan();
+    }
+    if (g_pack_count == 0) {
+        return false;
+    }
+    const uint64_t key = ot_hal_texture_key(texture.width, texture.height, texture.format, pixels, static_cast<size_t>(texture.width) * texture.height * bytes);
+    ++g_stats.pack_hashes;
+    texture.key = key;
+    texture.hashed = 1;
+    // a frame with a burst of uploads is a level's load
+    if (g_pack_upload_frame != g_stats.frames) {
+        g_pack_upload_frame = g_stats.frames;
+        g_pack_frame_uploads = 0;
+    }
+    if (++g_pack_frame_uploads >= kPackBurst) {
+        g_pack_burst_frame = g_stats.frames;
+        g_pack_burst_seen = true;
+    }
+    const PackKey *found = static_cast<const PackKey *>(bsearch(&key, g_pack_keys, g_pack_count, sizeof(PackKey), compare_key_only));
+    if (found == 0) {
+        return false;
+    }
+    char path[1100];
+    const char *folder_start = 0;
+    size_t length = 0;
+    if (!pack_folder(found->dir, folder_start, length) || length >= 1024) {
+        return false;
+    }
+    memcpy(path, folder_start, length);
+    if (length > 0 && path[length - 1] != '\\' && path[length - 1] != '/') {
+        path[length++] = '/';
+    }
+    for (int index = 15; index >= 0; --index) {
+        path[length++] = "0123456789abcdef"[(key >> (4 * index)) & 0xfu];
+    }
+    memcpy(path + length, ".png", 5);
+    const uint8_t cutout = original_cutout(texture.format, pixels, texture.width, texture.height);
+    if (g_pack_burst_seen && g_stats.frames - g_pack_burst_frame >= kPackSettle && pack_queue(handle, texture, cutout, path)) {
+        return false;   // the game's own texels now, the picture when it is decoded
+    }
+    return pack_apply(texture, pack_decode(path), cutout);
+}
+
 OtHalHandle OT_HAL_CALL video_texture_create(const OtHalTextureDesc *desc) {
     flush_draws();   // the texture bound below
     for (uint32_t index = 1; index < kMaxTextures; ++index) {
@@ -2452,6 +2663,7 @@ OtHalHandle OT_HAL_CALL video_texture_create(const OtHalTextureDesc *desc) {
         gl.glGenTextures(1, &texture.name);
         gl.glBindTexture(GL_TEXTURE_2D, texture.name);
         gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc->width, desc->height, 0, GL_BGRA, GL_UNSIGNED_BYTE, 0);
+        texture.serial = ++g_pack_serial;
         texture.width = desc->width;
         texture.height = desc->height;
         texture.real_width = desc->width;
@@ -2581,11 +2793,12 @@ void OT_HAL_CALL video_texture_update(OtHalHandle handle, const OtHalRect *area,
     }
     flush_draws();   // the queued draws are of the texels before this
     Texture &texture = g_textures[handle];
+    texture.serial = ++g_pack_serial;   // a picture being decoded for the texels before this is not for these
     if (g_lit_watch && area->x == 0 && area->y == 0 && area->w == texture.width && area->h == texture.height) {
         lit_classify(texture, pixels, pitch);
     }
     if (g_pack_dir[0] != '\0') {
-        if (pack_replace(texture, area, pixels, pitch)) {
+        if (pack_replace(handle, texture, area, pixels, pitch)) {
             return;
         }
         pack_release(texture, true); // other texels than the ones whose picture it was
@@ -2668,6 +2881,7 @@ void OT_HAL_CALL video_palette_destroy(OtHalHandle handle) {
 
 void OT_HAL_CALL video_begin_frame(void) {
     flush_draws();
+    pack_take();   // pictures the worker has decoded since the last frame
     leave_atmosphere();   // a target remade here may build the occlusion's programs, which end on the plain one
     // a target that follows the window, or whose options changed, is remade between frames
     int32_t width = 0;
@@ -3910,6 +4124,7 @@ extern "C" void ot_hal_sdl_video_gl_options(const OtHalSdlVideoOptions *options)
     }
     pack[used] = '\0';
     if (strcmp(pack, g_pack_dir) != 0) {
+        pack_worker_stop();   // pictures of the folder before
         memcpy(g_pack_dir, pack, sizeof(pack));
         g_pack_scanned = false; // a folder is read at the first upload that could use it
     }

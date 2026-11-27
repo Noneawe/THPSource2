@@ -161,13 +161,54 @@ int main(int argc, char **argv) {
     check(stats->mip_cutouts == cutouts_before + 1 && stats->mip_builds == builds_before + 1, "the first world draw does not build the chain again");
     check(stats->pack_flat_draws == flat, "a world draw is not counted as 2D");
 
+    // after a load's burst of uploads (8 in one frame, then 60 frames) a picture is decoded by a worker thread: the upload takes the game's own texels now, the picture
+    // arrives with a later frame; texels uploaded in between are not overwritten by it
+    for (int i = 0; i < 8; ++i) {
+        const OtHalHandle burst = make(4, 4);
+        upload(burst, red);
+    }
+    for (int i = 0; i < 61; ++i) {
+        video.begin_frame();
+    }
+    const OtHalHandle late = make(4, 4);
+    const uint32_t live = stats->pack_live;
+    const uint32_t hits = stats->pack_hits;
+    upload(late, red);
+    check(stats->pack_live == live && stats->pack_hits == hits, "after the load's burst an upload whose picture is in the pack is not decoded at once");
+    bool arrived = false;
+    for (int tries = 0; tries < 500 && !arrived; ++tries) {
+        OT_SDL(SDL_DelayNS)(2000000);
+        video.begin_frame();
+        arrived = stats->pack_live == live + 1;
+    }
+    check(arrived && stats->pack_hits == hits + 1, "the picture is level 0 a few frames later");
+    check(is_colour(centre(late, false), 0, 0, 255), "and it is drawn (blue)");
+    const OtHalHandle changed = make(4, 4);
+    upload(changed, red);
+    upload(changed, green);   // before the picture of the red ones arrives
+    for (int tries = 0; tries < 50; ++tries) {
+        OT_SDL(SDL_DelayNS)(2000000);
+        video.begin_frame();
+    }
+    check(stats->pack_live == live + 1, "texels uploaded before the picture arrived are not replaced by it");
+    check(is_colour(centre(changed, false), 0, 255, 0), "the green is drawn");
+    const OtHalHandle gone = make(4, 4);
+    upload(gone, red);
+    video.texture_destroy(gone);
+    for (int tries = 0; tries < 50; ++tries) {
+        OT_SDL(SDL_DelayNS)(2000000);
+        video.begin_frame();
+    }
+    check(stats->pack_live == live + 1, "a texture destroyed before the picture arrived takes none");
+
     // no pack in the options: nothing is hashed
     options.texture_pack = 0;
     ot_hal_sdl_video_gl_options(&options);
     const uint32_t hashed = stats->pack_hashes;
+    const uint32_t live_now = stats->pack_live;
     const OtHalHandle plain = make(4, 4);
     upload(plain, red);
-    check(stats->pack_hashes == hashed && stats->pack_live == 1, "without the option nothing is hashed or replaced");
+    check(stats->pack_hashes == hashed && stats->pack_live == live_now, "without the option nothing is hashed or replaced");
     check(is_colour(centre(plain, false), 255, 0, 0), "and the original is drawn (red)");
 
     video.shutdown();
