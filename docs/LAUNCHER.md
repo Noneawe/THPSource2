@@ -542,17 +542,22 @@ with marked visits left out, `visits_per_day`, `sessions`), tested in `core/laun
 **The collector** (S3; `src/hooks/kits/standalone_stats.cpp`, rules in `stats_collector.hpp`, test `opentony_stats_collector_test`). With `OT_STATS_FILE` set, `options_each_poll` hands the game's words to a
 `Collector` at every input poll; unset, nothing is installed and nothing is read. It only reads guest memory and never calls a game function. A **visit** is one run of a level loop with one player in career, free
 skate or single session (no replay playing, no demo, no net game); a Retry closes one visit and opens another, so each career attempt is a visit. Its seconds are the game's own clock (`0x0056e320`) summed over the polls
-that are skating (status 0, both pause words 0), so a pause, a menu or the end screens add nothing and 30, 60 and 120 fps give the same seconds. Counters so far: `tricks` and `bails` (the growth of the skater's landed and
-bailed counters, the ones the game's statistics screen prints), `session`. A visit is appended when it closes (leaving the level, Retry, the window or the Quit hotkey, the program ending) and, while it is open,
+that are skating (status 0, both pause words 0), so a pause, a menu or the end screens add nothing and 30, 60 and 120 fps give the same seconds. Counters: `tricks` and `bails` (the growth of the skater's landed and
+bailed counters, the ones the game's statistics screen prints), `session`, and the motion (S4): `air_ms`, `grind_ms`, `manual_ms`, `wall_ms`, `lip_ms` (milliseconds in the air, on a rail, in a manual, on a wall, on a lip: each
+step of game time between two skating polls goes to what the skater was doing at the first; a bail, from the throw until the skater is up, is none of them), `dist` (the horizontal distance between skating polls,
+not bailing, in the game's units; a step faster than 6,000 units a second is a restart or a reset and left out) and `grind_dist` (the whole length on a rail). `record` lines: `longest_grind_ms`, `longest_grind_dist`,
+`longest_manual_ms`, `longest_air_ms` (one unbroken stay; a pause does not break it, a hop to the next rail does: each rail is its own grind), `highest_air` (how far an air rose above where it left the ground, units),
+`top_speed` (units a second, held for a quarter second of game time, so a collision's one-poll spike never wins) and `longest_clean_ms` (the most skating between two bails, or a bail and the visit's start or end).
+The page shows distances at 291 units a metre (an estimate from the game's gravity), the top speed in km/h. A visit is appended when it closes (leaving the level, Retry, the window or the Quit hotkey, the program ending) and, while it is open,
 as a checkpoint after each 60 seconds of skating, so a crash loses at most a minute. A visit under 5 seconds with no trick landed and no bail is not written. A cheat on at any poll of a visit marks it. A write that
 fails logs one `stats:` line in `run.txt` and the game carries on. `run.txt` shows `options: stats: <file>` when the collector is installed.
 
 **The Stats page** (S6; `stats_page` in `main.cpp`). A "Stats" button in the header, left of High Scores (at the right edge on the High Scores page, where that button is hidden; hidden on its own page; the back arrow, the header's icon and Esc leave it), opens a page of its own,
 like High Scores. The file is read each time the page opens and when the game returns. From the top: **Open Saves folder** (recording is always on, no checkbox) (with "N unreadable lines skipped" when the
-file has any); a missing or empty file says "No stats yet: go skate."; **four big numbers** (time skating, distance, tricks landed, bails; distance is a dash until a file has a `dist` counter, S4); **Last session**
+file has any); a missing or empty file says "No stats yet: go skate."; **four big numbers** (time skating, distance, tricks landed, bails; distance is a dash until a file has a `dist` counter, as files written before S4 do not); **Last session**
 (the visits of the newest `session` value: time, visits, tricks, bails, the levels played, and a "New record" line for each record whose best of all visits is one of its own); **Lifetime**, a two-column table of
 every total in the order of the plan (time, visits, sessions, days played, then the counters it knows, then any other counter by its key, so a later milestone's counter shows with no launcher change); and
-a line on visits played with a cheat on. The words and formats are pure functions in `stats.hpp` (`duration_text` "12 h 34 min", `distance_text` at 291 units a metre, `key_label`, `lifetime_rows`, `last_session`), tested
+a line on visits played with a cheat on. The words and formats are pure functions in `stats.hpp` (`duration_text` "12 h 34 min", `distance_text` at 291 units a metre, `speed_text` (km/h), `moment_text` ("3.4 s", a record's time), `counter_text` (a key's number as words: `_ms` milliseconds), `key_label`, `lifetime_rows`, `last_session`), tested
 in `test_stats`. `THPSource2.exe --page stats --screenshot x.bmp` draws it.
 
 ## Diagnostics

@@ -15,11 +15,26 @@
 // level's own loop), and closes when the test fails, when the clock goes back, when the level, mode or skater change, or when the program ends. It is written when it
 // closes and, while it is open, every 60 seconds of skating (a checkpoint: the file only ever has lines appended and the last line of an id wins, so a crash loses at
 // most a minute). A visit under 5 seconds with no trick landed and no bail is not written.
+//
+// Motion (S4), from the skater's physics state (+0x30b8), manual word (+0x2dd4), bail word (+0x2f64), position (+0x08) and velocity (+0x4c), at the skating polls:
+//  - a step of game time between two skating polls belongs to what the skater was doing at the first of them (`Doing`): the air (states 1, 2, 3, 6), a grind (4),
+//    a wall ride (5), a lip (8), a manual (0 with the manual word 1 or 2) or the ground (0, 7). A bailing poll is none of them: a bail puts the skater in state 1
+//    and throws them, which is not air time, distance or speed. Counters `air_ms`, `grind_ms`, `manual_ms`, `wall_ms`, `lip_ms` (milliseconds);
+//  - distance: the horizontal length (x and z: y points down) between two skating polls that are not bailing, `dist`; on a rail the whole length, `grind_dist`. A step
+//    longer than kMaxUnitsPerSecond allows is a restart or a reset to a start point and is left out. In the game's units (the page shows metres at 291 a metre);
+//  - a streak is one unbroken stay in one of those (a pause does not break it, it only adds no time). Records `longest_grind_ms`, `longest_grind_dist`,
+//    `longest_manual_ms`, `longest_air_ms`. Hopping from one rail to the next goes through the air, so each rail is its own grind;
+//  - `highest_air`: the most an air streak rose above where it left the ground (the position at the poll before it), in units;
+//  - `top_speed`: the length of the velocity (Q12 units per 30 Hz frame at every frame rate, so units a second = |v| x 30 / 4096) held for at least a quarter of a
+//    second of game time: the lowest speed of the last 15 ticks, so a one-poll spike (a collision) never wins. In units a second;
+//  - `longest_clean_ms`: the most skating time between two bails (or the visit's start or end and a bail).
 #pragma once
 
 #include "../../launcher/stats.hpp"
 #include "score_recorder.hpp"   // cheat_on: the same rule as the score file's (docs/LAUNCHER.md, "Scores")
 
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
@@ -34,6 +49,9 @@ constexpr std::int64_t kCheckpointTicks = 60 * 60;     // a checkpoint after eac
 constexpr std::int64_t kShortVisitTicks = 5 * 60;      // a visit shorter than this with nothing done is not written
 constexpr std::int64_t kLongestStepTicks = 10 * 60;    // a step longer than this between two polls is not time skated (a stall, not play)
 constexpr std::int64_t kIdSpan = 10000;                // visits of one game start: id = start * kIdSpan + the visit's number
+constexpr double kMaxUnitsPerSecond = 6000.0;          // faster than this between two polls is a teleport (top speed ~2,100 units/s; a bail's throw ~3,600)
+constexpr std::uint32_t kSpeedHoldTicks = 15;          // a top speed counts when held for a quarter of a second
+constexpr double kQ12 = 4096.0;
 
 // What one poll read. The player's fields are only filled (`have_player`) when the loop is running and the player word is not 0.
 struct Sample {
@@ -54,7 +72,32 @@ struct Sample {
     std::int32_t skater = -1;         // player +0x2cc0
     std::uint32_t landed = 0;         // player +0x172 (u16): tricks landed this level loop
     std::uint32_t bailed = 0;         // player +0x174 (u16)
+    std::uint32_t state = 0;          // player +0x30b8: the physics state
+    std::uint32_t manual = 0;         // player +0x2dd4: 1 manual, 2 nose manual
+    std::uint32_t bailing = 0;        // player +0x2f64: not 0 from a bail until the skater is up
+    std::array<std::int32_t, 3> pos{};   // player +0x08: Q12 world units, y down
+    std::array<std::int32_t, 3> vel{};   // player +0x4c: Q12 units per 30 Hz frame
 };
+
+// What the skater is doing at a poll, for the time, the distance and the streaks
+enum class Doing : int { none = 0, ground, manual, air, grind, wall, lip, count };
+
+inline Doing doing(const Sample& s) {
+    if (s.bailing != 0) {
+        return Doing::none;
+    }
+    switch (s.state) {
+        case 0: return s.manual == 1 || s.manual == 2 ? Doing::manual : Doing::ground;
+        case 7: return Doing::ground;   // stopped
+        case 1: case 2: case 3: case 6: return Doing::air;
+        case 4: return Doing::grind;
+        case 5: return Doing::wall;
+        case 8: return Doing::lip;
+        default: return Doing::none;
+    }
+}
+
+inline std::int64_t ticks_to_millis(std::int64_t ticks) { return (ticks * 1000 + kTicksPerSecond / 2) / kTicksPerSecond; }
 
 inline bool in_level_loop(const Sample& s) { return s.loop_exit == 0 && s.player != 0; }
 
@@ -136,16 +179,31 @@ private:
         tricks_ = 0;
         bails_ = 0;
         wrote_ = false;
+        doing_ticks_.fill(0);
+        best_streak_.fill(0);
+        dist_ = 0.0;
+        grind_dist_ = 0.0;
+        prev_doing_ = Doing::none;
+        prev_bailing_ = false;
+        streak_ = Doing::none;
+        streak_ticks_ = 0;
+        streak_grind_ = 0.0;
+        best_grind_dist_ = 0.0;
+        takeoff_y_ = 0;
+        highest_air_ = 0.0;
+        speeds_ = 0;
+        top_speed_ = 0.0;
+        clean_ticks_ = 0;
+        best_clean_ = 0;
     }
 
     void step(const Sample& s) {
         visit_.cheat = visit_.cheat || s.cheat;   // the pause menu is where a cheat is typed: every poll of the visit looks
         const bool skating = is_skating(s);
-        if (skating && prev_skating_) {
-            const std::int64_t delta = static_cast<std::int64_t>(s.game_time) - static_cast<std::int64_t>(last_time_);
-            if (delta > 0 && delta <= kLongestStepTicks) {
-                ticks_ += delta;
-            }
+        if (skating) {
+            motion(s);
+        } else {
+            speeds_ = 0;   // a top speed is held in play: the pause and the end screens break it
         }
         prev_skating_ = skating;
         last_time_ = s.game_time;
@@ -160,6 +218,86 @@ private:
         }
     }
 
+    // A skating poll: the step since the last one goes to what the skater was doing then; then the streak, the height, the speed and the bail-free time
+    void motion(const Sample& s) {
+        const Doing now = doing(s);
+        const bool bailing = s.bailing != 0;
+        std::int64_t delta = 0;
+        if (prev_skating_) {
+            const std::int64_t d = static_cast<std::int64_t>(s.game_time) - static_cast<std::int64_t>(last_time_);
+            if (d > 0 && d <= kLongestStepTicks) {
+                delta = d;
+            }
+        }
+        ticks_ += delta;
+        doing_ticks_[static_cast<int>(prev_doing_)] += delta;
+        if (prev_doing_ == streak_ && streak_ != Doing::none) {
+            streak_ticks_ += delta;
+            best_streak_[static_cast<int>(streak_)] = (std::max)(best_streak_[static_cast<int>(streak_)], streak_ticks_);
+        }
+        if (!prev_bailing_) {
+            clean_ticks_ += delta;
+            best_clean_ = (std::max)(best_clean_, clean_ticks_);
+        }
+        // distance: two skating polls, neither bailing, and no faster than anyone skates (at 120 polls a second the clock may not move between two: one tick of slack)
+        if (prev_skating_ && prev_doing_ != Doing::none && !bailing && delta <= kLongestStepTicks) {
+            const double dx = static_cast<double>(s.pos[0]) - prev_pos_[0];
+            const double dy = static_cast<double>(s.pos[1]) - prev_pos_[1];
+            const double dz = static_cast<double>(s.pos[2]) - prev_pos_[2];
+            const double limit = kMaxUnitsPerSecond * kQ12 * static_cast<double>((std::max)(delta, std::int64_t{1})) / kTicksPerSecond;
+            const double flat = std::sqrt(dx * dx + dz * dz);
+            const double whole = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (whole <= limit) {
+                dist_ += flat / kQ12;
+                if (prev_doing_ == Doing::grind) {
+                    grind_dist_ += whole / kQ12;
+                    if (streak_ == Doing::grind) {
+                        streak_grind_ += whole / kQ12;
+                        best_grind_dist_ = (std::max)(best_grind_dist_, streak_grind_);
+                    }
+                }
+            }
+        }
+        if (now != streak_) {   // a new streak; the air's take-off is where the skater was at the poll before
+            streak_ = now;
+            streak_ticks_ = 0;
+            streak_grind_ = 0.0;
+            takeoff_y_ = prev_skating_ ? prev_pos_[1] : s.pos[1];
+        }
+        if (now == Doing::air) {
+            highest_air_ = (std::max)(highest_air_, (static_cast<double>(takeoff_y_) - s.pos[1]) / kQ12);   // y points down
+        }
+        // the top speed: the lowest of the last quarter second's speeds, once a quarter second of them is there
+        if (now == Doing::none) {
+            speeds_ = 0;
+        } else {
+            const double vx = s.vel[0], vy = s.vel[1], vz = s.vel[2];
+            const double speed = std::sqrt(vx * vx + vy * vy + vz * vz) * 30.0 / kQ12;
+            speed_ring_[speed_next_] = {s.game_time, speed};
+            speed_next_ = (speed_next_ + 1) % speed_ring_.size();
+            speeds_ = (std::min)(speeds_ + 1, speed_ring_.size());
+            double held = speed;
+            bool covered = false;   // back to the newest poll at least a quarter second old: it starts the span
+            for (std::size_t k = 1; k <= speeds_; ++k) {
+                const SpeedAt& at = speed_ring_[(speed_next_ + speed_ring_.size() - k) % speed_ring_.size()];
+                held = (std::min)(held, at.speed);
+                if (static_cast<std::int64_t>(s.game_time) - static_cast<std::int64_t>(at.time) >= kSpeedHoldTicks) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (covered) {
+                top_speed_ = (std::max)(top_speed_, held);
+            }
+        }
+        if (bailing && !prev_bailing_) {
+            clean_ticks_ = 0;
+        }
+        prev_doing_ = now;
+        prev_bailing_ = bailing;
+        prev_pos_ = s.pos;
+    }
+
     void close() {
         if (!open_) {
             return;
@@ -172,11 +310,36 @@ private:
         write();
     }
 
+    std::int64_t doing_millis(Doing d) const { return ticks_to_millis(doing_ticks_[static_cast<int>(d)]); }
+    std::int64_t best_millis(Doing d) const { return ticks_to_millis(best_streak_[static_cast<int>(d)]); }
+
     void write() {
-        visit_.millis = (ticks_ * 1000 + kTicksPerSecond / 2) / kTicksPerSecond;
+        visit_.millis = ticks_to_millis(ticks_);
         visit_.counters["tricks"] = tricks_;
         visit_.counters["bails"] = bails_;
         visit_.counters[stats::kSessionKey] = static_cast<std::int64_t>(session_);
+        visit_.counters["air_ms"] = doing_millis(Doing::air);
+        visit_.counters["grind_ms"] = doing_millis(Doing::grind);
+        visit_.counters["manual_ms"] = doing_millis(Doing::manual);
+        visit_.counters["wall_ms"] = doing_millis(Doing::wall);
+        visit_.counters["lip_ms"] = doing_millis(Doing::lip);
+        visit_.counters["dist"] = static_cast<std::int64_t>(dist_);
+        visit_.counters["grind_dist"] = static_cast<std::int64_t>(grind_dist_);
+        visit_.records.clear();
+        const std::pair<const char*, std::int64_t> records[] = {
+            {"longest_grind_ms", best_millis(Doing::grind)},
+            {"longest_grind_dist", static_cast<std::int64_t>(best_grind_dist_)},
+            {"longest_manual_ms", best_millis(Doing::manual)},
+            {"longest_air_ms", best_millis(Doing::air)},
+            {"highest_air", static_cast<std::int64_t>(highest_air_)},
+            {"top_speed", static_cast<std::int64_t>(top_speed_)},
+            {"longest_clean_ms", ticks_to_millis(best_clean_)},
+        };
+        for (const auto& [key, value] : records) {
+            if (value > 0) {
+                visit_.records.push_back(stats::Record{key, value, std::string()});
+            }
+        }
         std::string error;
         if (stats::append(file_, visit_, &error)) {
             wrote_ = true;
@@ -208,6 +371,31 @@ private:
     std::uint32_t bailed_ = 0;
     std::int64_t tricks_ = 0;
     std::int64_t bails_ = 0;
+
+    // motion (S4)
+    struct SpeedAt {
+        std::uint32_t time = 0;
+        double speed = 0.0;
+    };
+    std::array<std::int64_t, static_cast<int>(Doing::count)> doing_ticks_{};
+    std::array<std::int64_t, static_cast<int>(Doing::count)> best_streak_{};
+    double dist_ = 0.0;
+    double grind_dist_ = 0.0;
+    Doing prev_doing_ = Doing::none;
+    bool prev_bailing_ = false;
+    std::array<std::int32_t, 3> prev_pos_{};
+    Doing streak_ = Doing::none;
+    std::int64_t streak_ticks_ = 0;
+    double streak_grind_ = 0.0;
+    double best_grind_dist_ = 0.0;
+    std::int32_t takeoff_y_ = 0;
+    double highest_air_ = 0.0;
+    std::array<SpeedAt, 256> speed_ring_{};   // a quarter second at up to 1,000 polls a second
+    std::size_t speed_next_ = 0;
+    std::size_t speeds_ = 0;
+    double top_speed_ = 0.0;
+    std::int64_t clean_ticks_ = 0;
+    std::int64_t best_clean_ = 0;
 };
 
 }  // namespace opentony::kitdll::statscol

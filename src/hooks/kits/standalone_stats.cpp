@@ -43,6 +43,11 @@ constexpr std::uint32_t kCheats = 0x0056a374;          // 17 entries of 4 bytes
 constexpr std::uint32_t kSkaterCharacter = 0x2cc0;
 constexpr std::uint32_t kSkaterLanded = 0x172;
 constexpr std::uint32_t kSkaterBailed = 0x174;
+constexpr std::uint32_t kSkaterPosition = 0x08;      // three dwords, Q12 world units, y down
+constexpr std::uint32_t kSkaterVelocity = 0x4c;      // three dwords, Q12 units per 30 Hz frame
+constexpr std::uint32_t kSkaterManual = 0x2dd4;      // 1 manual, 2 nose manual
+constexpr std::uint32_t kSkaterBailing = 0x2f64;     // not 0 from a bail until the skater is up
+constexpr std::uint32_t kSkaterState = 0x30b8;       // the physics state (the plan's S1 table)
 constexpr std::uint32_t kSkaterReach = 0x3300;         // the skater object is read up to here
 
 bool g_checked = false;
@@ -114,6 +119,13 @@ void stats_each_poll() {
         s.skater = static_cast<std::int32_t>(retail<std::uint32_t>(s.player + kSkaterCharacter));
         s.landed = retail<std::uint16_t>(s.player + kSkaterLanded);
         s.bailed = retail<std::uint16_t>(s.player + kSkaterBailed);
+        s.state = retail<std::uint32_t>(s.player + kSkaterState);
+        s.manual = retail<std::uint32_t>(s.player + kSkaterManual);
+        s.bailing = retail<std::uint32_t>(s.player + kSkaterBailing);
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            s.pos[k] = retail<std::int32_t>(s.player + kSkaterPosition + 4 * k);
+            s.vel[k] = retail<std::int32_t>(s.player + kSkaterVelocity + 4 * k);
+        }
     }
     g_collector->poll(s, std::time(nullptr));
 }

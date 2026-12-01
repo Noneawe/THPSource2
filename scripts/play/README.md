@@ -112,3 +112,9 @@ they are tracked now.
 | Script | Does |
 |---|---|
 | `s3/scenario.py RATE NAME TICKS EVENTS` | `s1/scenario.py` with the collector on and no probe: `OT_STATS_FILE` = `build/s3/NAME_RATE.tsv`, the run's output `build/s3/NAME_RATE.txt`. Events as S1's (`ev1.txt`: the first action must not be at tick 0, it moves through the menus); the run ends at the scenario's delivery cap, so its visit is a prefix of the script. The 32-bit DLL runs it: `tony hooks build` first. `m12/replay_play.py` with `XTR_OT_STATS_FILE='Z:\...\x.tsv'` replays a player's run with the collector on |
+
+## Stats S4: motion (plan `stats.md`)
+
+| Script | Does |
+|---|---|
+| `s4/probe_times.py PROBE_LOG` | the air, grind, manual, wall and lip times (and the longest of each) of the first level loop in an S1 probe log (`build/m12/replay/s1single/output.txt`), by S4's rules from the probe's change lines: compare with the collector's `visit` line for the same replay |

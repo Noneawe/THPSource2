@@ -38,6 +38,8 @@ struct Rig {
     std::uint32_t acc = 0;
     sc::Sample s;
     std::time_t wall = kStart + 30;
+    double pos[3] = {0.0, 0.0, 0.0};   // world units (written to the sample as Q12)
+    double ups[3] = {0.0, 0.0, 0.0};   // the skater's velocity in units a second
 
     explicit Rig(const std::string& name)
         : file(fs::temp_directory_path() / ("ot_stats_collector_" + name + ".tsv")),
@@ -54,6 +56,7 @@ struct Rig {
     void poll() { collector.poll(s, wall); }
     // `ticks` of game time at `rate` polls a second, in play (the clock runs, the status is 0)
     // (the clock is whole ticks: at 120 polls a second it steps 0, 1, 0, 1 ...)
+    // the skater moves at `ups` a frame of 1/rate s (a frame moves the skater even when the whole-tick clock does not step, as at 120 fps)
     void play(std::uint32_t ticks, int rate = 30) {
         const std::uint32_t target = time + ticks;
         while (time < target) {
@@ -61,8 +64,23 @@ struct Rig {
             time += acc / static_cast<std::uint32_t>(rate);
             acc %= static_cast<std::uint32_t>(rate);
             s.game_time = time;
+            for (int k = 0; k < 3; ++k) {
+                pos[k] += ups[k] / rate;
+                s.pos[k] = static_cast<std::int32_t>(pos[k] * 4096.0);
+                s.vel[k] = static_cast<std::int32_t>(ups[k] / 30.0 * 4096.0);
+            }
             poll();
         }
+    }
+    void doing(std::uint32_t state, std::uint32_t manual = 0, std::uint32_t bailing = 0) {
+        s.state = state;
+        s.manual = manual;
+        s.bailing = bailing;
+    }
+    void moving(double x, double y, double z) {
+        ups[0] = x;
+        ups[1] = y;
+        ups[2] = z;
     }
     void to_shell() {
         s.loop_exit = 7;
@@ -437,6 +455,204 @@ void test_a_file_with_a_hand_edit() {
     CHECK(f.visits.size() == 2 && f.bad_lines == 0);
 }
 
+std::int64_t record(const st::Visit& v, const std::string& key) {
+    for (const st::Record& r : v.records) {
+        if (r.key == key) {
+            return r.value;
+        }
+    }
+    return 0;
+}
+
+// A ride: 2 s rolling at 2,000 units/s, a 3 s grind at 1,500 (and dropping at 300), 0.5 s in the air off the rail, 1 s of a manual, 2 s on a wall, 1 s on a lip,
+// back to the ground. Each step goes to what the skater was doing at its first poll, so a part is within one poll of its length.
+st::Visit ride(const std::string& name, int rate) {
+    Rig r(name);
+    r.level_start();
+    r.doing(0);
+    r.moving(2000, 0, 0);
+    r.play(120, rate);
+    r.doing(4);
+    r.moving(0, 300, 1500);
+    r.play(180, rate);
+    r.doing(1);
+    r.moving(1000, 0, 0);
+    r.play(30, rate);
+    r.doing(0, 2);
+    r.moving(1000, 0, 0);
+    r.play(60, rate);
+    r.doing(5);
+    r.play(120, rate);
+    r.doing(8);
+    r.moving(0, 0, 0);
+    r.play(60, rate);
+    r.doing(7);
+    r.play(60, rate);
+    r.to_shell();
+    const st::File f = r.read();
+    CHECK(f.visits.size() == 1);
+    return f.visits.empty() ? st::Visit{} : f.visits.at(0);
+}
+
+void test_motion_parts_of_a_ride() {
+    const st::Visit v = ride("ride", 30);
+    const std::int64_t poll = 34;   // a poll at 30 a second, in milliseconds
+    CHECK(v.millis == 10500);
+    CHECK(near(v.counter("grind_ms"), 3000, poll));
+    CHECK(near(v.counter("air_ms"), 500, poll));
+    CHECK(near(v.counter("manual_ms"), 1000, poll));
+    CHECK(near(v.counter("wall_ms"), 2000, poll));
+    CHECK(near(v.counter("lip_ms"), 1000, poll));
+    // flat distance: 4,000 rolling, 4,500 along the rail, 500 in the air, 1,000 of manual, 2,000 on the wall; a rail's length has its drop in it as well
+    CHECK(near(v.counter("dist"), 4000 + 4500 + 500 + 1000 + 2000, 80));
+    CHECK(near(v.counter("grind_dist"), 4589, 80));   // 3 s at sqrt(1500^2 + 300^2) = 1,530 units/s
+    CHECK(near(record(v, "longest_grind_ms"), 3000, poll));
+    CHECK(near(record(v, "longest_grind_dist"), 4589, 80));
+    CHECK(near(record(v, "longest_manual_ms"), 1000, poll));
+    CHECK(near(record(v, "longest_air_ms"), 500, poll));
+    CHECK(near(record(v, "top_speed"), 2000, 1));
+    CHECK(record(v, "longest_clean_ms") == 10500);   // no bail: the whole visit
+    CHECK(record(v, "highest_air") == 0);            // the air went sideways
+}
+
+void test_motion_at_every_rate() {
+    const st::Visit a = ride("ride30", 30), b = ride("ride60", 60), c = ride("ride120", 120);
+    for (const char* key : {"grind_ms", "air_ms", "manual_ms", "wall_ms", "lip_ms"}) {
+        CHECK(near(a.counter(key), b.counter(key), 34) && near(a.counter(key), c.counter(key), 34));
+    }
+    for (const char* key : {"dist", "grind_dist"}) {
+        CHECK(near(a.counter(key), b.counter(key), 80) && near(a.counter(key), c.counter(key), 80));
+    }
+    for (const char* key : {"longest_grind_ms", "longest_manual_ms", "longest_air_ms"}) {
+        CHECK(near(record(a, key), record(b, key), 34) && near(record(a, key), record(c, key), 34));
+    }
+    CHECK(near(record(b, "top_speed"), 2000, 1) && near(record(c, "top_speed"), 2000, 1));
+}
+
+void test_a_gap_between_two_rails() {   // a grind, a hop through the air, a longer grind: two streaks, one total
+    Rig r("rails");
+    r.level_start();
+    r.s.landed = 1;   // under 5 s: a trick keeps the visit
+    r.moving(1500, 0, 0);
+    r.doing(4);
+    r.play(60);
+    r.doing(1);
+    r.play(18);
+    r.doing(4);
+    r.play(120);
+    r.doing(0);
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(near(v.counter("grind_ms"), 3000, 34));
+    CHECK(near(record(v, "longest_grind_ms"), 2000, 34));
+    CHECK(near(record(v, "longest_grind_dist"), 3000, 60));
+}
+
+void test_a_teleport_is_no_distance() {
+    Rig r("teleport");
+    r.level_start();
+    r.s.landed = 1;   // under 5 s: a trick keeps the visit
+    r.moving(1000, 0, 0);
+    r.play(120);
+    r.pos[0] += 100000;   // put back at the start point
+    r.play(120);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(near(v.counter("dist"), 4000, 60));
+}
+
+void test_a_spike_is_no_top_speed() {   // one poll of a collision's velocity, and a burst too short to hold
+    Rig r("spike");
+    r.level_start();
+    r.moving(1000, 0, 0);
+    r.play(120);
+    r.moving(9000, 0, 0);
+    r.play(2);
+    r.moving(1000, 0, 0);
+    r.play(120);
+    r.moving(3000, 0, 0);
+    r.play(10);   // a sixth of a second
+    r.moving(1000, 0, 0);
+    r.play(60);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(near(record(v, "top_speed"), 1000, 1));
+}
+
+void test_the_highest_air() {   // up 700 units from the lip and back down below it (y points down)
+    Rig r("vert");
+    r.level_start();
+    r.s.landed = 1;   // under 5 s: a trick keeps the visit
+    r.moving(0, 0, 1000);
+    r.play(60);
+    r.doing(2);
+    r.moving(0, -1400, 0);
+    r.play(30);
+    r.moving(0, 1400, 0);
+    r.play(36);
+    r.doing(0);
+    r.moving(0, 0, 1000);
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(near(record(v, "highest_air"), 700, 25));
+    CHECK(near(record(v, "longest_air_ms"), 1100, 34));
+}
+
+void test_a_bail_is_not_air_and_breaks_the_clean_run() {
+    Rig r("bail");
+    r.level_start();
+    r.moving(1000, 0, 0);
+    r.play(600);   // 10 s clean
+    r.doing(1, 0, 1);
+    r.moving(5000, -2000, 0);   // thrown
+    r.play(60);
+    r.doing(0, 0, 1);   // on the ground, getting up
+    r.moving(0, 0, 0);
+    r.play(60);
+    r.doing(0);
+    r.moving(1000, 0, 0);
+    r.play(300);   // 5 s clean
+    r.doing(1, 0, 1);
+    r.play(30);
+    r.doing(0);
+    r.play(120);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(v.counter("air_ms") == 0);
+    CHECK(near(v.counter("dist"), 10000 + 5000 + 2000, 80));   // the bails' throws are not skated
+    CHECK(near(record(v, "longest_clean_ms"), 10000, 34));
+    CHECK(near(record(v, "top_speed"), 1000, 1));
+}
+
+void test_a_pause_does_not_break_a_grind() {
+    Rig r("pausegrind");
+    r.level_start();
+    r.s.landed = 1;   // under 5 s: a trick keeps the visit
+    r.moving(1500, 0, 0);
+    r.doing(4);
+    r.play(90);
+    r.pause(600);
+    r.play(90);
+    r.doing(0);
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(near(record(v, "longest_grind_ms"), 3000, 70));   // the pause adds nothing; the step on each side of it is lost
+    CHECK(near(v.counter("grind_ms"), 3000, 70));
+}
+
+void test_a_checkpoint_has_the_motion_so_far() {
+    Rig r("motioncheck");
+    r.level_start();
+    r.moving(1000, 0, 0);
+    r.doing(4);
+    r.play(60 * 61);
+    const st::File f = r.read();   // the checkpoint at 60 s: the grind so far
+    CHECK(f.visits.size() == 1 && near(record(f.visits.at(0), "longest_grind_ms"), 60000, 34) && near(f.visits.at(0).counter("grind_dist"), 60000, 60));
+}
+
 }  // namespace
 
 int main() {
@@ -458,6 +674,15 @@ int main() {
     test_a_step_that_is_a_stall();
     test_a_write_error_logs_once();
     test_a_file_with_a_hand_edit();
+    test_motion_parts_of_a_ride();
+    test_motion_at_every_rate();
+    test_a_gap_between_two_rails();
+    test_a_teleport_is_no_distance();
+    test_a_spike_is_no_top_speed();
+    test_the_highest_air();
+    test_a_bail_is_not_air_and_breaks_the_clean_run();
+    test_a_pause_does_not_break_a_grind();
+    test_a_checkpoint_has_the_motion_so_far();
     if (g_failures == 0) {
         std::printf("stats collector: all checks passed\n");
     }

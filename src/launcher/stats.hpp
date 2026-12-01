@@ -491,9 +491,16 @@ inline std::string duration_text(std::int64_t millis) {
     return std::to_string(seconds) + " s";
 }
 
-// The game's units to a distance: 291 units a metre (the plan's S4 decides the unit the tab keeps), "1,234 m" below 10 km, "12.3 km" above
+// The game's units to a distance: 291 units a metre (an estimate from the game's gravity, the plan's S1), "12.3 m" below 100 m, "1,234 m" below 10 km, "12.3 km" above
 inline std::string distance_text(std::int64_t units) {
-    const std::int64_t metres = std::max<std::int64_t>(units, 0) / 291;
+    const std::int64_t decimetres = std::max<std::int64_t>(units, 0) * 10 / 291;
+    if (decimetres == 0) {
+        return "0 m";
+    }
+    if (decimetres < 1000) {
+        return std::to_string(decimetres / 10) + "." + std::to_string(decimetres % 10) + " m";
+    }
+    const std::int64_t metres = decimetres / 10;
     if (metres < 10000) {
         return opentony::scores::thousands(metres) + " m";
     }
@@ -501,13 +508,32 @@ inline std::string distance_text(std::int64_t units) {
     return opentony::scores::thousands(tenths / 10) + "." + std::to_string(tenths % 10) + " km";
 }
 
+// A speed in the game's units a second as km/h, at 291 units a metre: "26 km/h"
+inline std::string speed_text(std::int64_t units_per_second) {
+    const std::int64_t kmh = (std::max<std::int64_t>(units_per_second, 0) * 36 + 291 * 5) / (291 * 10);
+    return std::to_string(kmh) + " km/h";
+}
+
+// A short time to a tenth of a second ("3.4 s"), a long one as duration_text
+inline std::string moment_text(std::int64_t millis) {
+    if (millis < 0) {
+        millis = 0;
+    }
+    if (millis >= 60000) {
+        return duration_text(millis);
+    }
+    const std::int64_t tenths = (millis + 50) / 100;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " s";
+}
+
 // A counter or record key as the tab words it: the ones the collector writes get a name, any other (a later milestone's) is shown by its key
 inline std::string key_label(const std::string& key) {
     static const std::pair<const char*, const char*> kNames[] = {
-        {"tricks", "Tricks landed"}, {"bails", "Bails"}, {"dist", "Distance"}, {"grind_dist", "Distance ground"}, {"air_s", "Time in the air"},
-        {"grind_s", "Time grinding"}, {"manual_s", "Time in manuals"}, {"wall_s", "Time riding walls"}, {"lip_s", "Time on lips"},
-        {"top_speed", "Top speed"}, {"highest_air", "Highest air"}, {"longest_air_s", "Longest air"}, {"longest_grind_s", "Longest grind"},
-        {"longest_manual_s", "Longest manual"}, {"longest_clean_s", "Longest without a bail"}, {"longest_line", "Biggest combo"},
+        {"tricks", "Tricks landed"}, {"bails", "Bails"}, {"dist", "Distance"}, {"grind_dist", "Distance ground"}, {"air_ms", "Time in the air"},
+        {"grind_ms", "Time grinding"}, {"manual_ms", "Time in manuals"}, {"wall_ms", "Time riding walls"}, {"lip_ms", "Time on lips"},
+        {"top_speed", "Top speed"}, {"highest_air", "Highest air"}, {"longest_air_ms", "Longest air"}, {"longest_grind_ms", "Longest grind"},
+        {"longest_grind_dist", "Longest grind (distance)"}, {"longest_manual_ms", "Longest manual"}, {"longest_clean_ms", "Longest without a bail"},
+        {"longest_line", "Biggest combo"},
     };
     for (const auto& [k, name] : kNames) {
         if (key == k) {
@@ -523,13 +549,24 @@ struct Row {
     std::string value;
 };
 
-// How a counter's number reads: the `_s` ones are seconds, `dist` ones the game's units, the rest counts with thousands separators
+// How a counter's or a record's number reads: `_ms` ones are milliseconds (a total as "1 h 2 min", a moment as "3.4 s"), `_s` seconds, distances (`dist`,
+// `grind_dist`, `longest_grind_dist`, `highest_air`) the game's units, `top_speed` units a second, the rest counts with thousands separators
 inline std::string counter_text(const std::string& key, std::int64_t value) {
-    if (key.size() > 2 && key.compare(key.size() - 2, 2, "_s") == 0) {
+    const auto ends = [&key](const char* tail) {
+        const std::size_t n = std::char_traits<char>::length(tail);
+        return key.size() > n && key.compare(key.size() - n, n, tail) == 0;
+    };
+    if (ends("_ms")) {
+        return key.rfind("longest_", 0) == 0 ? moment_text(value) : duration_text(value);
+    }
+    if (ends("_s")) {
         return duration_text(value * 1000);
     }
-    if (key == "dist" || key == "grind_dist") {
+    if (key == "dist" || ends("_dist") || key == "highest_air") {
         return distance_text(value);
+    }
+    if (key == "top_speed") {
+        return speed_text(value);
     }
     return opentony::scores::thousands(value);
 }
@@ -542,7 +579,7 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits) {
     rows.push_back({"Visits to levels", opentony::scores::thousands(t.visits)});
     rows.push_back({"Sessions played", opentony::scores::thousands(static_cast<std::int64_t>(sessions(visits).size()))});
     rows.push_back({"Days played", opentony::scores::thousands(static_cast<std::int64_t>(visits_per_day(visits).size()))});
-    static const char* const kFirst[] = {"tricks", "bails", "dist", "grind_dist", "air_s", "grind_s", "manual_s", "wall_s", "lip_s"};
+    static const char* const kFirst[] = {"tricks", "bails", "dist", "grind_dist", "air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms"};
     std::set<std::string> done;
     for (const char* key : kFirst) {
         const auto found = t.counters.find(key);
