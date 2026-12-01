@@ -863,7 +863,7 @@ def write_build_info(build_dir: Path) -> Path:
     build.txt; the release ships it in Build/). Only the commit and a count: no path, no name."""
 
     def git(*arguments: str) -> str:
-        done = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True)
+        done = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True, check=False)
         return done.stdout.strip() if done.returncode == 0 else ""
 
     commit = git("rev-parse", "HEAD") or "unknown"
@@ -872,7 +872,7 @@ def write_build_info(build_dir: Path) -> Path:
     lines = [
         f"commit {commit}" + (f" with {len(changed)} changed files" if changed else ""),
         f"subject {subject}",
-        f"built {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        f"built {datetime.datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S')}",
     ]
     path = build_dir / "build_info.txt"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\r\n")
