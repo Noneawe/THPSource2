@@ -51,7 +51,7 @@ HotkeyBinding default_hotkey(Hotkey which) {
         binding.key = 0x1b;   // ]
         break;
     case Hotkey::Weather:
-        binding.key = 0x2b;   // \ (beside ] on most keyboards)
+        binding.key = 0x35;   // /
         break;
     }
     return binding;
@@ -467,7 +467,6 @@ Settings read_settings(const IniFile& ini) {
         s.quick_skater = 0;
     }
     s.quick_look = std::clamp(ini.get_int(kGame, "QuickLook", d.quick_look), 0, skater_style_count(s.quick_skater) - 1);
-    s.max_stats = ini.get_bool(kGame, "MaxStats", d.max_stats);
     s.shuffle_level = ini.get_bool(kGame, "ShuffleLevel", d.shuffle_level);
     s.shuffle_skater = ini.get_bool(kGame, "ShuffleSkater", d.shuffle_skater);
     s.shuffle_time_of_day = ini.get_bool(kAtmosphere, "ShuffleTimeOfDay", d.shuffle_time_of_day);
@@ -597,7 +596,6 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kGame, "QuickLevel", s.quick_level);
     ini.set_int(kGame, "QuickSkater", s.quick_skater);
     ini.set_int(kGame, "QuickLook", s.quick_look);
-    ini.set_bool(kGame, "MaxStats", s.max_stats);
     ini.set_bool(kGame, "ShuffleLevel", s.shuffle_level);
     ini.set_bool(kGame, "ShuffleSkater", s.shuffle_skater);
     ini.set_bool(kAtmosphere, "ShuffleTimeOfDay", s.shuffle_time_of_day);
@@ -731,7 +729,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     static constexpr const char* kQuickModes[] = {"", "single", "speedrun", "competition"};
     env.emplace_back("OT_QUICK_MODE", s.quick_start && s.quick_mode >= 1 && s.quick_mode <= 3 ? kQuickModes[s.quick_mode] : "");
     env.emplace_back("OT_QUICK_LOOK", s.quick_start ?std::to_string(s.quick_look) : "");
-    env.emplace_back("OT_MAX_STATS", s.quick_start && s.max_stats ? "1" : "");
+    env.emplace_back("OT_MAX_STATS", s.quick_start ? "1" : "");   // a Quick Start always has every stat at 10
     // the Experimental dropdowns (docs/LAUNCHER.md, "Atmosphere"): a quick start only, and nothing at all for the level's own time and a clear sky, so that launch is today's
     {
         std::string atmosphere;

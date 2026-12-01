@@ -231,7 +231,7 @@ void load_hotkeys() {
     g_hotkeys[kHotScreenshot].key = 0x42;   // F8
     g_hotkeys[kHotHourBack].key = 0x1a;     // [
     g_hotkeys[kHotHourForward].key = 0x1b;  // ]
-    g_hotkeys[kHotWeather].key = 0x2b;      // backslash
+    g_hotkeys[kHotWeather].key = 0x35;      // /
     for (int id = 0; id < kHotCount; ++id) {
         const char* text = std::getenv((std::string("OT_HOTKEY_") + kHotkeyNames[id]).c_str());
         if (text == nullptr) {

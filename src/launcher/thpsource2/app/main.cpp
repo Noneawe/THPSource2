@@ -2698,20 +2698,12 @@ private:
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s", "Distances and speeds in metres and km/h, or in feet, miles and mph.");
             }
-            ImGui::SameLine();
-            const float open_width = ImGui::CalcTextSize("Open Saves folder").x + style.FramePadding.x * 2.0f;
             const std::string skipped = stat_file.bad_lines > 0 ? std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
-            const float skipped_width = skipped.empty() ? 0.0f : ImGui::CalcTextSize(skipped.c_str()).x + style.ItemSpacing.x;
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - open_width - skipped_width));
             if (!skipped.empty()) {
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - ImGui::CalcTextSize(skipped.c_str()).x));
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(kNote, "%s", skipped.c_str());
-                ImGui::SameLine();
-            }
-            if (button("Open Saves folder", "The stats are kept in Saves\\stats.tsv, a plain text file that opens in a spreadsheet or a text editor. Delete it to start again.")) {
-                std::error_code ec;
-                fs::create_directories(where.saves(), ec);
-                open_in_explorer(where.saves());
             }
         }
         ImGui::Spacing();
@@ -2780,10 +2772,6 @@ private:
             }
             ImGui::EndTable();
         }
-        ImGui::Spacing();
-        ImGui::TextColored(kDim, "%s", life.marked_visits > 0 ? (std::to_string(life.marked_visits) + (life.marked_visits == 1 ? " visit was" : " visits were") +
-                                                                " played with a cheat on: they count in the totals and set no records.").c_str()
-                                                              : "A visit played with a cheat on counts in the totals and sets no records.");
     }
 
     // The Quick Start page on one of its tabs
@@ -3186,7 +3174,6 @@ private:
             ImGui::SetNextItemWidth(narrow);
             combo("##style", settings.quick_look, kLooks, static_cast<std::size_t>(styles));
         }
-        check_row("Max stats", "Every stat at 10.", settings.max_stats);
         trick_set_row();
         // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; PLAY, Career and the rest never get it
         section("Experimental");
@@ -3733,7 +3720,6 @@ private:
         fresh.quick_level = settings.quick_level;
         fresh.quick_skater = settings.quick_skater;
         fresh.quick_look = settings.quick_look;
-        fresh.max_stats = settings.max_stats;
         fresh.time_of_day = settings.time_of_day;
         fresh.weather = settings.weather;
         fresh.weather_intensity = settings.weather_intensity;

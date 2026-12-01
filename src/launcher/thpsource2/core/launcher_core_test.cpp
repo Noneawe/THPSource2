@@ -503,7 +503,7 @@ void test_settings() {
         CHECK(hotkey_env(enhanced, "OT_HOTKEY_SCREENSHOT") == "66,0,0,0" && hotkey_env(enhanced, "OT_HOTKEY_RETRY") == "63,0,0,0");
         CHECK(hotkey_env(enhanced, "OT_HOTKEY_QUIT") == "0,0,384,1000" && hotkey_env(enhanced, "OT_HOTKEY_FULLSCREEN") == "28,2,0,0");
         CHECK(hotkey_env(enhanced, "OT_HOTKEY_HOUR_BACK") == "26,0,0,0" && hotkey_env(enhanced, "OT_HOTKEY_HOUR_FORWARD") == "27,0,0,0");   // [ and ]
-        CHECK(hotkey_env(enhanced, "OT_HOTKEY_WEATHER") == "43,0,0,0");   // backslash
+        CHECK(hotkey_env(enhanced, "OT_HOTKEY_WEATHER") == "53,0,0,0");   // slash
         CHECK(hotkey_env(enhanced, "OT_PAUSE_ON_FOCUS_LOSS") == "1");   // on for a new file
         CHECK(hotkey_pad_name(384) == "L3 + R3" && hotkey_pad_name(80) == "Back + Start" && hotkey_pad_name(0) == "None" && hotkey_pad_name((1u << 15) | (1u << 16)) == "LT + RT");
         Settings keys = enhanced;
@@ -715,7 +715,6 @@ void test_settings() {
         preset.msaa = 4;
         preset.fog_distance = 900;   // shown as Off: still Enhanced
         CHECK(preset_of(preset) == 0);
-        game.max_stats = true;
         CHECK(launch_environment(game, "")[0].first == "OT_WINDOW_MODE");
         for (const auto& [key, text] : launch_environment(game, "")) {
             if (key == "OT_MAX_STATS") {

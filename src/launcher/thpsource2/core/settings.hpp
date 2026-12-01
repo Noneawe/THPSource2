@@ -121,7 +121,6 @@ struct Settings {
     int quick_level = 12;          // the game's level numbers: 0 Hangar .. 12 Warehouse
     int quick_skater = 0;          // the game's skater rows 0..19
     int quick_look = 0;            // the skater's style: 0 A, 1 B, 2 C, 3 D (a skater without it keeps the style it has)
-    bool max_stats = false;        // quick start only: every skater's stats at 10
     // the Quick Start page's Shuffle boxes: each Quick Start button picks again (shuffle_quick_start, on the launch's copy: the stored choice is kept); a restart in the game
     // keeps the run's picks (the launcher is not asked again)
     bool shuffle_level = false;       // any level (a Goals Speed Run: any of the levels with goals of their own, speed_run_level)
