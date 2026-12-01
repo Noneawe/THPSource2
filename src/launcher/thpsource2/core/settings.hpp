@@ -25,8 +25,8 @@ enum class MovementStick { None = -1, Left = 0, Right = 1 };   // PARTYMOD's con
 
 // A hotkey the host watches while the game runs ([Hotkeys] of THPSource2.ini; OT_HOTKEY_<NAME> = "key,mods,pad,hold", standalone_platform.cpp): a keyboard key and / or a
 // set of controller buttons held together (a combination), either of which fires it. Not the game's own bindings: these are not in [KEYBOARD] / [JOYPAD].
-enum class Hotkey { Screenshot = 0, Retry, Quit, Fullscreen };
-constexpr std::size_t kHotkeyCount = 4;
+enum class Hotkey { Screenshot = 0, Retry, Quit, Fullscreen, HourBack, HourForward };   // the hour's two: only in a Quick Start with a time of day (the atmosphere)
+constexpr std::size_t kHotkeyCount = 6;
 constexpr std::uint32_t kHotkeyCtrl = 1, kHotkeyAlt = 2, kHotkeyShift = 4;   // Binding::mods
 constexpr int kHotkeyPadBits = 17;   // the pad mask's bits: SDL's gamepad button numbers 0..14, then 15 the left trigger and 16 the right (OtHalGamepadButton and the standalone's triggers)
 struct HotkeyBinding {
@@ -133,7 +133,6 @@ struct Settings {
     bool show_fps = false;
     bool hide_hud = false;         // the in-level HUD is not drawn (screenshots and video)
     bool grind_meter = false;      // a balance bar is drawn while a skater grinds
-    bool stats = true;             // the game records the player's stats to Saves\stats.tsv (src/launcher/stats.hpp). [Game] Stats
     Theme theme = Theme::System;   // the launcher's own colours (System > Appearance): following the system (the default; dark when the system cannot say), dark or light. [Launcher] Theme
     std::string initials;          // score initials: exactly three of A to Z or a space, or empty (leave the game's own); every score entry starts from them
     // [Sound] (THPSource2): the game's own Options > Sound levels, 0..10 as it shows them; the game starts with these every launch, whatever it was left at
@@ -146,7 +145,8 @@ struct Settings {
     std::string music_folders_off;        // the packs switched off: folder names relative to Mods\Music ("." its own files), '|' between them
     bool music_now_playing = true;        // [Sound] MusicNowPlaying, a HUD setting: a new song's band and title come up at the bottom left, the game's own songs too (Enhanced)
     // [Hotkeys] (THPSource2): indexed by Hotkey. Screenshot F8; Retry F5; Quit to the launcher L3 + R3 held a second; Fullscreen Alt+Enter
-    std::array<HotkeyBinding, kHotkeyCount> hotkeys = {default_hotkey(Hotkey::Screenshot), default_hotkey(Hotkey::Retry), default_hotkey(Hotkey::Quit), default_hotkey(Hotkey::Fullscreen)};
+    std::array<HotkeyBinding, kHotkeyCount> hotkeys = {default_hotkey(Hotkey::Screenshot), default_hotkey(Hotkey::Retry), default_hotkey(Hotkey::Quit), default_hotkey(Hotkey::Fullscreen),
+                                                         default_hotkey(Hotkey::HourBack), default_hotkey(Hotkey::HourForward)};
     bool pause_on_focus_loss = true;    // [Hotkeys] PauseOnFocusLoss: the pause menu comes up when the window loses the focus (in a level)
 
     // [Launcher] (THPSource2)
@@ -241,7 +241,7 @@ bool frame_rate_judders(int frame_rate, int vsync, float refresh_hz);
 // scores_file: <install>\Saves\highscores.tsv (src/launcher/scores.hpp), where the game appends every finished run; empty records nothing
 // texture_pack_dir: <install>\Data\Upscaled when a set exists there (empty otherwise); OT_TEXTURE_PACK is it when "Upscaled textures" is on and usable
 // true_colour_dir: <install>\Data\TrueColour when its set exists (empty otherwise); named after the upscaled folder in OT_TEXTURE_PACK ('|' between) when "True colour" is usable
-// stats_file: <install>\Saves\stats.tsv (src/launcher/stats.hpp); OT_STATS_FILE is it while the "Stats" setting is on, else empty (the game then collects nothing)
+// stats_file: <install>\Saves\stats.tsv (src/launcher/stats.hpp); OT_STATS_FILE is always it (not a setting: the game always records; empty, no file given, it collects nothing)
 // lit_textures_file: <install>\Config\Atmosphere\lit_textures.txt (the player's `+<key>` / `-<key>` lines over the built-in list of lit textures); OT_LIT_TEXTURES is it for a quick start with an atmosphere
 std::vector<std::pair<std::string, std::string>> launch_environment(const Settings& settings, const std::string& screenshots_dir, int display_height = 0,
                                                                   const std::string& music_dir = "", const std::string& scores_file = "",

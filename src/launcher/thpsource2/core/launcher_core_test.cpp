@@ -427,6 +427,7 @@ void test_settings() {
         };
         CHECK(hotkey_env(enhanced, "OT_HOTKEY_SCREENSHOT") == "66,0,0,0" && hotkey_env(enhanced, "OT_HOTKEY_RETRY") == "63,0,0,0");
         CHECK(hotkey_env(enhanced, "OT_HOTKEY_QUIT") == "0,0,384,1000" && hotkey_env(enhanced, "OT_HOTKEY_FULLSCREEN") == "28,2,0,0");
+        CHECK(hotkey_env(enhanced, "OT_HOTKEY_HOUR_BACK") == "26,0,0,0" && hotkey_env(enhanced, "OT_HOTKEY_HOUR_FORWARD") == "27,0,0,0");   // [ and ]
         CHECK(hotkey_env(enhanced, "OT_PAUSE_ON_FOCUS_LOSS") == "1");   // on for a new file
         CHECK(hotkey_pad_name(384) == "L3 + R3" && hotkey_pad_name(80) == "Back + Start" && hotkey_pad_name(0) == "None" && hotkey_pad_name((1u << 15) | (1u << 16)) == "LT + RT");
         Settings keys = enhanced;
@@ -1258,7 +1259,7 @@ void test_stats(const fs::path& scratch) {
         CHECK(!st::last_session({}).any);
     }
 
-    // the setting and the variable: on by default, off leaves OT_STATS_FILE empty, no file given leaves it empty
+    // the variable: always the file (not a setting), no file given leaves it empty
     const auto value = [](const std::vector<std::pair<std::string, std::string>>& env, const char* name) {
         for (const auto& [key, text] : env) {
             if (key == name) {
@@ -1267,16 +1268,11 @@ void test_stats(const fs::path& scratch) {
         }
         return std::string("<absent>");
     };
-    CHECK(default_settings().stats);
     CHECK(value(launch_environment(default_settings(), "", 0, "", "", "", "", "", "C:\\Games\\THPS2\\Saves\\stats.tsv"), "OT_STATS_FILE") == "C:\\Games\\THPS2\\Saves\\stats.tsv");
     CHECK(value(launch_environment(default_settings(), ""), "OT_STATS_FILE").empty());
-    Settings off = default_settings();
-    off.stats = false;
-    CHECK(value(launch_environment(off, "", 0, "", "", "", "", "", "C:\\x\\stats.tsv"), "OT_STATS_FILE").empty());
     IniFile ini;
-    write_settings(ini, off);
-    CHECK(!read_settings(ini).stats && ini.get_bool("Game", "Stats", true) == false);
-    CHECK(read_settings(IniFile{}).stats);   // an old file has no key: on
+    write_settings(ini, default_settings());
+    CHECK(ini.get_string("Game", "Stats", "absent") == "absent");   // no key: recording is not a setting
     CHECK(opentony::layout::Layout{"C:/THPS2"}.stats() == fs::path("C:/THPS2") / "Saves" / "stats.tsv");
 }
 

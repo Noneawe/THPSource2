@@ -1216,7 +1216,8 @@ private:
             ImGui::SameLine();
             const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
             const float y = top + (size - height) * 0.5f;
-            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetCursorPosX(), right - px(180.0f) - px(12.0f) - width), y));
+            const float scores_room = view == View::Scores ? 0.0f : px(180.0f) + px(12.0f);   // left of High Scores; at the right edge on its page (that button hidden there)
+            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetCursorPosX(), right - scores_room - width), y));
             ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
             const bool stats_pressed = ImGui::Button("Stats", ImVec2(width, height));
             ImGui::PopFont();
@@ -2328,7 +2329,7 @@ private:
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        if (button("Reset hotkeys", "F8 screenshot, F5 retry, Alt+Enter fullscreen, L3 + R3 held for a second to quit. The keyboard and controller bindings are not changed.")) {
+        if (button("Reset hotkeys", "F8 screenshot, F5 retry, Alt+Enter fullscreen, L3 + R3 held for a second to quit, [ and ] the hour. The keyboard and controller bindings are not changed.")) {
             for (std::size_t h = 0; h < kHotkeyCount; ++h) {
                 settings.hotkeys[h] = default_hotkey(static_cast<Hotkey>(h));
             }
@@ -2657,15 +2658,12 @@ private:
         namespace st = opentony::stats;
         namespace sc = opentony::scores;
         ImGui::Spacing();
-        {   // the setting, and the file's folder, at the right of the row
+        {   // the file's folder, at the right of the row (recording is always on: not a setting)
             const ImGuiStyle& style = ImGui::GetStyle();
             const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-            ImGui::Checkbox("Record my stats", &settings.stats);
-            tooltip("The game appends one line a visit to Saves\\stats.tsv while this is on. Turning it off stops new lines; the file and what it has so far stay.");
             const float open_width = ImGui::CalcTextSize("Open Saves folder").x + style.FramePadding.x * 2.0f;
             const std::string skipped = stat_file.bad_lines > 0 ? std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
             const float skipped_width = skipped.empty() ? 0.0f : ImGui::CalcTextSize(skipped.c_str()).x + style.ItemSpacing.x;
-            ImGui::SameLine();
             ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - open_width - skipped_width));
             if (!skipped.empty()) {
                 ImGui::AlignTextToFramePadding();
@@ -2681,7 +2679,7 @@ private:
         ImGui::Spacing();
         const std::vector<st::Visit>& visits = stat_file.visits;
         if (visits.empty()) {
-            ImGui::TextColored(kDim, "%s", settings.stats ? "No stats yet: go skate." : "Stats recording is off, and there are no stats yet.");
+            ImGui::TextColored(kDim, "%s", "No stats yet: go skate.");
             return;
         }
         const st::Totals life = st::lifetime(visits);

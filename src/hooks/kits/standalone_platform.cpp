@@ -203,10 +203,12 @@ bool apply_script(OtHalInputState& state) {
 // ---- the hotkeys (the launcher's Hotkeys tab) ------------------------------------------------------------------------------------
 // OT_HOTKEY_<NAME>=<key>,<mods>,<pad>,<hold>: the key is a DirectInput code (0 none), mods a mask (1 Ctrl, 2 Alt, 4 Shift) that must also be down, pad a mask of
 // OtHalGamepadButton bits (bit 15 the left trigger, bit 16 the right; every one must be held, 0 none), hold the milliseconds the key or the pad buttons must stay down
-// (0 = on the press). Either the key or the pad fires it. An empty value is unbound; a name that is not set keeps its default (the screenshot's F8, the others none).
-// The host acts only here, between polls: nothing reads a word the game is using.
-enum Hotkey { kHotScreenshot, kHotRetry, kHotQuit, kHotFullscreen, kHotCount };
-constexpr const char* kHotkeyNames[kHotCount] = {"SCREENSHOT", "RETRY", "QUIT", "FULLSCREEN"};
+// (0 = on the press). Either the key or the pad fires it. An empty value is unbound; a name that is not set keeps its default (the screenshot's F8, the hour's [ and ],
+// the others none). The host acts only here, between polls: nothing reads a word the game is using. The hour's two (weather.md W2) act only with OT_ATMOSPHERE and
+// repeat while held (every 0.2 s after the first).
+enum Hotkey { kHotScreenshot, kHotRetry, kHotQuit, kHotFullscreen, kHotHourBack, kHotHourForward, kHotCount };
+constexpr const char* kHotkeyNames[kHotCount] = {"SCREENSHOT", "RETRY", "QUIT", "FULLSCREEN", "HOUR_BACK", "HOUR_FORWARD"};
+constexpr ULONGLONG kHourRepeatMs = 200;
 constexpr std::uint32_t kPadLeftTrigger = 1u << 15;
 constexpr std::uint32_t kPadRightTrigger = 1u << 16;
 
@@ -216,6 +218,7 @@ struct HotkeyBinding {
     std::uint32_t pad = 0;
     std::uint32_t hold = 0;
     ULONGLONG since = 0;      // when the binding became active (0 = not active)
+    ULONGLONG last = 0;       // when it last fired (the hour's repeat)
     bool fired = false;       // fired during this activation
     bool pending = false;     // the screenshot: waiting for the video to take it
 } g_hotkeys[kHotCount];
@@ -226,6 +229,8 @@ bool g_pause_on_focus_loss = false;
 void load_hotkeys() {
     g_hotkeys_loaded = true;
     g_hotkeys[kHotScreenshot].key = 0x42;   // F8
+    g_hotkeys[kHotHourBack].key = 0x1a;     // [
+    g_hotkeys[kHotHourForward].key = 0x1b;  // ]
     for (int id = 0; id < kHotCount; ++id) {
         const char* text = std::getenv((std::string("OT_HOTKEY_") + kHotkeyNames[id]).c_str());
         if (text == nullptr) {
@@ -295,6 +300,16 @@ void run_hotkey(int id) {
             std::fflush(stdout);
         }
         break;
+    case kHotHourBack:
+    case kHotHourForward: {
+        namespace atmo = opentony::runtime::atmosphere;
+        if (atmo::state().on) {
+            atmo::step_hour(id == kHotHourBack ? -0.5f : 0.5f);
+            std::printf("atmosphere: hour %.1f, %s\n", static_cast<double>(atmo::state().hour), atmo::weather_name(atmo::state().weather));
+            std::fflush(stdout);
+        }
+        break;
+    }
     default:
         break;
     }
@@ -318,36 +333,12 @@ void poll_hotkeys(const OtHalInputState& state) {
         if (binding.since == 0) {
             binding.since = now;
         }
-        if (!binding.fired && now - binding.since >= binding.hold) {
+        const bool repeat = binding.fired && (id == kHotHourBack || id == kHotHourForward) && now - binding.last >= kHourRepeatMs;
+        if ((!binding.fired && now - binding.since >= binding.hold) || repeat) {
             binding.fired = true;
+            binding.last = now;
             run_hotkey(id);
         }
-    }
-}
-
-// ---- the atmosphere's live keys (weather.md W2; only with OT_ATMOSPHERE) ----------------------------------------------------------
-// [ and ] step the hour back and forward by half an hour (held: every 0.2 s). The weather is the launcher's, fixed for the run. They call the setters the mod menu will, and print the new state.
-void atmosphere_keys(const OtHalInputState& state) {
-    namespace atmo = opentony::runtime::atmosphere;
-    if (!atmo::state().on || !state.focused) {
-        return;
-    }
-    constexpr std::uint8_t kLeftBracket = 0x1a, kRightBracket = 0x1b;
-    static ULONGLONG last[2] = {};
-    static bool down[2] = {};
-    const std::uint8_t keys[2] = {kLeftBracket, kRightBracket};
-    const ULONGLONG now = GetTickCount64();
-    for (int k = 0; k < 2; ++k) {
-        const bool pressed = (state.keys[keys[k]] & OT_HAL_KEY_DOWN) != 0;
-        const bool fire = pressed && (!down[k] || now - last[k] >= 200);
-        down[k] = pressed;
-        if (!fire) {
-            continue;
-        }
-        last[k] = now;
-        atmo::step_hour(k == 0 ? -0.5f : 0.5f);
-        std::printf("atmosphere: hour %.1f, %s\n", static_cast<double>(atmo::state().hour), atmo::weather_name(atmo::state().weather));
-        std::fflush(stdout);
     }
 }
 
@@ -475,7 +466,6 @@ void poll_devices() {
         std::memcpy(arena::host<void>(kKeyboard + 4), state.keys, OT_HAL_KEY_COUNT);
     }
     poll_hotkeys(state);
-    atmosphere_keys(state);
     music_each_poll();           // the song's name (standalone_music.cpp); nothing without OT_MUSIC_NOW_PLAYING
     options_each_poll();         // the player's options a save file or a menu may have put back (standalone_options.cpp); nothing without them
     scenario_after_keyboard();   // 10f: the scenario's pulsed keys are gone at the next poll, as DirectInput's real state replaces them

@@ -22,6 +22,8 @@ const std::array<HotkeyInfo, kHotkeyCount> kHotkeys = {{
     {"Retry", "Retry", "RETRY", "Restarts the current run. In a level only."},
     {"Quit to launcher", "Quit", "QUIT", "Closes the game and returns to the launcher."},
     {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Switches between windowed and fullscreen."},
+    {"Hour back", "HourBack", "HOUR_BACK", "Half an hour earlier (held: repeats). Only in a Quick Start with a time of day."},
+    {"Hour forward", "HourForward", "HOUR_FORWARD", "Half an hour later (held: repeats). Only in a Quick Start with a time of day."},
 }};
 
 HotkeyBinding default_hotkey(Hotkey which) {
@@ -40,6 +42,12 @@ HotkeyBinding default_hotkey(Hotkey which) {
     case Hotkey::Fullscreen:
         binding.key = 0x1c;   // Enter
         binding.mods = kHotkeyAlt;
+        break;
+    case Hotkey::HourBack:
+        binding.key = 0x1a;   // [
+        break;
+    case Hotkey::HourForward:
+        binding.key = 0x1b;   // ]
         break;
     }
     return binding;
@@ -426,7 +434,6 @@ Settings read_settings(const IniFile& ini) {
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
     s.hide_hud = ini.get_bool(kGame, "HideHUD", d.hide_hud);
     s.grind_meter = ini.get_bool(kGame, "GrindMeter", d.grind_meter);
-    s.stats = ini.get_bool(kGame, "Stats", d.stats);
     s.initials = normalize_initials(ini.get_string(kGame, "Initials", d.initials));
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {
         const std::string name = kHotkeys[k].ini_name;
@@ -547,7 +554,6 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
     ini.set_bool(kGame, "HideHUD", s.hide_hud);
     ini.set_bool(kGame, "GrindMeter", s.grind_meter);
-    ini.set_bool(kGame, "Stats", s.stats);
     const std::string initials = normalize_initials(s.initials);
     ini.set(kGame, "Initials", initials.empty() ? "" : "\"" + initials + "\"");   // quoted: the file's reader trims a trailing space
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {
@@ -689,7 +695,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_INITIALS", normalize_initials(s.initials));
     env.emplace_back("OT_SCORES_FILE", scores_file);   // every finished career level and single session appended (standalone_scores.cpp); not a setting: always kept
     env.emplace_back("OT_SCORES_IN_GAME", !scores_file.empty() ? "1" : "");   // the game's own tables merged with the file's runs; not a setting: always, with the file
-    env.emplace_back("OT_STATS_FILE", s.stats ? stats_file : "");   // the collector (the Stats plan): unset, nothing is read and nothing written
+    env.emplace_back("OT_STATS_FILE", stats_file);   // the collector (the Stats plan); not a setting: always on. Unset, nothing is read and nothing written
     env.emplace_back("OT_SCREENSHOTS", screenshots_dir);   // always on: F8 always saves one
     // the hotkeys the game watches (standalone_platform.cpp), every one set so that an unbound one stays unbound; the pause on a lost focus (FrontScreens::update)
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {
