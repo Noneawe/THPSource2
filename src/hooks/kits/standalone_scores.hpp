@@ -22,6 +22,8 @@ struct SessionResult {
     bool cheat = false;         // a cheat was on at some poll of it
 };
 void scores_session(const SessionResult& result);
+// A visit's biggest combo, when the visit closes with no cheat on (standalone_stats.cpp, the collector's combo sink): a `combo` line, the remembered initials
+void scores_combo(int level, int skater, std::int64_t points, int tricks);
 bool scores_cheat_on();     // a cheat that keeps a run off the board is on now
 bool scores_recording();    // OT_SCORES_FILE is set: finished runs are written (false before the first poll)
 

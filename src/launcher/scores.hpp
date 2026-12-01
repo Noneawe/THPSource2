@@ -5,20 +5,22 @@
 // <install>\Saves\highscores.tsv, UTF-8, tab separated:
 //
 //   # THPSource2 scores v1
-//   date	mode	level	level_name	skater	skater_name	initials	score	time_ms	judged	medal
+//   date	mode	level	level_name	skater	skater_name	initials	score	time_ms	judged	medal	tricks
 //   2026-11-15 21:04:33	single	12	Warehouse	0	Tony Hawk	AFC	48210
 //   2026-11-20 18:02:10	speedrun	0	Hangar	0	Tony Hawk	AFC	912400	245320
 //   2026-11-20 18:20:41	competition	3	New York City	0	Tony Hawk	AFC	151230		1786	gold
+//   2026-12-01 20:11:05	combo	12	Warehouse	0	Tony Hawk	AFC	24560				7
 //
 // The second line names the columns, and a reader takes them by name, so a later version can add columns (a reader ignores the ones it does not know) or move
 // them. Lines starting with '#' are comments. A line that cannot be read is skipped and counted, never fatal: the file is the player's, plain text they may edit.
-// The game only ever appends to it; a file whose column line predates the last three columns gets the new column line again before the first run that has them.
+// The game only ever appends to it; a file whose column line predates the last four columns gets the new column line again before the first run that has them.
 //
 // The modes: career and single are a run's trick score. speedrun is a Goals Speed Run of every goal but the level's 100% one, speedrun_cash one of all ten (every
 // cash icon too; a board of its own): `time_ms` the game time from the run's start to its last goal (the pause and the menus not counted), `score` the trick score
 // at that moment (shown, never ranked). competition is a Competition Session's three heats: `judged` the judges' total
 // in tenths (the two best heats, as the standings add them), `medal` gold, silver, bronze or none, `score` the trick score of the better of the two heats that count
-// (shown on the competition board; a one-minute heat does not rank with the career and single runs).
+// (shown on the competition board; a one-minute heat does not rank with the career and single runs). combo is the biggest combo of one visit to a level (any
+// mode, free skate too; written when the visit ends, src/hooks/kits/stats_collector.hpp): `score` its points, `tricks` how many tricks it had.
 #pragma once
 
 #include <algorithm>
@@ -39,8 +41,9 @@ namespace opentony::scores {
 
 inline constexpr const char* kMagic = "# THPSource2 scores v1";
 inline constexpr const char* kFileName = "highscores.tsv";
-inline constexpr std::array<const char*, 11> kColumns = {"date", "mode", "level", "level_name", "skater", "skater_name", "initials", "score", "time_ms", "judged", "medal"};
-inline constexpr std::size_t kFirstSessionColumn = 8;   // time_ms: the columns from here on came with the speed run and the competition
+inline constexpr std::array<const char*, 12> kColumns = {"date",  "mode",    "level",  "level_name", "skater", "skater_name",
+                                                         "initials", "score", "time_ms", "judged",    "medal",  "tricks"};
+inline constexpr std::size_t kFirstSessionColumn = 8;   // time_ms: the columns from here on came with the speed run and the competition (tricks with the combo)
 inline constexpr int kLevelCount = 14;      // the game's 14 score tables: levels 0..12 and 13 for every park editor level
 inline constexpr int kCustomParkLevel = 13;
 
@@ -59,17 +62,20 @@ inline const char* skater_name(int skater) {
     return skater >= 0 && skater < static_cast<int>(kSkaterNames.size()) ? kSkaterNames[static_cast<std::size_t>(skater)] : "Unknown skater";
 }
 
-enum class Mode { Career, Single, SpeedRun, SpeedRunCash, Competition };
+enum class Mode { Career, Single, SpeedRun, SpeedRunCash, Competition, Combo };
 inline const char* mode_text(Mode mode) {
     switch (mode) {
     case Mode::Career: return "career";
     case Mode::SpeedRun: return "speedrun";
     case Mode::SpeedRunCash: return "speedrun_cash";
     case Mode::Competition: return "competition";
+    case Mode::Combo: return "combo";
     default: return "single";
     }
 }
 inline bool is_speed_run(Mode mode) { return mode == Mode::SpeedRun || mode == Mode::SpeedRunCash; }
+// a line with the columns after `score`: every mode but the career and single runs
+inline bool has_session_columns(Mode mode) { return is_speed_run(mode) || mode == Mode::Competition || mode == Mode::Combo; }
 
 struct Record {
     std::string date;          // local date and time, "2026-11-15 21:04:33"
@@ -83,6 +89,7 @@ struct Record {
     std::int64_t time_ms = -1; // a speed run's time; -1 none
     int judged = -1;           // a competition's judged total in tenths; -1 none
     std::string medal;         // a competition's medal: gold, silver, bronze, none
+    int tricks = -1;           // a combo's tricks; -1 none
     std::size_t order = 0;     // the line's place among the file's runs (0 first): the reader's, not written. Ties go to the earlier run
 };
 
@@ -174,16 +181,19 @@ inline std::string header_text() {
 inline std::string format_line(const Record& r) {
     std::string line = detail::clean(r.date) + "\t" + mode_text(r.mode) + "\t" + std::to_string(r.level) + "\t" + detail::clean(r.level_name) + "\t" +
                        std::to_string(r.skater) + "\t" + detail::clean(r.skater_name) + "\t" + detail::clean(r.initials) + "\t" + std::to_string(r.score);
-    if (is_speed_run(r.mode) || r.mode == Mode::Competition) {
+    if (has_session_columns(r.mode)) {
         line +="\t" + (r.time_ms >= 0 ? std::to_string(r.time_ms) : std::string()) + "\t" + (r.judged >= 0 ? std::to_string(r.judged) : std::string()) + "\t" +
                 detail::clean(r.medal);
+        if (r.mode == Mode::Combo) {
+            line += "\t" + (r.tricks >= 0 ? std::to_string(r.tricks) : std::string());
+        }
     }
     return line;
 }
 
 // Where each known column is in a line: -1 when the file does not have it. The file's column line sets it; before one, the order of kColumns.
 struct Columns {
-    std::array<int, kColumns.size()> at{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    std::array<int, kColumns.size()> at{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 
     bool has_session_columns() const {
         for (std::size_t k = kFirstSessionColumn; k < at.size(); ++k) {
@@ -241,6 +251,8 @@ inline std::optional<Record> parse_line(std::string_view line, const Columns& co
         r.mode = Mode::SpeedRunCash;
     } else if (*mode == "competition") {
         r.mode = Mode::Competition;
+    } else if (*mode == "combo") {
+        r.mode = Mode::Combo;
     } else {
         return std::nullopt;
     }
@@ -258,6 +270,10 @@ inline std::optional<Record> parse_line(std::string_view line, const Columns& co
         }
         r.judged = static_cast<int>(*judged);
         r.medal = std::string(field(10).value_or(""));
+    }
+    if (r.mode == Mode::Combo) {   // the trick count is shown, not ranked: a combo without one still reads
+        const auto tricks = field(11) ? detail::number(*field(11)) : std::nullopt;
+        r.tricks = tricks && *tricks >= 0 && *tricks < 100000 ? static_cast<int>(*tricks) : -1;
     }
     const auto level = field(2) ? detail::number(*field(2)) : std::nullopt;
     const auto score = field(7) ? detail::number(*field(7)) : std::nullopt;
@@ -342,8 +358,8 @@ inline bool append(const std::filesystem::path& path, const Record& record, std:
         if (!old.empty() && old.back() != '\n') {
             text = "\n";
         }
-        if (is_speed_run(record.mode) || record.mode == Mode::Competition) {
-            // the file's columns as a reader will take them at its end: a column line from before the session columns would hide this run's time or total
+        if (has_session_columns(record.mode)) {
+            // the file's columns as a reader will take them at its end: a column line from before the session columns would hide this run's time, total or tricks
             Columns columns;
             bool named = false;
             std::size_t start = 0;
@@ -390,14 +406,15 @@ inline bool append(const std::filesystem::path& path, const Record& record, std:
 }
 
 // The boards. The score board ranks career runs and single sessions by trick score; the speed run boards rank speed runs by time, the fastest first; the
-// competition board ranks competitions by the judges' total, then the trick score.
-enum class Board { Scores, SpeedRuns, SpeedRunsCash, Competitions };
+// competition board ranks competitions by the judges' total, then the trick score; the combo board ranks combos by their points.
+enum class Board { Scores, SpeedRuns, SpeedRunsCash, Competitions, Combos };
 
 inline bool on_board(const Record& r, Board board) {
     switch (board) {
     case Board::SpeedRuns: return r.mode == Mode::SpeedRun;
     case Board::SpeedRunsCash: return r.mode == Mode::SpeedRunCash;
     case Board::Competitions: return r.mode == Mode::Competition;
+    case Board::Combos: return r.mode == Mode::Combo;
     default: return on_score_board(r);
     }
 }
@@ -442,10 +459,10 @@ inline std::vector<Record> best_per_level(const std::vector<Record>& records, Bo
 }
 
 // The new high scores: the runs from `first_order` on (the session that just ended) that are now the best of their level on their board, Scores first, then
-// the speed runs, the 100% speed runs and the competitions. A run that only ties the best does not count (ties go to the earlier run).
+// the speed runs, the 100% speed runs, the competitions and the combos. A run that only ties the best does not count (ties go to the earlier run).
 inline std::vector<Record> new_bests(const std::vector<Record>& records, std::size_t first_order) {
     std::vector<Record> out;
-    for (const Board board : {Board::Scores, Board::SpeedRuns, Board::SpeedRunsCash, Board::Competitions}) {
+    for (const Board board : {Board::Scores, Board::SpeedRuns, Board::SpeedRunsCash, Board::Competitions, Board::Combos}) {
         for (const Record& top : best_per_level(records, board)) {
             if (top.order >= first_order) {
                 out.push_back(top);
@@ -461,6 +478,7 @@ inline Board board_of(const Record& r) {
     case Mode::SpeedRun: return Board::SpeedRuns;
     case Mode::SpeedRunCash: return Board::SpeedRunsCash;
     case Mode::Competition: return Board::Competitions;
+    case Mode::Combo: return Board::Combos;
     default: return Board::Scores;
     }
 }

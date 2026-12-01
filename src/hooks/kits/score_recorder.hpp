@@ -251,6 +251,9 @@ public:
         write(record);
     }
 
+    // a visit's biggest combo (stats_collector.hpp's combo sink; the cheat is its to judge): one line, beside any run held for its initials
+    void combo(const sc::Record& record) { write(record); }
+
     // the program ends
     void shutdown() {
         if (pending_) {
@@ -276,6 +279,8 @@ private:
                 what = sc::run_time(record.time_ms) + " (score " + what + ")";
             } else if (record.mode == sc::Mode::Competition) {
                 what = sc::judged_text(record.judged) + " " + (record.medal.empty() ? "none" : record.medal) + " (best heat " + what + ")";
+            } else if (record.mode == sc::Mode::Combo) {
+                what += " (" + std::to_string(record.tricks) + " tricks)";
             }
             log("scores: recorded " + std::string(sc::mode_text(record.mode)) + " " + record.level_name + " " + what + " '" + record.initials + "'");
             if (written_) {

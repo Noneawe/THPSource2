@@ -43,6 +43,9 @@
 //  - `best_combo`: the skater's best line of the level loop (+0x178 points, +0x176 tricks, +0x17c three 0x64-byte lines of the HUD's text, filled from the last),
 //    taken when the points change (the skater is rebuilt at a Retry: the visit has it by then); the text with the Perfect / Sloppy markup ("~Perfect!]") cut out;
 //  - `cash` (career only): the growth of the character's all-cash-earned word (career record 0x00568a6c + character x 0x104, +0x04).
+//
+// The combo board (docs/LAUNCHER.md, "Scores"): when a visit closes with a best combo and no cheat on at any of its polls, the combo sink (set_combo_sink) gets it
+// once: the score file's `combo` line. A checkpoint never calls it, so a visit gives one line however long it is.
 #pragma once
 
 #include "../../launcher/stats.hpp"
@@ -205,6 +208,8 @@ inline std::string local_date(std::time_t when) {
 class Collector {
 public:
     using Log = std::function<void(const std::string&)>;
+    // a visit's biggest combo, when the visit closes: its level, skater, points and tricks
+    using ComboSink = std::function<void(std::int32_t level, std::int32_t skater, std::int64_t points, std::uint32_t tricks)>;
 
     // `session` is the game start in unix time (the visits of one start share it)
     Collector(std::filesystem::path file, Log log, std::time_t session) : file_(std::move(file)), log_(std::move(log)), session_(session) {}
@@ -229,6 +234,8 @@ public:
 
     // The program ends: an open visit is written
     void shutdown() { close(); }
+
+    void set_combo_sink(ComboSink sink) { combo_sink_ = std::move(sink); }
 
     bool open() const { return open_; }
     std::int64_t visits_written() const { return written_; }
@@ -294,6 +301,7 @@ private:
         longest_line_text_.clear();
         combo_seen_ = s.best_combo;   // the skater is new at a level start (0); what is there now is not this visit's to claim
         best_combo_ = 0;
+        best_combo_tricks_ = 0;
         best_combo_text_.clear();
         cash_seen_ = s.cash;
         cash_ = 0;
@@ -436,6 +444,7 @@ private:
             combo_seen_ = s.best_combo;
             if (s.best_combo > best_combo_ && s.stack != nullptr) {
                 best_combo_ = s.best_combo;
+                best_combo_tricks_ = s.best_combo_tricks;
                 char text[kComboTextMax] = {};
                 s.stack->best_combo_text(text, sizeof text);
                 const std::string names = combo_text(text, sizeof text);
@@ -520,6 +529,9 @@ private:
             return;   // opened and left again: nothing to keep
         }
         write();
+        if (best_combo_ > 0 && !visit_.cheat && combo_sink_) {
+            combo_sink_(level_, skater_, best_combo_, best_combo_tricks_);
+        }
     }
 
     std::int64_t doing_millis(Doing d) const { return ticks_to_millis(doing_ticks_[static_cast<int>(d)]); }
@@ -651,7 +663,9 @@ private:
     std::string longest_line_text_;
     std::int32_t combo_seen_ = 0;
     std::int32_t best_combo_ = 0;
+    std::uint32_t best_combo_tricks_ = 0;
     std::string best_combo_text_;
+    ComboSink combo_sink_;
     std::uint32_t cash_seen_ = 0;
     std::int64_t cash_ = 0;
 };

@@ -1399,7 +1399,7 @@ void test_scores(const fs::path& scratch) {
         std::ifstream in(file, std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         CHECK(text.rfind(sc::header_text(), 0) == 0);
-        CHECK(text.find("# THPSource2 scores v1\ndate\tmode\tlevel\tlevel_name\tskater\tskater_name\tinitials\tscore\ttime_ms\tjudged\tmedal\n") == 0);
+        CHECK(text.find("# THPSource2 scores v1\ndate\tmode\tlevel\tlevel_name\tskater\tskater_name\tinitials\tscore\ttime_ms\tjudged\tmedal\ttricks\n") == 0);
         CHECK(std::count(text.begin(), text.end(), '\n') == 4);
     }
     // a bad line in the middle (the player's edit, with no line end) is skipped and counted, the next append starts a line of its own
@@ -1519,6 +1519,51 @@ void test_scores(const fs::path& scratch) {
         CHECK(scored.size() == 2 && scored[0].score == 48210);
         CHECK(sc::best(both.records, 3, sc::Board::Scores, 10).empty());
         CHECK(sc::recent(both.records, std::nullopt, 20).size() == 2 && sc::recent(both.records, sc::Board::SpeedRuns, 20).size() == 2);
+    }
+
+    // the combos: a visit's biggest (any mode), by points, the trick count shown; an old file's column line given the tricks column once
+    {
+        sc::Record combo = sc::make_record(sc::Mode::Combo, 12, 0, "AFC", 24560, 0);
+        combo.date = "2026-12-01 20:11:05";
+        combo.tricks = 7;
+        CHECK(sc::format_line(combo) == "2026-12-01 20:11:05\tcombo\t12\tWarehouse\t0\tTony Hawk\tAFC\t24560\t\t\t\t7");
+        const auto combo_back = sc::parse_line(sc::format_line(combo));
+        CHECK(combo_back && combo_back->mode == sc::Mode::Combo && combo_back->score == 24560 && combo_back->tricks == 7 && combo_back->time_ms == -1);
+        const auto no_count = sc::parse_line("2026-12-01 20:11:05\tcombo\t12\tWarehouse\t0\tTony Hawk\tAFC\t900");   // shown as "-", still a combo
+        CHECK(no_count && no_count->mode == sc::Mode::Combo && no_count->tricks == -1);
+        CHECK(sc::board_of(combo) == sc::Board::Combos && !sc::on_score_board(combo));
+
+        const fs::path old = scratch / "old_combo.tsv";
+        { std::ofstream(old, std::ios::binary) << "# THPSource2 scores v1\ndate\tmode\tlevel\tlevel_name\tskater\tskater_name\tinitials\tscore\ttime_ms\tjudged\tmedal\n"
+                                                  "2026-11-15 21:04:33\tsingle\t12\tWarehouse\t0\tTony Hawk\tAFC\t48210\n"; }
+        CHECK(sc::append(old, combo));
+        combo.score = 31000;
+        combo.tricks = 9;
+        CHECK(sc::append(old, combo));
+        combo.level = 0;
+        combo.level_name = "Hangar";
+        combo.score = 5000;
+        combo.tricks = 3;
+        CHECK(sc::append(old, combo));
+        std::ifstream in(old, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::size_t lines = 0;
+        for (std::size_t at = text.find("date\tmode"); at != std::string::npos; at = text.find("date\tmode", at + 1)) {
+            ++lines;
+        }
+        CHECK(lines == 2);   // the old column line, and the new one once
+        const sc::File file = sc::load(old);
+        CHECK(file.bad_lines == 0 && file.records.size() == 4);
+        const auto biggest = sc::best(file.records, 12, sc::Board::Combos, 10);
+        CHECK(biggest.size() == 2 && biggest[0].score == 31000 && biggest[0].tricks == 9 && biggest[1].score == 24560 && biggest[1].tricks == 7);
+        CHECK(sc::best(file.records, 12, sc::Board::Scores, 10).size() == 1);   // a combo is not a run's score
+        const auto per_level = sc::best_per_level(file.records, sc::Board::Combos);
+        CHECK(per_level.size() == 2 && per_level[0].level == 0 && per_level[1].score == 31000);
+        // the new bests of the session from the second combo on: Warehouse's 31,000 and Hangar's first
+        const auto fresh = sc::new_bests(file.records, 2);
+        CHECK(fresh.size() == 2 && fresh[0].mode == sc::Mode::Combo && fresh[0].level == 0 && fresh[1].score == 31000);
+        const sc::Placing second = sc::placing(file.records, file.records[1]);
+        CHECK(second.rank == 2 && second.of == 2);
     }
 
     // the launcher passes the file's place on, and an empty one records nothing

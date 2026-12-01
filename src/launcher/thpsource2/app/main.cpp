@@ -477,7 +477,7 @@ private:
     bool board_loaded = false;
     static constexpr int kAllLevels = -1;   // board_level: the best run of each level, best first
     static constexpr std::size_t kBoardRows = 20;
-    int board_kind = 0;   // 0 Scores, 1 Speed Runs, 2 Competitions
+    int board_kind = 0;   // 0 Scores, 1 Speed Runs, 2 Competitions, 3 Combos (board_index)
     bool board_cash = false;   // the speed runs shown: false every goal, true 100%
     int board_level = kAllLevels;
     std::size_t board_before_play = static_cast<std::size_t>(-1);
@@ -1248,7 +1248,7 @@ private:
             const bool pressed = ImGui::Button("High Scores", ImVec2(width, height));
             ImGui::PopFont();
             ImGui::PopStyleColor(4);
-            tooltip("Your best runs on each level: scores, speed runs and competitions.");
+            tooltip("Your best runs on each level: scores, speed runs, competitions and combos.");
             if (flashing) {
                 draw_score_flash(button_min, ImVec2(button_min.x + width, button_min.y + height));
             }
@@ -1679,6 +1679,10 @@ private:
         } else if (page == "scores") {   // --page scores, --page quickstart: the header buttons' pages
             page.clear();
             open_scores();
+        } else if (page == "combos") {   // --page combos: the High Scores page on its Combos board
+            page.clear();
+            board_kind = 3;
+            open_scores();
         } else if (page == "stats") {   // --page stats: the Stats page
             page.clear();
             open_stats();
@@ -1736,7 +1740,8 @@ private:
             ImGui::EndChild();
         };
         if (view == View::Scores) {   // the header's gold button opens the board: a page of its own, the footer is the settings' (Quick Start and PLAY stay)
-            page_title("High Scores", "Your best runs on each level: scores (career levels and single sessions), speed runs by time, competitions by the judges' total.");
+            page_title("High Scores", "Your best runs on each level: scores (career levels and single sessions), speed runs by time, competitions by the judges' total, "
+                                      "and the biggest combo of any visit, free skate too.");
             ImGui::BeginChild("##scorespage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
             scores_page();
             ImGui::EndChild();
@@ -2777,6 +2782,18 @@ private:
         view = View::Scores;
     }
 
+    // The page's board a run is on: board_kind's number
+    static int board_index(opentony::scores::Mode mode) {
+        namespace sc = opentony::scores;
+        return mode == sc::Mode::Combo ? 3 : mode == sc::Mode::Competition ? 2 : sc::is_speed_run(mode) ? 1 : 0;
+    }
+
+    // a run's number as its board shows it: the time, the judges' total, the points
+    static std::string run_value(const opentony::scores::Record& r) {
+        namespace sc = opentony::scores;
+        return r.mode == sc::Mode::Competition ? sc::judged_text(r.judged) : sc::is_speed_run(r.mode) ? sc::run_time(r.time_ms) : sc::thousands(r.score);
+    }
+
     // After the game returns (scores read): when the session set a new high score, the High Scores button flashes with a callout of the score (draw_score_flash); a click on
     // the button opens the board it is on. Otherwise nothing is shown.
     void note_banner() {
@@ -2789,23 +2806,22 @@ private:
                 return;
             }
             const sc::Record& last = session.back();
-            banner_kind = last.mode == sc::Mode::Competition ? 2 : sc::is_speed_run(last.mode) ? 1 : 0;
+            banner_kind = board_index(last.mode);
             banner_cash = last.mode == sc::Mode::SpeedRunCash;
             if (session.size() > 1) {
                 score_flash_text = std::to_string(session.size()) + " runs recorded";
             } else {
                 const sc::Placing where_it_stands = sc::placing(board.records, last);
-                std::string what = banner_kind == 2 ? "Competition" : banner_kind == 1 ? "Speed run" : "Run";
-                what += " recorded: " + (banner_kind == 2 ? sc::judged_text(last.judged) : banner_kind == 1 ? sc::run_time(last.time_ms) : sc::thousands(last.score)) + " on " +
-                        last.level_name + " (#" + std::to_string(where_it_stands.rank) + " of " + std::to_string(where_it_stands.of) + ")";
+                std::string what = banner_kind == 3 ? "Combo" : banner_kind == 2 ? "Competition" : banner_kind == 1 ? "Speed run" : "Run";
+                what += " recorded: " + run_value(last) + " on " + last.level_name + " (#" + std::to_string(where_it_stands.rank) + " of " + std::to_string(where_it_stands.of) + ")";
                 score_flash_text = what;
             }
             score_flash = true;
             score_flash_at = SDL_GetTicks();
             return;
         }
-        const sc::Record& first = fresh.front();   // the score board's first, then the speed runs', the competitions'
-        banner_kind = first.mode == sc::Mode::Competition ? 2 : sc::is_speed_run(first.mode) ? 1 : 0;
+        const sc::Record& first = fresh.front();   // the score board's first, then the speed runs', the competitions', the combos'
+        banner_kind = board_index(first.mode);
         banner_cash = first.mode == sc::Mode::SpeedRunCash;
         if (fresh.size() > 1) {
             score_flash_text = "New high scores on " + std::to_string(fresh.size()) + " levels";
@@ -2813,6 +2829,8 @@ private:
             score_flash_text = std::string(banner_cash ? "New 100% speed run record! " : "New speed run record! ") + sc::run_time(first.time_ms) + " on " + first.level_name;
         } else if (banner_kind == 2) {
             score_flash_text = "New competition best! " + sc::judged_text(first.judged) + " on " + first.level_name;
+        } else if (banner_kind == 3) {
+            score_flash_text = "New combo record! " + sc::thousands(first.score) + " on " + first.level_name;
         } else {
             score_flash_text = "New high score! " + sc::thousands(first.score) + " on " + first.level_name;
         }
@@ -2834,10 +2852,14 @@ private:
         namespace sc = opentony::scores;
         score_flash = false;   // the player is here: the flash has done its work
         ImGui::Spacing();
-        // the board: the score runs (career levels, single sessions), the speed runs (by time; every goal, or 100%), the competitions (by the judges' total)
-        static const char* const kBoards[] = {"Scores", "Speed Runs", "Competitions"};
-        segmented("##boards", board_kind, kBoards, 3);
-        const sc::Board kind = board_kind == 1 ? (board_cash ? sc::Board::SpeedRunsCash : sc::Board::SpeedRuns) : board_kind == 2 ? sc::Board::Competitions : sc::Board::Scores;
+        // the board: the score runs (career levels, single sessions), the speed runs (by time; every goal, or 100%), the competitions (by the judges' total), the
+        // combos (each visit's biggest, any mode)
+        static const char* const kBoards[] = {"Scores", "Speed Runs", "Competitions", "Combos"};
+        segmented("##boards", board_kind, kBoards, 4);
+        const sc::Board kind = board_kind == 1   ? (board_cash ? sc::Board::SpeedRunsCash : sc::Board::SpeedRuns)
+                               : board_kind == 2 ? sc::Board::Competitions
+                               : board_kind == 3 ? sc::Board::Combos
+                                                 : sc::Board::Scores;
         ImGui::Spacing();
         // the second row: the speed runs' two kinds (nothing to choose on the other boards), the level, and at the right the file's folder
         const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
@@ -2904,10 +2926,12 @@ private:
                 for (std::size_t k = 0; k < session.size() && k < kSessionRows; ++k) {
                     const sc::Record& r = session[session.size() - 1 - k];
                     const sc::Placing at = sc::placing(board.records, r);
-                    const bool speed_run = sc::is_speed_run(r.mode);
-                    const bool competition = r.mode == sc::Mode::Competition;
-                    const std::string value = competition ? sc::judged_text(r.judged) : speed_run ? sc::run_time(r.time_ms) : sc::thousands(r.score);
-                    const char* kind_text = competition ? "Competition" : r.mode == sc::Mode::SpeedRunCash ? "100% speed run" : speed_run ? "Speed run" : "Run";
+                    std::string value = run_value(r);
+                    if (r.mode == sc::Mode::Combo && r.tricks >= 0) {
+                        value += " (" + std::to_string(r.tricks) + (r.tricks == 1 ? " trick)" : " tricks)");
+                    }
+                    static const char* const kKinds[] = {"Run", "Speed run", "Competition", "Combo"};
+                    const char* kind_text = r.mode == sc::Mode::SpeedRunCash ? "100% speed run" : kKinds[board_index(r.mode)];
                     if (at.rank == 1) {
                         ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
                     }
@@ -2943,14 +2967,16 @@ private:
         const bool level_column = all;
         const bool competition = kind == sc::Board::Competitions;
         const bool speed = kind == sc::Board::SpeedRuns || kind == sc::Board::SpeedRunsCash;
+        const bool combos = kind == sc::Board::Combos;
         if (rows.empty()) {
             const char* empty = kind == sc::Board::Scores ? "No scores yet. Finish a single session or a career level to set one."
                                 : speed                   ? "No speed runs yet. Start a Goals Speed Run from the Quick Start page."
+                                : combos                  ? "No combos yet. Land one in any mode, free skate too: a visit's biggest is kept when you leave the level."
                                                           : "No competitions yet. Finish a career contest, or start a Competition from the Quick Start page.";
             ImGui::TextColored(kDim, "%s", none ? empty : "None on this level yet.");
         } else {
             const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
-            if (ImGui::BeginTable("##board", 5 + (ranked ? 1 : 0) + (level_column ? 1 : 0) + (competition ? 2 : 0), flags)) {
+            if (ImGui::BeginTable("##board", 5 + (ranked ? 1 : 0) + (level_column ? 1 : 0) + (competition ? 2 : 0) + (combos ? 1 : 0), flags)) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 if (ranked) {
                     ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, px(28.0f));
@@ -2963,9 +2989,12 @@ private:
                     ImGui::TableSetupColumn("Total", ImGuiTableColumnFlags_WidthFixed, px(64.0f));
                     ImGui::TableSetupColumn("Medal", ImGuiTableColumnFlags_WidthFixed, px(64.0f));
                 }
-                ImGui::TableSetupColumn(speed ? "Time" : competition ? "Best heat" : "Score", ImGuiTableColumnFlags_WidthFixed, px(90.0f));
+                ImGui::TableSetupColumn(speed ? "Time" : competition ? "Best heat" : combos ? "Combo" : "Score", ImGuiTableColumnFlags_WidthFixed, px(90.0f));
+                if (combos) {
+                    ImGui::TableSetupColumn("Tricks", ImGuiTableColumnFlags_WidthFixed, px(64.0f));
+                }
                 ImGui::TableSetupColumn("Skater", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-                ImGui::TableSetupColumn("Date", ImGuiTableColumnFlags_WidthFixed, px(140.0f));
+                ImGui::TableSetupColumn("Date", ImGuiTableColumnFlags_WidthFixed, px(160.0f));   // "2026-11-15 21:04:33" whole
                 ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, px(40.0f));
                 ImGui::TableHeadersRow();
                 int open_level = kAllLevels;
@@ -3012,6 +3041,12 @@ private:
                     const std::string score = speed ? sc::run_time(r.time_ms) : sc::thousands(r.score);
                     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetColumnWidth() - ImGui::CalcTextSize(score.c_str()).x);
                     ImGui::TextUnformatted(score.c_str());
+                    if (combos) {
+                        ImGui::TableNextColumn();
+                        const std::string tricks = r.tricks >= 0 ? std::to_string(r.tricks) : std::string("-");
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetColumnWidth() - ImGui::CalcTextSize(tricks.c_str()).x);
+                        ImGui::TextUnformatted(tricks.c_str());
+                    }
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(r.skater_name.c_str());
                     ImGui::TableNextColumn();

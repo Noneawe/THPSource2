@@ -3,6 +3,7 @@
 // Unset, nothing is installed and nothing is read.
 #include "standalone_stats.hpp"
 
+#include "standalone_scores.hpp"   // scores_combo: a visit's biggest combo goes on the score file's combo board
 #include "stats_collector.hpp"
 
 #include "guest_arena.hpp"
@@ -88,6 +89,9 @@ void install() {
         return;
     }
     g_collector = std::make_unique<statscol::Collector>(std::filesystem::path(file), log_line, std::time(nullptr));
+    g_collector->set_combo_sink([](std::int32_t level, std::int32_t skater, std::int64_t points, std::uint32_t tricks) {
+        scores_combo(level, skater, points, static_cast<int>(tricks));
+    });
     std::atexit([] { stats_shutdown(); });   // ExitProcess runs the DLL's exit list: a visit still open is written
     log_line("options: stats: " + std::string(reinterpret_cast<const char*>(std::filesystem::path(file).u8string().c_str())) + " (visits to a level are appended)");
 }

@@ -442,16 +442,18 @@ ends and never rewritten. The format, the writer and the reader are one header, 
 include it):
 
     # THPSource2 scores v1
-    date	mode	level	level_name	skater	skater_name	initials	score	time_ms	judged	medal
+    date	mode	level	level_name	skater	skater_name	initials	score	time_ms	judged	medal	tricks
     2026-11-15 21:04:33	single	12	Warehouse	0	Tony Hawk	AFC	48210
     2026-11-20 18:02:10	speedrun	0	Hangar	0	Tony Hawk	AFC	912400	245320
     2026-11-20 18:20:41	competition	3	New York City	0	Tony Hawk	AFC	151230		1786	gold
+    2026-12-01 20:11:05	combo	12	Warehouse	0	Tony Hawk	AFC	24560				7
 
-`date` is local time; `mode` is `career`, `single`, `speedrun` (a Goals Speed Run to every goal but the 100% one), `speedrun_cash` (one to 100%) or
-`competition`; `level` 0 to 12, 13 for a park editor level ("Custom park"); `skater` is the game's character number; `initials` keep their spaces. A speed run's
+`date` is local time; `mode` is `career`, `single`, `speedrun` (a Goals Speed Run to every goal but the 100% one), `speedrun_cash` (one to 100%),
+`competition` or `combo`; `level` 0 to 12, 13 for a park editor level ("Custom park"); `skater` is the game's character number; `initials` keep their spaces. A speed run's
 `time_ms` is its game time and its `score` the trick score when it ended; a competition's `judged` is the judges' total in tenths (178.6), `medal` gold, silver,
-bronze or none, and `score` its better counted heat. Career and single lines stop at `score`. The column line is read by name, so later versions can add columns
-(unknown ones are passed by); a file whose column line has not the last three gets the column line again before its first speed run or competition. A line that
+bronze or none, and `score` its better counted heat. A combo's `score` is the points of a visit's biggest combo and `tricks` how many tricks it had (a line
+without the count still reads, shown "-"). Career and single lines stop at `score`. The column line is read by name, so later versions can add columns
+(unknown ones are passed by); a file whose column line has not the last four gets the column line again before its first speed run, competition or combo. A line that
 cannot be read (another mode, a level or score that is not a number in range, too few columns, a speed run without its time, a competition without its total) is
 skipped and counted; `#` lines are comments. The file is the player's: they may edit or delete it. The memory card's scan of `*.SAV` passes it by.
 
@@ -463,6 +465,10 @@ session) in the level's table of eight: the timer running out, End Run, a quick 
 no play between is ignored (one run, one line). Free skate, contests (their judged result is a competition line instead), two players, the horse game and replays are never recorded here. `run.txt` says why a run was not.
 The quick start's speed runs and competitions, and the career's own competitions, are written by the kit itself when they finish (`Recorder::session`, with the
 remembered initials: there is no entry screen), and a speed run's own career run ends are not.
+**Combos** come from the stats collector (`stats_collector.hpp`, "Stats" below): when a visit to a level closes (the level left, a Retry, the program ending),
+its biggest combo (the skater's best line, `+0x178` points, `+0x176` tricks) is written as one `combo` line with the remembered initials (`Recorder::combo`, through
+`scores_combo` in `standalone_scores.cpp`), in any mode the collector counts (career, free skate, single session, the quick start's speed runs and competitions
+in those modes), unless a cheat was on at any poll of the visit. A checkpoint writes none, so one visit gives one line however long it is.
 
 **Initials.** A run that placed is held until the entry screen's accept (status `0x2e`, a second hook before the place `0x0052bf34` is reset), so the line has the
 letters the player chose. If the entry is left another way (the place reset without an accept, the next run ending, the program ending: the window closed, Quit,
@@ -478,9 +484,10 @@ saved now keeps the merged tables in its `.SAV` (loading it later matches them, 
 fewer runs do than against the game's random default names; those names stay below the player's runs until pushed out.
 
 **The High Scores page** (`app/main.cpp` `scores_page`, `View::Scores`; the header's gold "High Scores" button or `--page scores`) reads the file when it first opens and again when
-the game returns, and always opens on All. Three boards: Scores (career levels and single sessions together, by trick score; the mode is not shown), Speed Runs
+the game returns, and always opens on All. Four boards: Scores (career levels and single sessions together, by trick score; the mode is not shown), Speed Runs
 (by time, the fastest first; a second row chooses "All goals" or "100%", the two kept apart) and Competitions (by the judges' total, then the trick score; the
-medal and the best heat shown; career contests and quick starts together, each level judged by one set of rules). A speed run's open-ended score and a competition's one-minute heats are not on Scores. On each board the level list shows All
+medal and the best heat shown; career contests and quick starts together, each level judged by one set of rules). Combos (each visit's biggest combo, by points, with its trick count; a new best on a level flashes the button like the
+others: "New combo record! 24,560 on Warehouse"). A speed run's open-ended score, a competition's one-minute heats and a combo are not on Scores. On each board the level list shows All
 (the best run of each level, best first; clicking a row shows that level's table and sets the level list to it) or one level's best 20 (the 13 levels, and Custom
 park when the file has one), with a "Back to All" button beside the list. There is no list of recent runs. The runs of the session that just ended are marked "New". "Open Saves folder" opens `Saves\`; there is no delete: the
 file is plain text. The initials are a setting, on the Gameplay tab.
@@ -518,8 +525,8 @@ The launcher writes only what the game's reader accepts. That reader is `PadInpu
 
 - `ctest --test-dir build/native -R launcher_core` runs the core test (the trick catalog's checks with `build/assets/all-pkr/files/data/TRICKS.BIN`, or `OPENTONY_TRICKS_BIN`). Set `OPENTONY_THAWK2_EXE=<THawk2.exe>` and
   `OPENTONY_DISC_IMAGE=game/THPS2.img` to add the checks on the real exe and disc.
-- `THPSource2.exe [--size W,H] [--hover X,Y] --page display|graphics|audio|controls|gameplay|quickstart|speedrun|banner|session|scores|stats|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
-  picture and quits (`gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `stats` the Stats page).
+- `THPSource2.exe [--size W,H] [--hover X,Y] --page display|graphics|audio|controls|gameplay|quickstart|speedrun|banner|session|scores|combos|stats|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
+  picture and quits (`gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `combos` the High Scores page on its Combos board; `stats` the Stats page).
 - `THPSource2.exe --play` starts the game at once with the saved settings. It also works as a desktop shortcut that skips the
   launcher's page.
 

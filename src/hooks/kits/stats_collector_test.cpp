@@ -882,6 +882,56 @@ void test_a_retry_keeps_the_best_combo() {
           record_line(f.visits[1], "best_combo") == nullptr);
 }
 
+// The combo board's line: one call when a visit closes with a combo, the best of the visit, none for a checkpoint, a visit without a combo or one with a cheat
+void test_the_combo_sink() {
+    struct Combo {
+        std::int32_t level, skater;
+        std::int64_t points;
+        std::uint32_t tricks;
+    };
+    Rig r("combosink");
+    std::vector<Combo> got;
+    r.collector.set_combo_sink([&](std::int32_t level, std::int32_t skater, std::int64_t points, std::uint32_t tricks) { got.push_back({level, skater, points, tricks}); });
+    r.s.level = 12;
+    r.level_start();
+    r.play(30);
+    r.s.best_combo = 800;
+    r.s.best_combo_tricks = 2;
+    r.play(30);
+    r.s.best_combo = 2400;
+    r.s.best_combo_tricks = 5;
+    r.play(60 * 70);   // past a checkpoint: no call yet
+    CHECK(got.empty());
+    r.to_shell();
+    CHECK(got.size() == 1 && got[0].level == 12 && got[0].skater == 1 && got[0].points == 2400 && got[0].tricks == 5);
+    r.s.best_combo = 0;   // a new level loop: a new skater
+    r.s.best_combo_tricks = 0;
+    r.level_start();
+    r.play(60 * 6);   // no combo landed
+    r.to_shell();
+    CHECK(got.size() == 1);
+    r.level_start();
+    r.play(30);
+    r.s.cheat = true;
+    r.s.best_combo = 99999;
+    r.s.best_combo_tricks = 40;
+    r.play(30);
+    r.s.cheat = false;
+    r.play(60 * 6);
+    r.to_shell();
+    CHECK(got.size() == 1);   // a cheat at any poll of the visit
+    r.s.best_combo = 0;
+    r.s.best_combo_tricks = 0;
+    r.level_start();
+    r.play(30);
+    r.s.best_combo = 600;
+    r.s.best_combo_tricks = 3;
+    r.s.landed = 3;   // the tricks landed with it: a short visit is kept
+    r.play(30);
+    r.collector.shutdown();   // the program ends with the visit open
+    CHECK(got.size() == 2 && got[1].points == 600 && got[1].tricks == 3);
+}
+
 void test_career_cash() {
     Rig r("cash");
     r.s.mode = 1;
@@ -934,6 +984,7 @@ int main() {
     test_names_are_read_once();
     test_landings_and_the_best_combo();
     test_a_retry_keeps_the_best_combo();
+    test_the_combo_sink();
     test_career_cash();
     if (g_failures == 0) {
         std::printf("stats collector: all checks passed\n");
