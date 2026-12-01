@@ -476,7 +476,10 @@ and audio services and hands them over with `ot_standalone_set_platform(input, w
 `PCInput_Poll` and `ReadControllers` (one body) write the HAL's keyboard, mouse and gamepad where DirectInput would have (the key bytes at
 `0x006a43e4` only while the window has the focus, the joystick record at `0x006a42e8`), then run the game's own `PCInput_BuildActionMask`;
 `SDXKeyboard_KeyIsDown` is the 40-byte chord test, transcribed; `win32_GetCursorPos` answers the HAL's pointer scaled to the 640 x 480 display
-(the display centre until the pointer has been used, which is where it is in the retail sessions). `Game_FrameTick` pumps the window: closing it
+(the display centre until the pointer has been used, which is where it is in the retail sessions). The game's own arrow pointer is not drawn
+while a pad is the last device used: a pad button, or a stick or trigger pushed past half its travel, sets `HostOptions::pointer_hidden`
+(`pointer_follows_device`), the mouse moving or a mouse button going down clears it, and `MENUPC_DrawMouseCursor` skips only the draw (no
+pad in a scenario, so the gates see retail's pointer). `Game_FrameTick` pumps the window: closing it
 ends the program. The `Audio_*` functions of the sound front (`Audio_PlaySound` ... `Audio_ResumeLooping`, `Audio_FreeSoundBank`, and
 `Audio_Init` and `Audio_LoadSoundBank` at their retail addresses) are transcribed from the disassembly on the HAL's audio service; a slot's
 pointers in a session image belong to a heap this program does not have, so those slots are silent until the bank is loaded here. Switches:

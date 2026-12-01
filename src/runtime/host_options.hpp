@@ -45,6 +45,10 @@ struct HostOptions {
     // number, which names a disc track the playlist has replaced. The line still skips songs
     bool custom_soundtrack = false;
     bool hide_hud = false;        // the in-level HUD (Panel::display) is not drawn: its code still runs, only its draws are dropped (screenshots and video)
+    // The game's own pointer (the arrow NetGame::mouse_draw_cursor draws in the menus) is not drawn: a pad was the last device used. The host sets it on a pad button or a
+    // stick or trigger pushed, and clears it when the mouse moves or a mouse button goes down (standalone_platform.cpp). Only the draw is dropped: the pointer's position, its
+    // drag state and the menus' hit tests go on as retail's.
+    bool pointer_hidden = false;
     bool grind_meter = false;     // a horizontal balance bar is drawn while a skater grinds (CoreKit::display): the PlayStation game's, which the PC game's panel code has but never calls
     bool draws_muted = false;    // DrawKit::walk sets it while it takes a hidden packet: the packet is walked as usual (its state carries on) but DrawKit::emit draws nothing
     // The HUD's polygons are packets written to the polygon arena and drawn later, when the frame's ordering table is walked: the arena range Panel::display wrote with hide_hud

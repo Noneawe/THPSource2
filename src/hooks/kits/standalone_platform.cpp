@@ -77,6 +77,8 @@ bool g_mouse_seen = false;         // the pointer moved or a button was used: be
 std::int32_t g_mouse_x = kDisplayWidth / 2;
 std::int32_t g_mouse_y = kDisplayHeight / 2;
 bool g_left_down = false;
+std::uint32_t g_pad_held[OT_HAL_MAX_GAMEPADS] = {};   // each pad's buttons down, and bit 24 + axis for a stick or trigger pushed, at the last poll
+std::uint32_t g_mouse_buttons_held = 0;
 
 // ---- scripted input ------------------------------------------------------------------------------------------------------------
 struct ScriptEvent {
@@ -445,6 +447,40 @@ void window_to_display(std::int32_t x, std::int32_t y) {
     g_mouse_y = (std::min)((std::max)(static_cast<std::int32_t>(game_y), 0), d.height - 1);
 }
 
+// The game's own pointer is drawn only while the mouse is the device in use: a pad button pressed, or a stick or trigger pushed past the dead zone, hides it
+// (host_options().pointer_hidden, NetGame::mouse_draw_cursor); the mouse moving or one of its buttons going down shows it again. Only a change counts, so a pad that rests
+// with a button or a drifting stick held does not keep the pointer away from the mouse. A scripted run has no pad: the pointer is retail's.
+void pointer_follows_device(const OtHalInputState& state) {
+    constexpr std::int32_t kPushed = 16000;   // half a stick's or a trigger's travel
+    bool pad_used = false;
+    for (std::uint32_t i = 0; i < OT_HAL_MAX_GAMEPADS; ++i) {
+        const OtHalGamepadState& pad = state.pads[i];
+        std::uint32_t held = 0;
+        if (pad.connected != 0) {
+            held = pad.buttons & ((1u << OT_GAMEPAD_BUTTON_COUNT) - 1u);
+            for (std::uint32_t axis = 0; axis < OT_GAMEPAD_AXIS_COUNT; ++axis) {
+                const std::int32_t value = pad.axes[axis];
+                if (value > kPushed || value < -kPushed) {
+                    held |= 1u << (24 + axis);
+                }
+            }
+        }
+        if ((held & ~g_pad_held[i]) != 0) {
+            pad_used = true;
+        }
+        g_pad_held[i] = held;
+    }
+    const std::uint32_t pressed = state.mouse.buttons & ~g_mouse_buttons_held;
+    g_mouse_buttons_held = state.mouse.buttons;
+    const bool mouse_used = state.mouse.dx != 0 || state.mouse.dy != 0 || pressed != 0;
+    bool& hidden = opentony::runtime::host_options().pointer_hidden;
+    if (mouse_used) {
+        hidden = false;
+    } else if (pad_used) {
+        hidden = true;
+    }
+}
+
 void poll_devices() {
     if (!g_script_loaded) {
         load_script();
@@ -494,6 +530,7 @@ void poll_devices() {
             window_to_display(window_x, window_y);
         }
     }
+    pointer_follows_device(state);
     const bool left = (state.mouse.buttons & OT_MOUSE_LEFT) != 0;
     if (left != g_left_down) {
         g_left_down = left;
