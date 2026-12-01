@@ -6,6 +6,7 @@
 #include "retail_memory.hpp"
 #include "retail_services.hpp"
 #include "weather.hpp"
+#include "weather_sound.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -90,6 +91,9 @@ struct Output {
     std::uint32_t (*texture_for)(std::uint32_t surface) = nullptr;
 };
 void set_output(const Output& output);
+// W7: the weather's sound. The program's player (standalone_ambience.cpp) takes the mix once a scene while the atmosphere is on: in a level what to play, out of one (the
+// menus, a load) silence. Null (the default, and with the option off): nothing is worked out or called.
+void set_ambience(void (*ambience)(const weather_sound::Mix* mix));
 
 // What the program changes of the game's picture on its way to the video (the launcher's options, standalone_options.cpp). The default changes nothing: the draws are
 // retail's. None of it touches the game's memory.
@@ -210,6 +214,7 @@ private:
     void backdrop_pass();
     void sky_pass();
     void atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear);   // start_scene: the grade of this scene, handed to the video; the clear colour graded
+    void ambience_scene(int level, std::uint32_t view);   // W7: the weather's sound for this scene (level -1: not in a level)
     [[nodiscard]] bool psx_texture(std::uint32_t descriptor) const;   // Presentation::psx_colour and the texture record is not one of the PC port's bitmaps
 };
 

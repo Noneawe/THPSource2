@@ -273,6 +273,13 @@ void test_settings() {
         quick.wet_ground = 10;
         quick.weather_intensity = 5;
         quick.weather_wind = 0;
+        // W7: the weather's sound only when it is not the default
+        quick.weather_sound = 4;
+        quick.crickets = false;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0,sound=0.4,crickets=off");
+        quick.weather_sound = 10;
+        quick.crickets = true;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
         {   // the lit textures' overrides file (W4): handed over with an atmosphere, never without one
             const std::string lit = "C:\\Games\\THPS2\\Config\\Atmosphere\\lit_textures.txt";
             const auto with_lit = [&](const Settings& value) {

@@ -581,6 +581,14 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_options(opentony_weather_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_weather_test COMMAND opentony_weather_test)
 
+    add_executable(opentony_weather_sound_test
+        src/runtime/weather_sound_test.cpp
+    )
+    target_link_libraries(opentony_weather_sound_test PRIVATE opentony_runtime)
+    target_compile_features(opentony_weather_sound_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_weather_sound_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_weather_sound_test COMMAND opentony_weather_sound_test)
+
     add_executable(opentony_render_model_kit_trace_test
         src/runtime/render_model_kit_trace_test.cpp
     )

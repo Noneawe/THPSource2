@@ -113,6 +113,7 @@ add_library(opentony_standalone SHARED
     standalone_challenge.cpp                # the quick start's Goals Speed Run and Competition Session (docs/LAUNCHER.md, "Quick start")
     standalone_freelook.cpp                # the free look's switches (runtime/free_look.hpp)
     standalone_audio.cpp
+    standalone_ambience.cpp                 # W7 of the weather plan: the weather's sound (runtime/weather_sound.*) on the HAL
     standalone_host.cpp
     standalone_boot.cpp                     # 9: the cold boot
     standalone_static_init_generated.cpp    # 9: scripts/static_init_transcribe.py

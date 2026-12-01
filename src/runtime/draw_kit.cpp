@@ -140,6 +140,12 @@ bool oversized(const OtHalVertex* vertices, std::uint32_t count) {
 }  // namespace
 
 void set_output(const Output& output) { g_output = output; }
+
+namespace {
+void (*g_ambience)(const weather_sound::Mix* mix) = nullptr;
+constexpr std::uint32_t kEffectsLevel = 0x0055fb3c;   // Options > Sound's effects level, 0..12 (standalone_options.cpp kSfxLevel; OT_SFX_LEVEL sets it)
+}  // namespace
+void set_ambience(void (*ambience)(const weather_sound::Mix* mix)) { g_ambience = ambience; }
 void set_presentation(const Presentation& presentation) {
     g_presentation = presentation;
     set_view_polygon_screen(presentation.screen_width, presentation.hud_width);
@@ -201,10 +207,14 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     shadow_fade_ = 1.0f;
     const atmosphere::State& state = atmosphere::state();
     if (!state.on || g_output.atmosphere == nullptr || global_word(m_, kSkaterCamera) == 0) {
+        if (state.on) {
+            ambience_scene(-1, 0);
+        }
         return;
     }
     const std::uint32_t level_number = global_word(m_, kCurrentLevel);
     if (level_number > 12) {
+        ambience_scene(-1, 0);
         return;
     }
     // the fog's own scale: a pixel's distance as a part of the far plane, which fog_level works out from the reciprocal depth (far edge / (span x yon scale) / rhw)
@@ -297,6 +307,7 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         }
     }
     g_output.atmosphere(&scene.look);
+    ambience_scene(static_cast<int>(level_number), in_view ? view : 0);
     // W3: the sky and the shadow. The game's time runs while the pause menu is not up.
     if (global_word(m_, kPausedWord) == 0) {
         sky_seconds_ += framepacing::pacing().period_ticks / 60.0;
@@ -329,6 +340,37 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         backdrop_look_ = scene.look;
         backdrop_pending_ = scene.look.projection[0] > 0.0f;
     }
+}
+
+// W7: the weather's sound. How much open sky is around the camera comes from the cover map (a roof or a bridge above it: the rain is heard on it), from nine places within
+// 260 units of the camera, the middle counted twice; with no map for the level (overcast, a clear night) all is open. Read only.
+void DrawKit::ambience_scene(int level, std::uint32_t view) {
+    if (g_ambience == nullptr) {
+        return;
+    }
+    weather_sound::Mix mix{};
+    mix.audible = weather_sound::audible(atmosphere::state());
+    if (level >= 0) {
+        float open = 1.0f;
+        if (view != 0 && cover_.built() && cover_level_ == level) {
+            const float x = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4)));
+            const float y = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8)));
+            const float z = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)));
+            float covered = 0.0f;
+            float weight = 0.0f;
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const float w = dx == 0 && dz == 0 ? 2.0f : 1.0f;
+                    covered += cover_.covered(x + 260.0f * static_cast<float>(dx), y, z + 260.0f * static_cast<float>(dz), 64.0f) ? w : 0.0f;
+                    weight += w;
+                }
+            }
+            open = 1.0f - covered / weight;
+        }
+        mix = weather_sound::mix(atmosphere::state(), level, open, global_int(m_, kEffectsLevel));
+        mix.paused = global_word(m_, kPausedWord) != 0;
+    }
+    g_ambience(&mix);
 }
 
 // W3 follow-up: the sky behind the sky models, drawn right after the clear (before the sky models and everything else of the scene): a gradient by elevation from the clear colour

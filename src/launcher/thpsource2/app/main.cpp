@@ -3058,6 +3058,12 @@ private:
                 slider_row("Snow cover", "How much snow lies on the open ground: patches at first, more as the run goes on; never on steep faces, and the paint shows through a little. 0 is off.", settings.snow_cover, 0, 10);
             }
         }
+        if (settings.weather > 0 || settings.time_of_day > 0) {   // W7: the weather's sound (rain, wind, crickets), made by the program
+            slider_row("Weather sound", "Rain, rain on the roof when you are under one, and wind, under the game's own effects volume. 0 is off.", settings.weather_sound, 0, 10);
+            if (settings.weather == 0) {
+                check_row("Crickets at night", "A couple of crickets on a clear night in an outdoor level.", settings.crickets);
+            }
+        }
         note_if(true, "Experimental: the Quick Start buttons only.");
         section("Start");
         const bool blocked = tables && bindings_dirty() && !conflicts().empty();
@@ -3572,6 +3578,8 @@ private:
         fresh.weather_wind = settings.weather_wind;
         fresh.wet_ground = settings.wet_ground;
         fresh.snow_cover = settings.snow_cover;
+        fresh.weather_sound = settings.weather_sound;
+        fresh.crickets = settings.crickets;
         fresh.quick_trick_set = settings.quick_trick_set;
         fresh.speed_run_cash = settings.speed_run_cash;
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo
