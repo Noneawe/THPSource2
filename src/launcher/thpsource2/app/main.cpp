@@ -170,6 +170,9 @@ bool is_modifier_scancode(SDL_Scancode code) {
 }
 
 void apply_theme(bool light);
+// Console mode led by a controller: tooltips are not shown on hover but the focused item's is the hint bar's help line (App::tooltip)
+bool g_pad_help = false;
+std::string g_focused_tip;
 void style_ui(float scale);   // the sizes and the dark colours, at a scale (below)   // the colours of the dark or the light theme (below)
 
 class App {
@@ -225,6 +228,7 @@ public:
     // is written (autosave), so the launcher opens in the mode it was left in
     void set_console(bool on, bool remember = true) {
         console = on;
+        focus_home = on;
         if (!console_screenshot) {
             SDL_SetWindowFullscreen(window, on);
         }
@@ -232,6 +236,34 @@ public:
             settings.console_mode = on;
         }
         rescale();
+    }
+    // Which device the player is using: the controller (its buttons, a stick or trigger pushed well over) or the keyboard and mouse
+    void note_input(const SDL_Event& event) {
+        switch (event.type) {
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            pad_input = true;
+            if (SDL_Gamepad* pad = SDL_GetGamepadFromID(event.gbutton.which)) {
+                pad_type = SDL_GetGamepadType(pad);
+            }
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (event.gaxis.value > 16000 || event.gaxis.value < -16000) {
+                pad_input = true;
+            }
+            break;
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_WHEEL:
+            pad_input = false;
+            break;
+        case SDL_EVENT_MOUSE_MOTION:   // a nudge of the mouse is not taking it up
+            if (std::fabs(event.motion.xrel) + std::fabs(event.motion.yrel) > 3.0f) {
+                pad_input = false;
+            }
+            break;
+        default:
+            break;
+        }
     }
     bool opens_in_console() const { return settings.console_mode || settings.start_in_console; }
     // the window left full screen by other means (Windows' keys, a display change): back to the desktop's look, remembered
@@ -407,15 +439,31 @@ public:
         if (console) {
             rescale();   // the window's height may have changed (a screenshot's --size, a display change)
         }
+        g_pad_help = console && pad_input;
+        g_focused_tip.clear();
+        const bool hide_cursor = console && pad_input && !console_screenshot;   // the pointer hides while a controller is used, and comes back with the mouse
+        if (hide_cursor != cursor_hidden) {
+            cursor_hidden = hide_cursor;
+            hide_cursor ? SDL_HideCursor() : SDL_ShowCursor();
+        }
+        if (view != View::Home) {
+            initials_edit = -1;
+        }
+        pad_actions();
         if (play_requested && screen == Screen::Main && !task.running) {
             play_requested = false;
             start_play();
         }
         ImGuiIO& io = ImGui::GetIO();
-        if (capture.active && capture.pad) {
+        if ((capture.active && capture.pad) || initials_edit >= 0) {   // the initials' letters take the D-pad and the stick while one is being changed
             io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
         } else if (SDL_GetTicks() >= nav_back_at) {
             io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        }
+        if (initials_edit >= 0) {   // and the arrow keys
+            io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+        } else {
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         }
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -449,6 +497,45 @@ public:
 
     bool light() const { return theme_light; }
 
+    // The controller's shortcuts on the main screen (also in the desktop window: the launcher has controller support either way): B back to the home page (in
+    // Console mode, on the home page, the quit question), Y the High Scores, Start the settings (again: back), LB and RB the settings' tab or the High Scores'
+    // board, LT and RT the home page's level. Not while a binding is being taken, a list or a box is open, or a letter of the initials is being changed
+    void pad_actions() {
+        if (screen != Screen::Main || capture.active || initials_edit >= 0 || ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+            return;
+        }
+        const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key, false); };
+        if (pressed(ImGuiKey_GamepadFaceRight) || (console && view == View::Home && pressed(ImGuiKey_Escape))) {
+            if (view != View::Home) {
+                go_home();
+            } else if (console) {
+                quit_request = true;
+            }
+        }
+        if (pressed(ImGuiKey_GamepadFaceUp) && view != View::Scores) {
+            open_scores();
+        }
+        if (pressed(ImGuiKey_GamepadStart)) {
+            if (view == View::Settings) {
+                go_home();
+            } else {
+                view = View::Settings;
+            }
+        }
+        const int step = (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) ? 1 : 0) - (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) ? 1 : 0);
+        if (step != 0 && view == View::Settings) {
+            settings_tab_request = (settings_tab + step + 6) % 6;
+        } else if (step != 0 && view == View::Scores) {
+            board_kind = (board_kind + step + 4) % 4;
+            board_level = kAllLevels;
+        }
+        const int level_step = (ImGui::IsKeyPressed(ImGuiKey_GamepadR2) ? 1 : 0) - (ImGui::IsKeyPressed(ImGuiKey_GamepadL2) ? 1 : 0);
+        if (level_step != 0 && view == View::Home && !settings.shuffle_level) {
+            const int count = static_cast<int>(kLevelNames.size());
+            settings.quick_level = (settings.quick_level + level_step + count) % count;
+        }
+    }
+
     // Console mode's switch: F11 or Alt+Enter, or the controller's View (Back) button held a second; not while a binding is being taken or a box typed in
     void console_keys() {
         ImGuiIO& io = ImGui::GetIO();
@@ -480,6 +567,16 @@ private:
     enum class View { Home, Settings, Scores, Stats, Tricks };
     View view = View::Home;
     bool styled = false;          // rescale has made the style once
+    bool pad_input = false;       // the last input was the controller's (not a key or the mouse): the hint bar shows its buttons, Console mode hides the pointer
+    bool cursor_hidden = false;
+    SDL_GamepadType pad_type = SDL_GAMEPAD_TYPE_STANDARD;   // the last controller used: its buttons' labels (Xbox letters, PlayStation shapes, Nintendo letters)
+    int initials_edit = -1;       // Console mode's initials: the letter being changed (0..2), -1 none
+    int initials_edit_frame = -1; // the frame the change began (its own press does not end it)
+    int last_mode = -1;           // the way to start last used: -1 Career, 0..3 the quick starts (Console mode focuses it on the home page)
+    bool focus_home = false;      // focus last_mode's button at the next home page
+    int settings_tab = 0;         // the settings' tab shown, and one to show (the bumpers), once
+    int settings_tab_request = -1;
+    bool quit_request = false;    // open the "Quit THPSource2?" question (Console mode, B or Esc on the home page)
     bool back_hold_done = false;
     Uint64 back_down_at = 0;      // when the View button went down (0 up)  // the controller's View (Back) button held a second toggled Console mode: not again until it is let go
     bool speed_run_open = false;   // the Goals Speed Run was clicked: its two ways to start show under the buttons
@@ -930,6 +1027,7 @@ private:
         score_flash = false;
         speed_run_open = false;
         last_card = false;
+        last_mode = quick;
         Settings launch = settings;   // the quick start is for this launch only: it is neither saved nor set by PLAY
         launch.quick_start = quick >= 0;
         if (quick >= 0) {   // the Shuffle boxes pick again for every Quick Start button (a restart in the game keeps the run's picks: the launcher is not asked)
@@ -1023,6 +1121,7 @@ private:
             load_stats();    // and the Stats page's last session is this one
             note_banner();
             note_last_card(last_run);   // the home page's Last run card
+            focus_home = true;          // Console mode: the way it was started has the focus again, so A starts it again
             // the game's own Options menu may have changed the bindings in the settings file
             if (tables) {
                 binding_problems.clear();
@@ -1067,6 +1166,12 @@ private:
     // What the item just drawn does: a tooltip while the pointer is on it
     static void tooltip(const char* text) {
         if (text == nullptr || text[0] == '\0') {
+            return;
+        }
+        if (g_pad_help) {   // Console mode with a controller: the focused item's text goes to the hint bar
+            if (ImGui::IsItemFocused()) {
+                g_focused_tip = text;
+            }
             return;
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -1251,6 +1356,7 @@ private:
     // back to the home page (Quick Start) from any other page
     void go_home() {
         view = View::Home;
+        focus_home = true;
     }
 
     // A gear drawn in `ink` round `c` (the font has no glyph): a ring and eight teeth
@@ -1287,9 +1393,23 @@ private:
         total += show_scores ? gap + scores_w : 0.0f;
         total += show_cog ? gap + cog_w : 0.0f;
         total += gap + tv_w;
+        char clock[16] = "";
+        if (console) {   // the time at the left of the buttons, as a console's home screen has it
+            SDL_Time now = 0;
+            SDL_DateTime when{};
+            if (SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &when, true)) {
+                std::snprintf(clock, sizeof clock, "%02d:%02d", when.hour, when.minute);
+            }
+            total += ImGui::CalcTextSize(clock).x * 1.15f + gap * 2.0f;
+        }
         float x = std::max(ImGui::GetCursorPosX(), right - total);   // placed, not SameLine's: that is the version text's line
         const float y = top + (size - height) * 0.5f;
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
+        if (clock[0] != '\0') {
+            ImGui::SetCursorPos(ImVec2(x, y + (height - ImGui::GetFontSize()) * 0.5f));
+            ImGui::TextColored(kDim, "%s", clock);
+            x += ImGui::GetItemRectSize().x + gap * 2.0f;
+        }
         ImGui::SetCursorPos(ImVec2(x, y));
         ImGui::BeginDisabled();   // not made yet: greyed with a "Coming soon" tooltip
         ImGui::Button("Trophies", ImVec2(trophies_w, height));
@@ -1336,21 +1456,33 @@ private:
             x += scores_w + gap;
         }
         ImGui::PopFont();
-        {   // Console mode's switch
+        {   // Console mode's switch on the desktop; in Console mode the power menu (back to the desktop window, or quit: full screen has no close button)
             ImGui::SetCursorPos(ImVec2(x, y));
-            if (console) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.30f));
-            }
             const bool pressed = ImGui::Button("##console", ImVec2(tv_w, height));
-            if (console) {
-                ImGui::PopStyleColor();
-            }
             const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
-            draw_tv(ImGui::GetWindowDrawList(), ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f), height, ImGui::GetColorU32(ImGuiCol_Text), px(2.0f));
-            tooltip(console ? "Back to the desktop window (F11, Alt+Enter, or hold the controller's View button)."
-                            : "Console mode: full screen, sized for a TV and led by a controller (F11, Alt+Enter, or hold the controller's View button).");
-            if (pressed) {
-                set_console(!console);
+            const ImVec2 c((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+            if (console) {
+                draw_power(ImGui::GetWindowDrawList(), c, height, ImGui::GetColorU32(ImGuiCol_Text), px(2.2f));
+                tooltip("Desktop window, or quit.");
+                if (pressed) {
+                    ImGui::OpenPopup("##power");
+                }
+                ImGui::SetNextWindowPos(ImVec2(hi.x, hi.y + px(4.0f)), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+                if (ImGui::BeginPopup("##power")) {
+                    if (ImGui::Selectable("Desktop window", false, ImGuiSelectableFlags_None, ImVec2(px(220.0f), 0))) {
+                        set_console(false);
+                    }
+                    if (ImGui::Selectable("Quit THPSource2")) {
+                        quit = true;
+                    }
+                    ImGui::EndPopup();
+                }
+            } else {
+                draw_tv(ImGui::GetWindowDrawList(), c, height, ImGui::GetColorU32(ImGuiCol_Text), px(2.0f));
+                tooltip("Console mode: full screen, sized for a TV and led by a controller (F11, Alt+Enter, or hold the controller's View button).");
+                if (pressed) {
+                    set_console(true);
+                }
             }
             x += tv_w + gap;
         }
@@ -1868,8 +2000,13 @@ private:
         } else if (page == "quickstart" || page == "home") {   // --page quickstart: the home page (the launcher opens on it anyway)
             page.clear();
             go_home();
-        } else if (page == "console") {   // --page console: the home page in Console mode's sizes, in the window as it is (the screenshot mode of the tests)
-            page.clear();
+        } else if (page.rfind("console", 0) == 0) {   // --page console: the home page in Console mode's sizes, in the window as it is (the screenshot
+            // mode of the tests); consolepad as a controller (an Xbox one) was used last: its hints, no tooltips
+            // (consolepad:scores and the like: then that page, at the next frame)
+            pad_input = page.rfind("consolepad", 0) == 0;
+            pad_type = SDL_GAMEPAD_TYPE_XBOXONE;
+            const std::size_t colon = page.find(':');
+            page = colon == std::string::npos ? std::string() : page.substr(colon + 1);
             console_screenshot = true;
             set_console(true, false);
         } else if (page == "settings") {   // --page settings: the settings' first tab
@@ -1970,7 +2107,7 @@ private:
             return;
         }
         if (view == View::Home) {   // the Quick Start page: the launcher's main menu. Its footer is there only for a status to show
-            const bool footer_shown = !status.empty();
+            const bool footer_shown = !status.empty() || console;   // Console mode's hint bar is always there
             ImGui::BeginChild("##home", ImVec2(0, footer_shown ? -below : 0.0f), ImGuiChildFlags_None,
                               ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
             home_page();
@@ -1978,13 +2115,17 @@ private:
             if (footer_shown) {
                 footer_bar();
             }
+            quit_popup();
             return;
         }
         // the settings (the header's cog): the tabs, Escape back to the home page
         if (ImGui::BeginTabBar("##sections")) {
-            const auto tab = [this, &page_area](const char* name, const char* key, void (App::*draw)()) {
-                const ImGuiTabItemFlags flags = page == key ? ImGuiTabItemFlags_SetSelected : 0;
+            int index = 0;
+            const auto tab = [this, &page_area, &index](const char* name, const char* key, void (App::*draw)()) {
+                const int at = index++;
+                const ImGuiTabItemFlags flags = page == key || settings_tab_request == at ? ImGuiTabItemFlags_SetSelected : 0;
                 if (ImGui::BeginTabItem(name, nullptr, flags)) {
+                    settings_tab = at;
                     page_area("##page", draw);
                     ImGui::EndTabItem();
                 }
@@ -1996,6 +2137,7 @@ private:
             tab("Gameplay", "gameplay", &App::gameplay_tab);
             tab("System", "system", &App::system_tab);
             page.clear();
+            settings_tab_request = -1;
             ImGui::EndTabBar();
         }
         if (back_pressed()) {
@@ -2802,6 +2944,10 @@ private:
         {
             const char* tip = "Every high score entry starts with these three letters; a letter changed on the entry screen applies to that score only. Leave empty to "
                               "use the game's.";
+            if (console) {
+                arcade_initials(tip);
+                return;
+            }
             row("Initials", tip);
             char letters[4] = {0, 0, 0, 0};
             std::memcpy(letters, settings.initials.c_str(), (std::min)(settings.initials.size(), std::size_t{3}));
@@ -3491,6 +3637,15 @@ private:
         const float height = ImGui::GetFrameHeight() * (compact ? 1.95f : 2.3f);
         ImGui::Spacing();
         ImGui::BeginDisabled(task.running || blocked || !check.usable());
+        // Console mode: the way last started has the focus when the page comes back, so A starts it again
+        const bool focus = console && focus_home;
+        focus_home = false;
+        const auto focus_on = [&](int mode) {
+            if (focus && last_mode == mode) {
+                ImGui::SetKeyboardFocusHere();
+            }
+        };
+        focus_on(-1);
         if (mode_button("##career", running ? "Running" : "Career", "The game's own menus, with your save", {}, kAccent, kAccentHover, kAccentActive,
                         ImVec2(width, height * 1.12f), 1.5f)) {
             start_play();
@@ -3507,10 +3662,12 @@ private:
             ImGui::Spacing();
         }
         const ImVec2 size(width, height);
+        focus_on(0);
         if (mode_button("##free", "Free Skate", "No timer and no goals", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size)) {
             start_play(0);
         }
         tooltip("No timer and no goals: skate the level for as long as you like. Its best combo goes to High Scores (Combos).");
+        focus_on(1);
         if (mode_button("##single", "Single Session", "Two minutes for a high score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size)) {
             start_play(1);
         }
@@ -3526,6 +3683,7 @@ private:
             speed_best = (speed_best.empty() ? std::string() : speed_best + "   ") + "100% " + cash;
         }
         ImGui::BeginDisabled(!goals);
+        focus_on(2);
         if (mode_button("##speed", "Goals Speed Run", speed_run_open ? "Where does the clock stop?" : "Every goal, against the clock", speed_best,
                         speed_run_open ? kGoActive : kGo, kGoHover, kGoActive, size)) {
             speed_run_open = !speed_run_open;
@@ -3554,6 +3712,7 @@ private:
             tooltip("100%: every goal and every cash icon. Its own High Scores board (Speed Runs, 100%).");
             ImGui::PopStyleColor(4);
         }
+        focus_on(3);
         if (mode_button("##competition", "Competition", "Three judged one-minute heats", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size)) {
             start_play(3);
         }
@@ -4421,9 +4580,318 @@ private:
         ImGui::EndPopup();
     }
 
+    // ------------------------------------------------------------ Console mode's hint bar (docs/LAUNCHER.md, "Console mode")
+
+    // A hint's button: a controller's (as SDL names it) or a key's name
+    struct Hint {
+        int pad = -1;              // an SDL_GamepadButton, or 100 + n for the triggers (0 left, 1 right); -1 a key
+        const char* key = nullptr; // the key's name ("Enter"), when the last input was the keyboard or mouse
+        const char* what = "";
+    };
+
+    // One button drawn at `at` (its left, the line's middle `mid`), `d` high; returns its width
+    float draw_glyph(ImDrawList* draw, float at, float mid, float d, const Hint& hint) {
+        const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+        const ImU32 plate = ImGui::GetColorU32(ImGuiCol_FrameBgActive);
+        const auto label = [&](const char* text, float width) {   // a rounded plate with a short name on it
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            const float w = std::max(width, size.x + d * 0.6f);
+            draw->AddRectFilled(ImVec2(at, mid - d * 0.5f), ImVec2(at + w, mid + d * 0.5f), plate, d * 0.3f);
+            draw->AddText(ImVec2(at + (w - size.x) * 0.5f, mid - size.y * 0.5f), ink, text);
+            return w;
+        };
+        if (!pad_input || hint.pad < 0) {
+            return label(hint.key != nullptr ? hint.key : "?", d);
+        }
+        const bool ps = pad_type == SDL_GAMEPAD_TYPE_PS3 || pad_type == SDL_GAMEPAD_TYPE_PS4 || pad_type == SDL_GAMEPAD_TYPE_PS5;
+        const bool nintendo = pad_type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO || pad_type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT ||
+                              pad_type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT || pad_type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
+        if (hint.pad >= 100) {   // the triggers
+            const bool right = hint.pad == 101;
+            return label(ps ? (right ? "R2" : "L2") : nintendo ? (right ? "ZR" : "ZL") : (right ? "RT" : "LT"), d * 1.3f);
+        }
+        const auto button = static_cast<SDL_GamepadButton>(hint.pad);
+        switch (button) {
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return label(ps ? "L1" : nintendo ? "L" : "LB", d * 1.3f);
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return label(ps ? "R1" : nintendo ? "R" : "RB", d * 1.3f);
+        case SDL_GAMEPAD_BUTTON_START: {   // three lines (the menu button)
+            const float w = d * 1.3f;
+            draw->AddRectFilled(ImVec2(at, mid - d * 0.5f), ImVec2(at + w, mid + d * 0.5f), plate, d * 0.3f);
+            for (int k = -1; k <= 1; ++k) {
+                const float y = mid + static_cast<float>(k) * d * 0.17f;
+                draw->AddLine(ImVec2(at + w * 0.32f, y), ImVec2(at + w * 0.68f, y), ink, std::max(1.5f, d * 0.07f));
+            }
+            return w;
+        }
+        case SDL_GAMEPAD_BUTTON_BACK: {   // two small screens (the view button)
+            const float w = d * 1.3f, b = d * 0.16f, line = std::max(1.2f, d * 0.06f);
+            draw->AddRectFilled(ImVec2(at, mid - d * 0.5f), ImVec2(at + w, mid + d * 0.5f), plate, d * 0.3f);
+            draw->AddRect(ImVec2(at + w * 0.5f - b * 1.4f, mid - b * 1.2f), ImVec2(at + w * 0.5f + b * 0.6f, mid + b * 0.4f), ink, 1.0f, line);
+            draw->AddRect(ImVec2(at + w * 0.5f - b * 0.6f, mid - b * 0.4f), ImVec2(at + w * 0.5f + b * 1.4f, mid + b * 1.2f), ink, 1.0f, line);
+            return w;
+        }
+        default:
+            break;
+        }
+        // a face button: its label as the controller has it, in a round plate
+        const float r = d * 0.5f;
+        const ImVec2 c(at + r, mid);
+        const SDL_GamepadButtonLabel name = SDL_GetGamepadButtonLabelForType(pad_type, button);
+        const float line = std::max(1.5f, d * 0.08f), k = r * 0.42f;
+        switch (name) {
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS:
+            draw->AddCircleFilled(c, r, plate, 24);
+            draw->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), IM_COL32(124, 178, 232, 255), line);
+            draw->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), IM_COL32(124, 178, 232, 255), line);
+            break;
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE:
+            draw->AddCircleFilled(c, r, plate, 24);
+            draw->AddCircle(c, k * 1.05f, IM_COL32(255, 102, 102, 255), 20, line);
+            break;
+        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE:
+            draw->AddCircleFilled(c, r, plate, 24);
+            draw->AddRect(ImVec2(c.x - k * 0.9f, c.y - k * 0.9f), ImVec2(c.x + k * 0.9f, c.y + k * 0.9f), IM_COL32(255, 105, 248, 255), 0.0f, line);
+            break;
+        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:
+            draw->AddCircleFilled(c, r, plate, 24);
+            draw->AddTriangle(ImVec2(c.x, c.y - k * 1.1f), ImVec2(c.x + k, c.y + k * 0.75f), ImVec2(c.x - k, c.y + k * 0.75f), IM_COL32(64, 226, 160, 255), line);
+            break;
+        default: {   // A, B, X, Y: Xbox's colours (a Nintendo pad's letters sit elsewhere; SDL says which)
+            const char* letter = name == SDL_GAMEPAD_BUTTON_LABEL_A ? "A" : name == SDL_GAMEPAD_BUTTON_LABEL_B ? "B" : name == SDL_GAMEPAD_BUTTON_LABEL_X ? "X" : "Y";
+            const ImU32 fill = nintendo ? plate
+                               : name == SDL_GAMEPAD_BUTTON_LABEL_A ? IM_COL32(62, 160, 60, 255)
+                               : name == SDL_GAMEPAD_BUTTON_LABEL_B ? IM_COL32(205, 55, 50, 255)
+                               : name == SDL_GAMEPAD_BUTTON_LABEL_X ? IM_COL32(40, 110, 215, 255)
+                                                                     : IM_COL32(225, 175, 25, 255);
+            draw->AddCircleFilled(c, r, fill, 24);
+            const ImVec2 size = ImGui::CalcTextSize(letter);
+            draw->AddText(ImVec2(c.x - size.x * 0.5f, c.y - size.y * 0.5f), nintendo ? ink : IM_COL32(255, 255, 255, 255), letter);
+            break;
+        }
+        }
+        return d;
+    }
+
+    // What the buttons do on the page shown
+    std::vector<Hint> page_hints() const {
+        const int south = SDL_GAMEPAD_BUTTON_SOUTH, east = SDL_GAMEPAD_BUTTON_EAST, north = SDL_GAMEPAD_BUTTON_NORTH;
+        std::vector<Hint> hints;
+        if (initials_edit >= 0) {
+            hints = {{SDL_GAMEPAD_BUTTON_DPAD_UP, "Up/Down", "Letter"}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "Left/Right", "Move"}, {south, "Enter", "Done"}};
+            return hints;
+        }
+        hints.push_back({south, "Enter", "Select"});
+        hints.push_back({east, "Esc", view == View::Home ? "Quit" : "Back"});
+        if (view == View::Home) {
+            if (!settings.shuffle_level) {
+                hints.push_back({100, nullptr, ""});   // LT and RT, one hint
+                hints.push_back({101, nullptr, "Level"});
+            }
+        } else if (view == View::Settings) {
+            hints.push_back({SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, nullptr, ""});
+            hints.push_back({SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, nullptr, "Tab"});
+        } else if (view == View::Scores) {
+            hints.push_back({SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, nullptr, ""});
+            hints.push_back({SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, nullptr, "Board"});
+        }
+        if (view != View::Scores) {
+            hints.push_back({north, nullptr, "High Scores"});
+        }
+        hints.push_back({SDL_GAMEPAD_BUTTON_START, nullptr, view == View::Settings ? "Done" : "Settings"});
+        hints.push_back({SDL_GAMEPAD_BUTTON_BACK, "F11", pad_input ? "Hold: Desktop" : "Desktop"});
+        return hints;
+    }
+
+    // Console mode's footer: the settings' Presets on their page, else the status or the focused item's help, at the left; at the right what the buttons do
+    // (the controller's, or the keys' when the keyboard or mouse was used last). Keys a controller has no hint for are left out
+    void hint_bar() {
+        ImGui::Separator();
+        ImGui::Spacing();
+        const float height = ImGui::GetFrameHeight() * 1.6f;
+        const float top = ImGui::GetCursorPosY();
+        const float mid_y = top + height * 0.5f;
+        ImGui::SetCursorPosY(top + (height - ImGui::GetFrameHeight()) * 0.5f);
+        std::vector<Hint> hints = page_hints();
+        if (!pad_input) {   // keys: only those with a key's name
+            hints.erase(std::remove_if(hints.begin(), hints.end(), [](const Hint& h) { return h.key == nullptr; }), hints.end());
+        }
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float d = ImGui::GetFontSize() * 1.25f;
+        const float gap = px(8.0f), spread = px(22.0f);
+        float total = 0.0f;
+        for (const Hint& h : hints) {
+            const ImVec2 text = ImGui::CalcTextSize(h.what);
+            total += glyph_width(h, d) + (h.what[0] != '\0' ? gap + text.x + spread : px(4.0f));
+        }
+        const float left = ImGui::GetCursorPosX();
+        const float right = left + ImGui::GetContentRegionAvail().x;
+        const float hints_x = std::max(left, right - total);
+        if (view == View::Settings) {
+            ImGui::BeginDisabled(task.running);
+            presets_bar();
+            ImGui::EndDisabled();
+        } else {
+            const std::string& text = !status.empty() ? status : g_focused_tip;
+            const ImVec4 colour = !status.empty() ? (status_bad ? kBad : kGood) : kDim;
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushClipRect(ImGui::GetCursorScreenPos(), ImVec2(ImGui::GetWindowPos().x + hints_x - spread, ImGui::GetCursorScreenPos().y + height), true);
+            ImGui::TextColored(colour, "%s", text.c_str());
+            ImGui::PopClipRect();
+        }
+        const ImVec2 origin = ImGui::GetWindowPos();
+        const float mid = origin.y + mid_y - ImGui::GetScrollY();
+        float x = origin.x + hints_x;
+        for (const Hint& h : hints) {
+            x += draw_glyph(draw, x, mid, d, h);
+            if (h.what[0] != '\0') {
+                const ImVec2 text = ImGui::CalcTextSize(h.what);
+                draw->AddText(ImVec2(x + gap, mid - text.y * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), h.what);
+                x += gap + text.x + spread;
+            } else {
+                x += px(4.0f);
+            }
+        }
+        ImGui::SetCursorPosY(top + height);
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    }
+
+    // A glyph's width without drawing it (as draw_glyph lays it out)
+    float glyph_width(const Hint& h, float d) const {
+        if (!pad_input || h.pad < 0) {
+            return std::max(d, ImGui::CalcTextSize(h.key != nullptr ? h.key : "?").x + d * 0.6f);
+        }
+        if (h.pad >= 100 || h.pad == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || h.pad == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER || h.pad == SDL_GAMEPAD_BUTTON_START ||
+            h.pad == SDL_GAMEPAD_BUTTON_BACK) {
+            return std::max(d * 1.3f, ImGui::CalcTextSize("ZR").x + d * 0.6f);
+        }
+        return d;
+    }
+
+    // Console mode: "Quit THPSource2?" (B or Esc on the home page, or the power menu); A or Enter quits, B or Esc stays
+    void quit_popup() {
+        if (quit_request) {
+            quit_request = false;
+            ImGui::OpenPopup("Quit THPSource2?");
+        }
+        if (!ImGui::BeginPopupModal("Quit THPSource2?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+            return;
+        }
+        ImGui::TextUnformatted("Close the launcher and go back to the desktop?");
+        ImGui::Spacing();
+        const ImVec2 size(px(150.0f), ImGui::GetFrameHeight() * 1.4f);
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        if (ImGui::Button("Quit", size)) {
+            quit = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stay", size) || (!ImGui::IsWindowAppearing() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    // A power symbol drawn in `ink` round `c` (Console mode's menu button)
+    static void draw_power(ImDrawList* draw, ImVec2 c, float h, ImU32 ink, float line) {
+        const float r = h * 0.24f;
+        draw->PathArcTo(c, r, -3.14159265f * 0.5f + 0.75f, -3.14159265f * 0.5f + 2.0f * 3.14159265f - 0.75f, 28);
+        draw->PathStroke(ink, line, ImDrawFlags_None);
+        draw->AddLine(ImVec2(c.x, c.y - r * 1.25f), ImVec2(c.x, c.y - r * 0.15f), ink, line);
+    }
+
+    // Console mode's initials: three letters changed with the controller as on the game's own entry screen. A (or a click) on a letter begins; up and down change
+    // it (A to Z, then a space), left and right move between them, A or B ends. Typing a letter sets it and moves on
+    void arcade_initials(const char* tip) {
+        row("Initials", tip);
+        std::string letters = settings.initials;
+        const bool empty = letters.size() != 3;
+        const float d = ImGui::GetFrameHeight();
+        for (int k = 0; k < 3; ++k) {
+            ImGui::PushID(k);
+            const char c = empty ? '-' : letters[static_cast<std::size_t>(k)] == ' ' ? '_' : letters[static_cast<std::size_t>(k)];
+            const char shown[] = {c, '\0'};
+            const bool editing = initials_edit == k;
+            if (editing) {
+                ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHover);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.1f);
+            if (ImGui::Button(shown, ImVec2(d * 1.15f, d)) && initials_edit_frame != ImGui::GetFrameCount()) {
+                if (editing) {
+                    initials_edit = -1;
+                } else {
+                    initials_edit = k;
+                    initials_edit_frame = ImGui::GetFrameCount();
+                    if (empty) {
+                        settings.initials = "AAA";
+                    }
+                }
+            }
+            ImGui::PopFont();
+            if (editing) {
+                ImGui::PopStyleColor(3);
+            }
+            tooltip(tip);
+            ImGui::PopID();
+            ImGui::SameLine(0.0f, px(6.0f));
+        }
+        if (initials_edit >= 0) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kDim, "%s", "Up/down: letter");
+        } else if (empty) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kDim, "%s", "The game's own");
+        } else {
+            ImGui::NewLine();
+        }
+        if (initials_edit < 0 || initials_edit_frame == ImGui::GetFrameCount()) {
+            return;
+        }
+        // the change itself: the keys are read directly (the menu's own moves are held off meanwhile, frame())
+        std::string now = settings.initials.size() == 3 ? settings.initials : std::string("AAA");
+        char& letter = now[static_cast<std::size_t>(initials_edit)];
+        static constexpr std::string_view kOrder = "ABCDEFGHIJKLMNOPQRSTUVWXYZ ";
+        const auto at = kOrder.find(letter);
+        const int index = at == std::string_view::npos ? 0 : static_cast<int>(at);
+        const int count = static_cast<int>(kOrder.size());
+        const auto held = [](ImGuiKey a, ImGuiKey b, ImGuiKey c) { return ImGui::IsKeyPressed(a, true) || ImGui::IsKeyPressed(b, true) || ImGui::IsKeyPressed(c, true); };
+        if (held(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow)) {
+            letter = kOrder[static_cast<std::size_t>((index + 1) % count)];
+        } else if (held(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow)) {
+            letter = kOrder[static_cast<std::size_t>((index - 1 + count) % count)];
+        } else if (held(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow)) {
+            initials_edit = std::min(initials_edit + 1, 2);
+        } else if (held(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow)) {
+            initials_edit = std::max(initials_edit - 1, 0);
+        } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+                   ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            initials_edit = -1;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        for (const ImWchar typed : io.InputQueueCharacters) {   // a letter typed: set, and on to the next
+            if (initials_edit < 0) {
+                break;
+            }
+            ImWchar upper = typed >= 'a' && typed <= 'z' ? static_cast<ImWchar>(typed - 'a' + 'A') : typed;
+            if ((upper >= 'A' && upper <= 'Z') || upper == ' ') {
+                now[static_cast<std::size_t>(initials_edit)] = static_cast<char>(upper);
+                initials_edit = initials_edit < 2 ? initials_edit + 1 : -1;
+            }
+        }
+        io.InputQueueCharacters.resize(0);
+        settings.initials = now;
+    }
+
     // Under every page: the status line at the left; the settings' Presets (and Save as, Delete) on their page; a way back to the home page at the right on
     // every other page. The ways to start the game are on the home page.
     void footer_bar() {
+        if (console) {
+            hint_bar();
+            return;
+        }
         ImGui::Separator();
         ImGui::Spacing();
         const float button_height = ImGui::GetFrameHeight() * 1.6f;
@@ -4765,6 +5233,7 @@ int main(int argc, char** argv) {
     while (!app.quit) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            app.note_input(event);
             if (app.capture_event(event)) {
                 continue;
             }

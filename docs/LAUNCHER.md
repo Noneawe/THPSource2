@@ -347,6 +347,33 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
 - **Rumble.** `PCInput_ActuatorOn` / `Off` (the game's calls, which retail makes through DirectInput) go to the HAL's pad: PARTYMOD's mapping
   (both motors, duration x 66 ms).
 
+## Console mode
+
+The launcher as a full-screen front end for a TV, led by a controller (`set_console`, `rescale`, `hint_bar`, `pad_actions`, `arcade_initials` in `main.cpp`).
+
+- **On and off:** the header's TV button (left of the cog), F11, Alt+Enter, or the controller's View (Back) button held a second (`console_keys`; not while a binding is
+  being taken or a box typed in). The window goes full screen, borderless at the desktop's size (`SDL_SetWindowFullscreen` with no mode set); leaving full screen another
+  way (Windows' keys, a display change) is back to the desktop window. `[Launcher] ConsoleMode` remembers the mode it was left in, and the launcher opens in it;
+  System > Appearance > **Start in console mode** (`[Launcher] StartInConsole`) always opens in it. Reset all keeps the mode it is in.
+- **Size:** every size and the text are scaled by the screen's height over 720 lines (1080p 1.5, 1440p 2, 4K 3; never below the display's own scale): the style is made
+  again at the scale and Dear ImGui 1.92 draws the glyphs at the size (`style._NextFrameFontSizeBase`, as its own style editor sets it mid-frame).
+- **The game:** a game started in Console mode plays full screen: the Display tab's Fullscreen as it is, else fullscreen at the desktop's size (that launch only; the
+  saved Display setting is not changed). When it ends the launcher is shown full screen again and raised.
+- **The header:** the time (HH:MM) left of Trophies; the TV button becomes a power button with Desktop window and Quit THPSource2 (full screen has no close button).
+  B or Esc on the home page asks "Quit THPSource2?" (A or Enter quits, B or Esc stays).
+- **The hint bar** replaces the footer (always shown, the home page too): at the left the status, or else the focused item's tooltip text (hover tooltips are off
+  while a controller leads: `tooltip` writes the focused item's text instead), the settings' Presets on their page; at the right what the buttons do on the page, drawn
+  as the last controller labels them (`SDL_GetGamepadButtonLabelForType`: Xbox's coloured A B X Y, PlayStation's shapes, Nintendo's letters; LB/RB, L1/R1 or L/R; LT/RT,
+  L2/R2 or ZL/ZR; the menu and view buttons), or as key caps (Enter, Esc, F11) when the keyboard or mouse was used last. The pointer hides while a controller is in use
+  and comes back when the mouse moves more than a nudge.
+- **The controller's shortcuts** (`pad_actions`, in the desktop window too: the launcher had controller support before): B back to the home page (the quit question on
+  it, Console mode only), Y the High Scores, Start the settings (again: back), LB/RB the settings' previous or next tab or the High Scores' board, LT/RT the home page's
+  level (not while it is shuffled). None while a list, a box, a popup or a binding's capture is open.
+- **Initials** are three letter buttons (as the game's own entry screen): A or a click on one begins, up and down change it (A to Z, then a space; held, it repeats),
+  left and right move, A, B, Enter or Esc end; a typed letter sets it and moves on. The menu's own D-pad and arrow-key moves are held off meanwhile.
+- **Focus:** the way last started (Career or a quick start) has the controller's focus when the home page comes back (after a game, a page, or entering Console mode), so
+  A starts it again.
+
 ## Trick sets
 
 The game's Edit Tricks is a screen of the career's skater select, which a quick start passes over, so the Quick Start page has its own: the home page's Tricks row chooses a set (or
@@ -538,7 +565,8 @@ The launcher writes only what the game's reader accepts. That reader is `PadInpu
 - `ctest --test-dir build/native -R launcher_core` runs the core test (the trick catalog's checks with `build/assets/all-pkr/files/data/TRICKS.BIN`, or `OPENTONY_TRICKS_BIN`). Set `OPENTONY_THAWK2_EXE=<THawk2.exe>` and
   `OPENTONY_DISC_IMAGE=game/THPS2.img` to add the checks on the real exe and disc.
 - `THPSource2.exe [--size W,H] [--hover X,Y] --page home|settings|display|graphics|audio|controls|gameplay|quickstart|speedrun|banner|session|lastrun|scores|combos|stats|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
-  picture and quits (`home` and `quickstart` the home page; `settings` the settings on Display; `lastrun` the home page's Last run card with the file's last run taken as the session's; `gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `combos` the High Scores page on its Combos board; `stats` the Stats page).
+  picture and quits (`home` and `quickstart` the home page; `settings` the settings on Display; `lastrun` the home page's Last run card with the file's last run taken as the session's; `console` the home page in Console mode's sizes in the window as it is (never full
+  screen, not remembered) and `consolepad` as a controller (Xbox) was used last, both with `:<page>` for another page (`consolepad:settings`); `gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `combos` the High Scores page on its Combos board; `stats` the Stats page).
 - `THPSource2.exe --play` starts the game at once with the saved settings. It also works as a desktop shortcut that skips the
   launcher's page.
 
