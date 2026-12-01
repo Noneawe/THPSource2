@@ -254,16 +254,16 @@ void test_settings() {
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear");
         quick.time_of_day = 0;
         quick.weather = 2;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.2,wind=0.0");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0");
         quick.weather = 1;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=overcast,intensity=0.2,wind=0.0");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=overcast,intensity=0.5,wind=0.0");
         quick.weather = 3;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.2,wind=0.0");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0");
         quick.weather = 2;
         quick.weather_intensity = 10;
         quick.weather_wind = -3;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=1.0,wind=-0.3");
-        quick.weather_intensity = 2;
+        quick.weather_intensity = 5;
         quick.weather_wind = 0;
         {   // the lit textures' overrides file (W4): handed over with an atmosphere, never without one
             const std::string lit = "C:\\Games\\THPS2\\Config\\Atmosphere\\lit_textures.txt";

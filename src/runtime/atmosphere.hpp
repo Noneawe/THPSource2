@@ -18,7 +18,7 @@ struct State {
     bool on = false;          // OT_ATMOSPHERE was given: the draws of a level carry the atmosphere's class and light
     float hour = -1.0f;       // 0..24; negative: the level's own hour (the picture as the art shows it, graded by nothing)
     int weather = kClear;     // W5: overcast changes the light, rain and snow do too and fall
-    float intensity = 0.2f;   // 0..1: how hard it rains or snows (W5)
+    float intensity = 0.5f;   // 0..1: how hard it rains or snows (W5)
     float wind = 0.0f;        // (W5)
     bool moon_full = false;   // W3: the moon is always full; otherwise it has the real date's phase (OT_ATMOSPHERE moon=full|real)
     bool rare = true;         // W3: a shooting star at night (OT_ATMOSPHERE rare=off is the plain sky)

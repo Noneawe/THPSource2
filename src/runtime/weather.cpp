@@ -268,12 +268,14 @@ bool Cover::write_image(const char* path, float gap) const {
 
 // ---- the drops ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
+// The intensity's scale (re-based 2026-12-01: the old lowest was too heavy in play): the count goes with its square, so the low half steps finely; 0.5 is a little
+// lighter than the old 0.1 (rain 1,725 drops, snow 1,150) and 1.0 is rain 6,000, snow 4,000.
 Box box_for(const Precipitation& what) {
     const float i = clampf(what.intensity, 0.0f, 1.0f);
     if (what.kind == kSnow) {
-        return {1600.0f, 900.0f, 1300.0f, static_cast<int>(2500.0f + 6000.0f * i)};
+        return {1600.0f, 900.0f, 1300.0f, static_cast<int>(200.0f + 3800.0f * i * i)};
     }
-    return {1800.0f, 1100.0f, 1500.0f, static_cast<int>(3500.0f + 9000.0f * i)};
+    return {1800.0f, 1100.0f, 1500.0f, static_cast<int>(300.0f + 5700.0f * i * i)};
 }
 
 namespace {
@@ -287,7 +289,7 @@ void build_rain(const Precipitation& what, const Camera& cam, const Cover* cover
     const float scale = cam.height / 480.0f;
     const float i = clampf(what.intensity, 0.0f, 1.0f);
     const float bright = 0.28f + 0.72f * clampf(what.ambient, 0.0f, 1.0f);
-    const float head_alpha = clampf(0.40f + 0.30f * i, 0.0f, 0.85f);
+    const float head_alpha = clampf(0.25f + 0.35f * i, 0.0f, 0.85f);
     const float t = static_cast<float>(what.seconds);
     // the direction a drop moves, and its streak's length (the streak is the distance it falls in about a thirtieth of a second, so it looks the same at any frame rate)
     const float vlen = std::sqrt(1.0f + slant * slant);

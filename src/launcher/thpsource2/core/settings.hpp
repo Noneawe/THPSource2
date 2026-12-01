@@ -125,7 +125,7 @@ struct Settings {
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
     int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night
     int weather = 0;               // kWeatherNames: 0 Clear (the game's own), 1 Overcast, 2 Rainy, 3 Snowy
-    int weather_intensity = 2;     // 0..10 (tenths): how hard it rains or snows
+    int weather_intensity = 5;     // 0..10 (tenths): how hard it rains or snows
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set

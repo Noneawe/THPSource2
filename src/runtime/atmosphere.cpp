@@ -857,7 +857,7 @@ void build_sky(const State& st, int level, const SkyView& view, double seconds, 
 
 WeatherLook weather_look(const State& st) {
     WeatherLook w{};
-    const float i = clampf(st.intensity, 0.0f, 1.0f);
+    const float s = 0.3f + 0.7f * clampf(st.intensity, 0.0f, 1.0f);
     switch (st.weather) {
     case kOvercast:
         w.cloud = 0.55f;
@@ -866,21 +866,21 @@ WeatherLook weather_look(const State& st) {
         w.haze = 0.12f;
         w.nearer = 2.0f;
         break;
-    case kRain:
-        w.cloud = 0.80f;
-        w.darken = 0.16f + 0.10f * i;
-        w.desat = 0.40f;
-        w.haze = 0.30f + 0.25f * i;
-        w.nearer = 3.0f + 2.0f * i;
+    case kRain:   // the light goes with the intensity too (s: 0.3 at none, 1 at full; full is the old 0.5's light)
+        w.cloud = 0.80f * s;
+        w.darken = 0.21f * s;
+        w.desat = 0.40f * s;
+        w.haze = 0.43f * s;
+        w.nearer = 1.0f + 3.0f * s;
         w.precipitation = 1;
         break;
     case kSnow:
-        w.cloud = 0.90f;
+        w.cloud = 0.90f * s;
         w.darken = 0.0f;
-        w.desat = 0.45f;
-        w.haze = 0.35f + 0.35f * i;
-        w.nearer = 3.0f + 3.0f * i;
-        w.lighten = 0.25f;
+        w.desat = 0.45f * s;
+        w.haze = 0.52f * s;
+        w.nearer = 1.0f + 3.5f * s;
+        w.lighten = 0.25f * s;
         w.precipitation = 2;
         break;
     default:

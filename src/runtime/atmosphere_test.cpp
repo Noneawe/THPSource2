@@ -150,6 +150,7 @@ int main() {
         night.weather = atmo::kClear;
         atmo::build_sky(night, 4, view, 5.0, 1.7e9, clear_sky);
         night.weather = atmo::kRain;
+        night.intensity = 1.0f;   // the clouds at their thickest
         atmo::build_sky(night, 4, view, 5.0, 1.7e9, rainy_sky);
         const auto brightest = [](const std::vector<OtHalVertex>& list) {
             int best = 0;
