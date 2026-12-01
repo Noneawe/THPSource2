@@ -209,7 +209,9 @@ std::uint32_t start_movie(const Args& args, const std::string& text) {
     const std::string path = !custom.replaced ? media_path(name, music) : custom.disc ? media_path(custom.file, true) : custom.file;
     std::string error;
     // a music file is read for its sound; a movie for its picture and its sound
+    const std::uint64_t open_from = clock_us();
     std::unique_ptr<hal::MovieSource> source = hal::MovieSource::open(path, !music, true, error);
+    const double open_ms = static_cast<double>(clock_us() - open_from) / 1000.0;
     if (source == nullptr) {
         std::fprintf(stderr, "game: StartBinkMovie(%s): %s\n", name.c_str(), error.c_str());
         if (custom.replaced && !custom.disc) {
@@ -228,7 +230,7 @@ std::uint32_t start_movie(const Args& args, const std::string& text) {
     g_player.loop = !music && retail<std::uint32_t>(kControlMode) != 0 && info.height < 200;
     g_player.handle = ++g_handles;
     retail<std::uint32_t>(kMovieHandle) = g_player.handle;
-    movie_log("start %s (%s, handle %u)", path.c_str(), music ? "music" : "movie", g_player.handle);
+    movie_log("start %s (%s, handle %u, opened in %.1f ms)", path.c_str(), music ? "music" : "movie", g_player.handle, open_ms);
     return 1;
 }
 

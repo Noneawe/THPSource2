@@ -556,7 +556,10 @@ void pack_report() {
 void OT_HAL_CALL rec_present() {
     split_present_start();
     struct End {
-        ~End() { split_present_end(); }
+        ~End() {
+            split_present_end();
+            diag::profile_present();
+        }
     } end;
     texdump::on_present();
     pack_report();

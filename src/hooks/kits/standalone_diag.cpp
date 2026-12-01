@@ -43,6 +43,7 @@ constexpr int kDepth = 24;
 struct Stack {
     std::uint64_t at[kDepth];
     std::uint8_t depth;
+    std::int64_t when;   // the performance counter when it was taken (the raw profile's .times file)
 };
 
 struct StackHash {
@@ -66,6 +67,7 @@ struct Sampler {
     static constexpr std::size_t kCapacity = 400000;
     std::vector<Stack> samples;
     std::size_t count = 0;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_starts;   // (sample count, the frame that starts there) at the end of each present
     std::string path;
     // light: the counts of the scene being played; a finished scene's are handed to the sampler's thread to write
     CRITICAL_SECTION lock;
@@ -83,6 +85,7 @@ LARGE_INTEGER g_sample_frequency = {};
 bool take_sample(Stack& sample, std::int64_t* held = nullptr) {
     LARGE_INTEGER from, to;
     QueryPerformanceCounter(&from);
+    sample.when = from.QuadPart;
     if (SuspendThread(g_sampler.game) == static_cast<DWORD>(-1)) {
         return false;
     }
@@ -250,7 +253,12 @@ void raw_write() {
     if (out == nullptr) {
         return;
     }
+    std::size_t next_frame = 0;
     for (std::size_t i = 0; i < g_sampler.count; ++i) {
+        while (next_frame < g_sampler.frame_starts.size() && g_sampler.frame_starts[next_frame].first <= i) {
+            std::fprintf(out, "# frame %u\n", static_cast<unsigned>(g_sampler.frame_starts[next_frame].second));   // the samples below are that frame's
+            ++next_frame;
+        }
         const Stack& sample = g_sampler.samples[i];
         for (int k = 0; k < sample.depth; ++k) {
             std::fputs(k == 0 ? "" : " ", out);
@@ -259,6 +267,12 @@ void raw_write() {
         std::fputc('\n', out);
     }
     std::fclose(out);
+    if (std::FILE* times = std::fopen((g_sampler.path + ".times").c_str(), "wb")) {   // each sample's time in microseconds, one a line, in the same order
+        for (std::size_t i = 0; i < g_sampler.count; ++i) {
+            std::fprintf(times, "%.1f\n", static_cast<double>(g_sampler.samples[i].when) * 1e6 / static_cast<double>(g_sample_frequency.QuadPart));
+        }
+        std::fclose(times);
+    }
     std::printf("profile: %zu samples written to %s\n", g_sampler.count, g_sampler.path.c_str());
 }
 
@@ -326,12 +340,34 @@ struct Memory {
     int kind = 0;
     std::int32_t total_mb = -1, free_mb = -1, evictions = -1, evicted_mb = -1;
     double private_mb = 0.0, peak_working_mb = 0.0;
+    double gpu_age_s = 0.0;   // how long ago the video memory was read
 };
 
-Memory memory_now(bool ask_gpu) {
+// The video memory, read only in an ordinary frame (gpu_memory_refresh): the query waits for the driver's thread, which is 50-120 ms behind just after a load, and a scene
+// changes in exactly that frame (asked there, the diagnostics made the 50-60 ms "game update" they reported after every level's load; the rig, 2026-12-01). The scene lines
+// show the last reading and its age.
+struct GpuMemory {
+    int kind = 0;
+    std::int32_t total_mb = -1, free_mb = -1, evictions = -1, evicted_mb = -1;
+    double read_s = -1.0;   // when, seconds since the start; negative: never
+} g_gpu_memory;
+double seconds_since_start();
+
+void gpu_memory_read() {
+    GpuMemory& g = g_gpu_memory;
+    g.kind = ot_hal_sdl_video_gl_memory(&g.total_mb, &g.free_mb, &g.evictions, &g.evicted_mb);
+    g.read_s = seconds_since_start();
+}
+
+Memory memory_now(bool with_gpu) {
     Memory m;
-    if (ask_gpu) {
-        m.kind = ot_hal_sdl_video_gl_memory(&m.total_mb, &m.free_mb, &m.evictions, &m.evicted_mb);
+    if (with_gpu && g_gpu_memory.read_s >= 0.0) {
+        m.kind = g_gpu_memory.kind;
+        m.total_mb = g_gpu_memory.total_mb;
+        m.free_mb = g_gpu_memory.free_mb;
+        m.evictions = g_gpu_memory.evictions;
+        m.evicted_mb = g_gpu_memory.evicted_mb;
+        m.gpu_age_s = seconds_since_start() - g_gpu_memory.read_s;
     }
     using Query = BOOL(WINAPI*)(HANDLE, PPROCESS_MEMORY_COUNTERS, DWORD);
     static const auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo"));
@@ -348,10 +384,11 @@ Memory memory_now(bool ask_gpu) {
 std::string memory_text(const Memory& m) {
     char text[256];
     if (m.kind == 1) {
-        std::snprintf(text, sizeof text, "video memory %d MB free of %d (evictions %d, %d MB evicted), process %.0f MB private (peak working set %.0f MB)", m.free_mb,
-                      m.total_mb, m.evictions, m.evicted_mb, m.private_mb, m.peak_working_mb);
+        std::snprintf(text, sizeof text, "video memory %d MB free of %d (evictions %d, %d MB evicted; read %.1f s before), process %.0f MB private (peak working set %.0f MB)",
+                      m.free_mb, m.total_mb, m.evictions, m.evicted_mb, m.gpu_age_s, m.private_mb, m.peak_working_mb);
     } else if (m.kind == 2) {
-        std::snprintf(text, sizeof text, "video memory %d MB free, process %.0f MB private (peak working set %.0f MB)", m.free_mb, m.private_mb, m.peak_working_mb);
+        std::snprintf(text, sizeof text, "video memory %d MB free (read %.1f s before), process %.0f MB private (peak working set %.0f MB)", m.free_mb, m.gpu_age_s, m.private_mb,
+                      m.peak_working_mb);
     } else {
         std::snprintf(text, sizeof text, "process %.0f MB private (peak working set %.0f MB)", m.private_mb, m.peak_working_mb);
     }
@@ -567,6 +604,9 @@ void frame(const Frame& f) {
         return;
     }
     ++g_frame_number;
+    if (g_frame_number == 1) {
+        gpu_memory_read();   // the program's first frame: nothing loaded behind it yet
+    }
     SceneWords w;
     if (g_scene_words != nullptr) {
         std::uint32_t words[10] = {};
@@ -612,14 +652,30 @@ void frame(const Frame& f) {
     }
     s.texture_creates += f.texture_creates;
     s.texture_updates += f.texture_updates;
+    // the video memory again every 2 s, in an ordinary frame well into a scene (not the slow frames of a load, when the query would wait for the driver)
+    if (!first && g_frame_number - s.first_frame_number >= 60 && f.ms < 2.0 * s.recent.median() + 1.0 && seconds_since_start() - g_gpu_memory.read_s >= 2.0) {
+        gpu_memory_read();
+    }
     driver_messages();
     g_backend_last = backend_now();
 }
 
 void profile_raw(const char* path) {
     g_sampler.path = path;
+    g_sampler.frame_starts.reserve(1u << 20);
     if (sampler_start(false)) {
         std::atexit(&raw_write);
+    }
+}
+
+// After the diagnostics' own work at this present (frame()): the next frame, numbered as their slow-frame lines number it (the first present has no frame() call: the
+// presents are counted without the diagnostics)
+void profile_present() {
+    static std::uint32_t presents = 0;
+    ++presents;
+    if (g_sampler.thread != nullptr && !g_sampler.light && g_sampler.frame_starts.size() < g_sampler.frame_starts.capacity()) {
+        const auto next = static_cast<std::uint32_t>(g_on ? g_frame_number + 1 : presents + 1);
+        g_sampler.frame_starts.emplace_back(static_cast<std::uint32_t>(g_sampler.count), next);   // the sampler's thread writes count; a sample in flight lands either side
     }
 }
 

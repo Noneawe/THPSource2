@@ -44,7 +44,7 @@ namespace {
 #define OT_GL_FUNCTIONS(X)                                                                                         \
     X(glGetString) X(glGetError) X(glViewport) X(glScissor) X(glEnable) X(glDisable) X(glClearColor)              \
     X(glClearDepth) X(glClear) X(glBlendFuncSeparate) X(glBlendEquation) X(glDepthFunc) X(glDepthMask)            \
-    X(glGenTextures) X(glDeleteTextures) X(glBindTexture) X(glTexImage2D) X(glTexSubImage2D) X(glTexParameteri)  \
+    X(glFinish) X(glGenTextures) X(glDeleteTextures) X(glBindTexture) X(glTexImage2D) X(glTexSubImage2D) X(glTexParameteri)  \
     X(glPixelStorei) X(glActiveTexture) X(glReadPixels) X(glCreateShader) X(glShaderSource) X(glCompileShader)    \
     X(glGetShaderiv) X(glGetShaderInfoLog) X(glCreateProgram) X(glAttachShader) X(glLinkProgram)                  \
     X(glGetProgramiv) X(glGetProgramInfoLog) X(glUseProgram) X(glGetUniformLocation) X(glUniform1i)               \
@@ -557,6 +557,20 @@ struct Palette {
 Texture g_textures[kMaxTextures];
 Palette g_palettes[kMaxPalettes];
 SDL_GLContext g_context = 0;
+// Texture names made ahead. glGenTextures returns a value, so with NVIDIA's threaded driver it waits for the driver's thread, which is 50-120 ms behind just after a level's
+// load (its uploads): the first texture made after a load paid that (texture_create 53-82 ms in the frame after it, measured on the rig 2026-12-01). The names come from
+// this pool, made at video_init and filled again only after kNameCalmFrames frames that made no texture, when the driver has long caught up.
+const uint32_t kNamePool = 1024;
+const uint32_t kNameCalmFrames = 60;
+GLuint g_names[kNamePool];
+uint32_t g_name_count = 0;
+uint32_t g_name_calm = 0;      // frames in a row that made no texture
+bool g_name_made = false;      // a texture was made since the last begin_frame
+// A frame that made this many textures is a level's load: its present waits for the driver to finish (glFinish after the swap, the level's first picture on the screen), so
+// the frames after it do not pay for the load's uploads (the driver's thread 50-80 ms behind; one call in the next frame waited for it: texture_create, then with the name
+// pool a texture_update or a draw, 35-55 ms, measured on the rig 2026-12-01)
+const uint32_t kLoadCreates = 32;
+uint32_t g_frame_creates = 0;
 GLuint g_program = 0;
 GLuint g_vertex_array = 0;
 GLuint g_vertex_buffer = 0;
@@ -1924,6 +1938,41 @@ void ao_apply() {
     }
 }
 
+void names_fill() {
+    if (g_name_count < kNamePool) {
+        gl.glGenTextures(static_cast<GLsizei>(kNamePool - g_name_count), g_names + g_name_count);
+        g_name_count = kNamePool;
+    }
+}
+
+GLuint name_take() {
+    g_name_made = true;
+    ++g_frame_creates;
+    if (g_name_count == 0) {
+        names_fill();   // a pool used up between calm frames: made now, as before
+    }
+    return g_names[--g_name_count];
+}
+
+// at each begin_frame: the pool filled again after a calm stretch
+void names_between_frames() {
+    g_frame_creates = 0;
+    g_name_calm = g_name_made ? 0 : g_name_calm + 1;
+    g_name_made = false;
+    if (g_name_calm >= kNameCalmFrames && g_name_count < kNamePool / 2) {
+        names_fill();
+    }
+}
+
+void names_release() {
+    if (g_name_count != 0) {
+        gl.glDeleteTextures(static_cast<GLsizei>(g_name_count), g_names);
+    }
+    g_name_count = 0;
+    g_name_calm = 0;
+    g_name_made = false;
+}
+
 int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
     SDL_Window *window = ot_hal_sdl_window_get();
     if (window == 0) {
@@ -1940,6 +1989,7 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
         return 0;
     }
     log_gpu();
+    names_fill();
     memset(&g_stats, 0, sizeof(g_stats));   // before the first compile, which counts (the rest of the state is reset below, as before)
     g_shader_ticks = 0;
     start_driver_messages();
@@ -2108,6 +2158,7 @@ void OT_HAL_CALL video_shutdown(void) {
     g_run_room = 0;
     g_queue_room = 0;
     leave_atmosphere();
+    names_release();
     for (uint32_t index = 1; index < kMaxTextures; ++index) {
         if (g_textures[index].name != 0) {
             gl.glDeleteTextures(1, &g_textures[index].name);
@@ -2660,7 +2711,7 @@ OtHalHandle OT_HAL_CALL video_texture_create(const OtHalTextureDesc *desc) {
         if (texture.name != 0) {
             continue;
         }
-        gl.glGenTextures(1, &texture.name);
+        texture.name = name_take();
         gl.glBindTexture(GL_TEXTURE_2D, texture.name);
         gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc->width, desc->height, 0, GL_BGRA, GL_UNSIGNED_BYTE, 0);
         texture.serial = ++g_pack_serial;
@@ -2881,6 +2932,7 @@ void OT_HAL_CALL video_palette_destroy(OtHalHandle handle) {
 
 void OT_HAL_CALL video_begin_frame(void) {
     flush_draws();
+    names_between_frames();
     pack_take();   // pictures the worker has decoded since the last frame
     leave_atmosphere();   // a target remade here may build the occlusion's programs, which end on the plain one
     // a target that follows the window, or whose options changed, is remade between frames
@@ -3930,6 +3982,9 @@ void OT_HAL_CALL video_present(void) {
         g_stats.swap_us = g_swap_ticks * 1000000u / OT_SDL(SDL_GetPerformanceFrequency)();
     } else {
         OT_SDL(SDL_GL_SwapWindow)(window);
+    }
+    if (g_frame_creates >= kLoadCreates) {
+        gl.glFinish();   // a load: the driver catches up now, with the picture shown (kLoadCreates)
     }
     gl.glBindFramebuffer(GL_FRAMEBUFFER, g_framebuffer);
 }

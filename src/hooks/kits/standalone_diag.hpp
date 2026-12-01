@@ -35,5 +35,6 @@ bool on();
 void frame(const Frame& f);          // at the end of every present
 const char* scene();                 // the current scene's label for the FPS log's line ("" before the first frame or with the diagnostics off)
 void profile_raw(const char* path);  // OT_PROFILE=<file>: every sample's whole stack, about 1 ms apart, written to <file> at exit (scripts/play/perf/profile.py)
+void profile_present();             // at the end of every present: with OT_PROFILE, where the next frame's samples start (`# frame N` lines: profile.py --frames)
 
 }  // namespace opentony::kitdll::diag

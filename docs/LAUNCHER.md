@@ -568,7 +568,7 @@ session answers it without a second run with a timer added (`src/hooks/kits/stan
   `0x0056a898` the level, `0x00533f38` the mode; read through `ot_standalone_scene_words`). A pause is not a new scene: its frames are counted apart (the pause menu
   runs at the menus' 30 fps). A `diag: scene N: <label>` line at each change gives the frame number, the seconds since the start, the scene's first frame (a load ends
   in it) and the memory: the video memory where the driver says (`GL_NVX_gpu_memory_info`: free of total, evictions; `GL_ATI_meminfo`: free) and the process's commit
-  charge and peak working set. The video memory is a `glGet`, which waits for the driver's thread: it is asked at a scene change only.
+  charge and peak working set. The video memory is a `glGet`, which waits for the driver's thread, and that thread is 50-120 ms behind just after a load, the very frame a scene changes in: it is read every 2 s in an ordinary frame at least 60 frames into a scene, and a scene line shows the last reading with its age (`read 1.2 s before`). (Asked at the scene change, it made the 50-60 ms "game update" the diagnostics reported after every level's load until 2026-12-01.)
 - **Slow frames.** A played frame that took at least twice the median of the last 64 played frames, and at least 16.7 ms (at 120 fps: 16.7 ms; in the menus 67 ms),
   and every scene's first frame over 16.7 ms, gets a `diag: slow frame` line: the game's update (and the limiter's wait), its drawing, the backend's calls (the
   texture calls, textures made and updated, draws), the present and the swap, **the backend call that took longest** (`texture_create`, `draw`, ...), what the
