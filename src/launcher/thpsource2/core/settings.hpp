@@ -25,8 +25,8 @@ enum class MovementStick { None = -1, Left = 0, Right = 1 };   // PARTYMOD's con
 
 // A hotkey the host watches while the game runs ([Hotkeys] of THPSource2.ini; OT_HOTKEY_<NAME> = "key,mods,pad,hold", standalone_platform.cpp): a keyboard key and / or a
 // set of controller buttons held together (a combination), either of which fires it. Not the game's own bindings: these are not in [KEYBOARD] / [JOYPAD].
-enum class Hotkey { Screenshot = 0, Retry, Quit, Fullscreen, HourBack, HourForward };   // the hour's two: only in a Quick Start with a time of day (the atmosphere)
-constexpr std::size_t kHotkeyCount = 6;
+enum class Hotkey { Screenshot = 0, Retry, Quit, Fullscreen, HourBack, HourForward, Weather };   // the hour's two and the weather's: only in a Quick Start with a time of day or a weather (the atmosphere)
+constexpr std::size_t kHotkeyCount = 7;
 constexpr std::uint32_t kHotkeyCtrl = 1, kHotkeyAlt = 2, kHotkeyShift = 4;   // Binding::mods
 constexpr int kHotkeyPadBits = 17;   // the pad mask's bits: SDL's gamepad button numbers 0..14, then 15 the left trigger and 16 the right (OtHalGamepadButton and the standalone's triggers)
 struct HotkeyBinding {
@@ -124,9 +124,10 @@ struct Settings {
     bool max_stats = false;        // quick start only: every skater's stats at 10
     // the Quick Start page's Shuffle boxes: each Quick Start button picks again (shuffle_quick_start, on the launch's copy: the stored choice is kept); a restart in the game
     // keeps the run's picks (the launcher is not asked again)
+    bool shuffle_level = false;       // any level (a Goals Speed Run: any of the levels with goals of their own, speed_run_level)
     bool shuffle_skater = false;      // any skater but the four custom rows, and any of that skater's styles
-    bool shuffle_time_of_day = false; // Morning, Midday, Sunset or Night (not Default)
-    bool shuffle_weather = false;     // Overcast, Rainy or Snowy (not Default)
+    bool shuffle_time_of_day = false; // any of the five, Default too
+    bool shuffle_weather = false;     // any of the four, Default too
     bool weather_advanced = false;    // the page shows the weather's sliders (intensity, wind, ground, sound)
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
     int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night
@@ -156,7 +157,7 @@ struct Settings {
     bool music_now_playing = true;        // [Sound] MusicNowPlaying, a HUD setting: a new song's band and title come up at the bottom left, the game's own songs too (Enhanced)
     // [Hotkeys] (THPSource2): indexed by Hotkey. Screenshot F8; Retry F5; Quit to the launcher L3 + R3 held a second; Fullscreen Alt+Enter
     std::array<HotkeyBinding, kHotkeyCount> hotkeys = {default_hotkey(Hotkey::Screenshot), default_hotkey(Hotkey::Retry), default_hotkey(Hotkey::Quit), default_hotkey(Hotkey::Fullscreen),
-                                                         default_hotkey(Hotkey::HourBack), default_hotkey(Hotkey::HourForward)};
+                                                         default_hotkey(Hotkey::HourBack), default_hotkey(Hotkey::HourForward), default_hotkey(Hotkey::Weather)};
     bool pause_on_focus_loss = true;    // [Hotkeys] PauseOnFocusLoss: the pause menu comes up when the window loses the focus (in a level)
 
     // [Launcher] (THPSource2)
@@ -229,7 +230,8 @@ extern const std::array<const char*, 13> kLevelNames;
 extern const std::array<const char*, 5> kTimeOfDayNames;
 extern const std::array<const char*, 4> kWeatherNames;
 float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), or -1 for "the level's own"
-// A Quick Start launch's picks for the Shuffle boxes that are on, from `random` (any 32-bit number: the launcher gives a fresh one each launch)
+// A Quick Start launch's picks for the Shuffle boxes that are on, from `random` (any 32-bit number: the launcher gives a fresh one each launch); the level's pick follows
+// settings.quick_mode (set it first)
 void shuffle_quick_start(Settings& settings, std::uint32_t random);
 bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters (placeholder models until the player makes one)
 // The Quick Start's Goals Speed Run takes a level with ten goals of its own: Hangar, School II, New York City, Venice Beach, Philadelphia (not the three

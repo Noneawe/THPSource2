@@ -1215,6 +1215,22 @@ private:
                 SDL_OpenURL(kRepoUrl);
             }
         }
+        if (screen == Screen::Main) {   // Trophies, left of Stats: not made yet, greyed with a "Coming soon" tooltip
+            const float width = px(120.0f);
+            const float height = ImGui::GetFrameHeight() * 1.4f;
+            ImGui::SameLine();
+            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            const float y = top + (size - height) * 0.5f;
+            const float scores_room = view == View::Scores ? 0.0f : px(180.0f) + px(12.0f);
+            const float stats_room = view == View::Stats ? 0.0f : width + px(12.0f);
+            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetCursorPosX(), right - scores_room - stats_room - width), y));
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
+            ImGui::BeginDisabled();
+            ImGui::Button("Trophies", ImVec2(width, height));
+            ImGui::EndDisabled();
+            ImGui::PopFont();
+            tooltip("Coming soon.");
+        }
         if (screen == Screen::Main && view != View::Stats) {   // the Stats button, left of the High Scores one (hidden on its own page: the back arrow leaves it)
             const float width = px(120.0f);
             const float height = ImGui::GetFrameHeight() * 1.4f;
@@ -3077,6 +3093,9 @@ private:
         static constexpr const char* kLooks[] = {"Style A", "Style B", "Style C", "Style D"};
         std::string out;
         const auto add = [&out](const std::string& part) { out += (out.empty() ? "" : ", ") + part; };
+        if (s.shuffle_level) {
+            add(kLevelNames[static_cast<std::size_t>(s.quick_level)]);
+        }
         if (s.shuffle_skater) {
             add(std::string(kSkaterNames[static_cast<std::size_t>(s.quick_skater)]) + (skater_style_count(s.quick_skater) >= 2 ? std::string(" (") + kLooks[s.quick_look] + ")" : ""));
         }
@@ -3120,9 +3139,9 @@ private:
 
     void quick_start_page() {
         section("Level and skater");
-        int level = settings.quick_level;
-        combo_row("Level", nullptr, level, kLevelNames.data(), kLevelNames.size());
-        settings.quick_level = level;
+        row("Level", nullptr);
+        shuffle_combo("level", settings.quick_level, kLevelNames.data(), kLevelNames.size(), settings.shuffle_level, nullptr);
+        shuffle_box("level", settings.shuffle_level, "A different level at every Quick Start (a Goals Speed Run picks one with goals). Restart in the game keeps it.");
         row("Skater", nullptr);
         {
             // the custom skaters are not offered (placeholder models until the player makes one)
@@ -3152,8 +3171,10 @@ private:
         // the style list follows the skater: only the styles that skater has, and nothing to choose with fewer than two
         const int styles = skater_style_count(settings.quick_skater);
         settings.quick_look = std::min(settings.quick_look, styles - 1);
+        const float narrow = control_width() - shuffle_box_width() - ImGui::GetStyle().ItemSpacing.x;   // the Style dropdown is as wide as the Skater one above it
         if (settings.shuffle_skater) {
             row("Style", nullptr);
+            ImGui::SetNextItemWidth(narrow);
             ImGui::BeginDisabled();
             if (ImGui::BeginCombo("##style_random", "Random each start")) {
                 ImGui::EndCombo();
@@ -3161,7 +3182,9 @@ private:
             ImGui::EndDisabled();
         } else if (styles >= 2) {
             static constexpr const char* kLooks[] = {"Style A", "Style B", "Style C", "Style D"};
-            combo_row("Style", nullptr, settings.quick_look, kLooks, static_cast<std::size_t>(styles));
+            row("Style", nullptr);
+            ImGui::SetNextItemWidth(narrow);
+            combo("##style", settings.quick_look, kLooks, static_cast<std::size_t>(styles));
         }
         check_row("Max stats", "Every stat at 10.", settings.max_stats);
         trick_set_row();
@@ -3170,11 +3193,11 @@ private:
         static constexpr const char* kTimeTip = "The level lit for another time of day: its light, sky and haze. Default is the game as it is. Keys [ and ] move the hour while playing.";
         row("Time of day", kTimeTip);
         shuffle_combo("time", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.shuffle_time_of_day, kTimeTip);
-        shuffle_box("time", settings.shuffle_time_of_day, "Morning, Midday, Sunset or Night, picked again at every Quick Start. Restart in the game keeps it.");
+        shuffle_box("time", settings.shuffle_time_of_day, "Any time of day, Default too, picked again at every Quick Start. Restart in the game keeps it.");
         static constexpr const char* kWeatherTip = "Default is the level as the game has it. Overcast greys and darkens the light and sky and brings the haze in; Rainy and Snowy do that too and fall in the level, stopping at roofs and bridges. Each works at any time of day. Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it: you would hear it more than see it.";
         row("Weather", kWeatherTip);
         shuffle_combo("weather", settings.weather, kWeatherNames.data(), kWeatherNames.size(), settings.shuffle_weather, kWeatherTip);
-        shuffle_box("weather", settings.shuffle_weather, "Overcast, Rainy or Snowy, picked again at every Quick Start. Restart in the game keeps it.");
+        shuffle_box("weather", settings.shuffle_weather, "Any weather, Default too, picked again at every Quick Start. Restart in the game keeps it.");
         // the fine controls sit behind Advanced: shown only when there is a weather (or a time of day, for its sound) to tune; with Shuffle every weather's rows are there
         const bool any_weather = settings.weather > 0 || settings.shuffle_weather;
         const bool any_time = settings.time_of_day > 0 || settings.shuffle_time_of_day;
@@ -3195,7 +3218,7 @@ private:
                 }
                 // W7: the weather's sound (rain, wind, crickets), made by the program
                 slider_row("Weather sound", "Rain, rain on the roof when you are under one, and wind, under the game's own effects volume. 0 is off.", settings.weather_sound, 0, 10);
-                if (!any_weather) {
+                if (settings.weather == 0 || settings.shuffle_weather) {
                     check_row("Crickets at night", "A couple of crickets on a clear night in an outdoor level.", settings.crickets);
                 }
             }
@@ -3219,7 +3242,7 @@ private:
         tooltip("A two-minute run for a high score.");
         indent_to_control();
         // the speed run needs a level with goals of its own (core/settings.hpp speed_run_level); a competition takes any level
-        const bool goals = speed_run_level(settings.quick_level);
+        const bool goals = settings.shuffle_level || speed_run_level(settings.quick_level);   // shuffled: the run picks a level with goals
         if (!goals) {
             speed_run_open = false;
         }

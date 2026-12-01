@@ -22,8 +22,9 @@ const std::array<HotkeyInfo, kHotkeyCount> kHotkeys = {{
     {"Retry", "Retry", "RETRY", "Restarts the current run. In a level only."},
     {"Quit to launcher", "Quit", "QUIT", "Closes the game and returns to the launcher."},
     {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Switches between windowed and fullscreen."},
-    {"Hour back", "HourBack", "HOUR_BACK", "Half an hour earlier (held: repeats). Only in a Quick Start with a time of day."},
-    {"Hour forward", "HourForward", "HOUR_FORWARD", "Half an hour later (held: repeats). Only in a Quick Start with a time of day."},
+    {"Hour back", "HourBack", "HOUR_BACK", "Half an hour earlier (held: repeats). Only in a Quick Start with a time of day or a weather set."},
+    {"Hour forward", "HourForward", "HOUR_FORWARD", "Half an hour later (held: repeats). Only in a Quick Start with a time of day or a weather set."},
+    {"Next weather", "Weather", "WEATHER", "The next weather: Default, Overcast, Rainy, Snowy and round again. Only in a Quick Start with a time of day or a weather set."},
 }};
 
 HotkeyBinding default_hotkey(Hotkey which) {
@@ -48,6 +49,9 @@ HotkeyBinding default_hotkey(Hotkey which) {
         break;
     case Hotkey::HourForward:
         binding.key = 0x1b;   // ]
+        break;
+    case Hotkey::Weather:
+        binding.key = 0x2b;   // \ (beside ] on most keyboards)
         break;
     }
     return binding;
@@ -109,6 +113,16 @@ void shuffle_quick_start(Settings& s, std::uint32_t random) {
         z ^= z >> 16;
         return static_cast<int>(z % static_cast<std::uint32_t>(count));
     };
+    if (s.shuffle_level) {
+        int levels[kLevelNames.size()];
+        int count = 0;
+        for (int k = 0; k < static_cast<int>(kLevelNames.size()); ++k) {
+            if (s.quick_mode != 2 || speed_run_level(k)) {
+                levels[count++] = k;
+            }
+        }
+        s.quick_level = levels[draw(count)];
+    }
     if (s.shuffle_skater) {
         int skaters[kSkaterNames.size()];
         int count = 0;
@@ -121,10 +135,10 @@ void shuffle_quick_start(Settings& s, std::uint32_t random) {
         s.quick_look = draw(skater_style_count(s.quick_skater));
     }
     if (s.shuffle_time_of_day) {
-        s.time_of_day = 1 + draw(static_cast<int>(kTimeOfDayNames.size()) - 1);
+        s.time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
     }
     if (s.shuffle_weather) {
-        s.weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
+        s.weather = draw(static_cast<int>(kWeatherNames.size()));
     }
 }
 
@@ -454,6 +468,7 @@ Settings read_settings(const IniFile& ini) {
     }
     s.quick_look = std::clamp(ini.get_int(kGame, "QuickLook", d.quick_look), 0, skater_style_count(s.quick_skater) - 1);
     s.max_stats = ini.get_bool(kGame, "MaxStats", d.max_stats);
+    s.shuffle_level = ini.get_bool(kGame, "ShuffleLevel", d.shuffle_level);
     s.shuffle_skater = ini.get_bool(kGame, "ShuffleSkater", d.shuffle_skater);
     s.shuffle_time_of_day = ini.get_bool(kAtmosphere, "ShuffleTimeOfDay", d.shuffle_time_of_day);
     s.shuffle_weather = ini.get_bool(kAtmosphere, "ShuffleWeather", d.shuffle_weather);
@@ -583,6 +598,7 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kGame, "QuickSkater", s.quick_skater);
     ini.set_int(kGame, "QuickLook", s.quick_look);
     ini.set_bool(kGame, "MaxStats", s.max_stats);
+    ini.set_bool(kGame, "ShuffleLevel", s.shuffle_level);
     ini.set_bool(kGame, "ShuffleSkater", s.shuffle_skater);
     ini.set_bool(kAtmosphere, "ShuffleTimeOfDay", s.shuffle_time_of_day);
     ini.set_bool(kAtmosphere, "ShuffleWeather", s.shuffle_weather);
@@ -726,14 +742,16 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
                          kWeatherKeys[std::clamp(s.weather, 0, 3)];
             // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
             const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };
-            if (s.weather > 0) {
+            // the weather's rows: with that weather, or when they are not the engine's defaults (the Next weather key can bring any weather in during the run)
+            if (s.weather > 0 || s.weather_intensity != 5 || s.weather_wind != 0) {
                 atmosphere += ",intensity=" + tenths(std::clamp(s.weather_intensity, 0, 10)) + ",wind=" + tenths(std::clamp(s.weather_wind, -10, 10));
-                // W6: what the weather leaves on the ground (rain: wet, snow: settled), each only with its own weather
-                if (s.weather == 2) {
-                    atmosphere += ",wet=" + tenths(std::clamp(s.wet_ground, 0, 10));
-                } else if (s.weather == 3) {
-                    atmosphere += ",cover=" + tenths(std::clamp(s.snow_cover, 0, 10));
-                }
+            }
+            // W6: what the weather leaves on the ground (rain: wet, snow: settled)
+            if (s.weather == 2 || s.wet_ground != 10) {
+                atmosphere += ",wet=" + tenths(std::clamp(s.wet_ground, 0, 10));
+            }
+            if (s.weather == 3 || s.snow_cover != 10) {
+                atmosphere += ",cover=" + tenths(std::clamp(s.snow_cover, 0, 10));
             }
             // W7: the weather's sound, only when it is not the default (full, crickets on)
             if (s.weather_sound != 10) {
