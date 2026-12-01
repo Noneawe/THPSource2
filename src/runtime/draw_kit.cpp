@@ -8,6 +8,7 @@
 #include "math_kit.hpp"
 #include "render_presentation.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -247,18 +248,14 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     } else {
         scene.look.lit[3] = 0.0f;
     }
-    g_output.atmosphere(&scene.look);
-    // W3: the sky and the shadow. The game's time runs while the pause menu is not up.
-    if (global_word(m_, kPausedWord) == 0) {
-        sky_seconds_ += framepacing::pacing().period_ticks / 60.0;
-    }
-    shadow_fade_ = atmosphere::shadow_strength(state, static_cast<int>(level_number));
+    // W5: the level's cover map (stops the drops; W6: keeps the ground under a roof dry), read from the game's memory once a level
     if (in_view && precipitation_wanted) {
         const std::uint32_t head = weather::environment_head(m_);
         if (!cover_.built() || head != cover_head_ || cover_level_ != static_cast<int>(level_number)) {
             if (weather::collect_cover(m_, cover_)) {   // an empty list (a load not done) is tried again next scene
                 cover_head_ = head;
                 cover_level_ = static_cast<int>(level_number);
+                cover_sent_level_ = -1;
                 // OT_COVER_DUMP=<prefix>: a picture of the cover map (red: ground under a roof) at <prefix>_L<level>.ppm, for a check by eye
                 if (const char* dump = std::getenv("OT_COVER_DUMP"); dump != nullptr && *dump != '\0') {
                     const std::string path = std::string(dump) + "_L" + std::to_string(level_number) + ".ppm";
@@ -267,6 +264,45 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
                 }
             }
         }
+    }
+    // W6: the ground answers the weather: wet under rain, snow lying on it, stepped on the game's time (a pause holds it); only where the video has the level's cover map
+    {
+        const bool paused = global_word(m_, kPausedWord) != 0;
+        const float step = paused ? 0.0f : static_cast<float>(framepacing::pacing().period_ticks / 60.0);
+        const bool fresh = surface_level_ != static_cast<int>(level_number);
+        surface_ = atmosphere::surface_step(state, static_cast<int>(level_number), surface_, step, fresh);
+        surface_level_ = static_cast<int>(level_number);
+        const bool have_cover = cover_.built() && cover_level_ == static_cast<int>(level_number) && g_output.cover != nullptr;
+        if (have_cover && cover_sent_level_ != cover_level_) {
+            cover_.top_layer(cover_top_);
+            OtHalCover given{};
+            given.level = cover_level_;
+            given.width = cover_.width();
+            given.height = cover_.depth();
+            given.min_x = cover_.min_x();
+            given.min_z = cover_.min_z();
+            given.cell = cover_.cell();
+            given.top = cover_top_.data();
+            g_output.cover(&given);
+            cover_sent_level_ = cover_level_;
+        }
+        if (have_cover && in_view && scene.look.projection[0] > 0.0f && (surface_.wet > 0.0f || surface_.snow > 0.0f)) {
+            scene.look.surface[0] = surface_.wet;
+            scene.look.surface[1] = surface_.snow;
+            scene.look.surface[2] = weather_now.precipitation == 1 ? 1.0f : 0.0f;
+            scene.look.surface[3] = static_cast<float>(std::fmod(sky_seconds_, 3600.0));
+            scene.look.reflect[0] = static_cast<float>((scene.clear >> 16) & 0xffu) / 255.0f;
+            scene.look.reflect[1] = static_cast<float>((scene.clear >> 8) & 0xffu) / 255.0f;
+            scene.look.reflect[2] = static_cast<float>(scene.clear & 0xffu) / 255.0f;
+        }
+    }
+    g_output.atmosphere(&scene.look);
+    // W3: the sky and the shadow. The game's time runs while the pause menu is not up.
+    if (global_word(m_, kPausedWord) == 0) {
+        sky_seconds_ += framepacing::pacing().period_ticks / 60.0;
+    }
+    shadow_fade_ = atmosphere::shadow_strength(state, static_cast<int>(level_number));
+    if (in_view && precipitation_wanted) {
         precipitation_.kind = weather_now.precipitation == 2 ? weather::kSnow : weather::kRain;
         precipitation_.intensity = state.intensity;
         precipitation_.wind = state.wind;

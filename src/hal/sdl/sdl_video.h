@@ -73,6 +73,9 @@ void ot_hal_sdl_video_gl_options(const OtHalSdlVideoOptions *options);
 /* The grade of the scene about to be drawn (weather.md): the first call builds a second shader program, which only the draws that carry OT_HAL_DRAW_ATMOSPHERE use (a
  * level's world, with the vertex colour as the light before the fog). Never called, no GL call differs. */
 void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look);
+/* W6: the level's cover map (video.h, OtHalCover), for wet ground and settled snow: copied into a texture the atmosphere program reads. Given again when the level changes;
+ * never called, the program has no surface. */
+void ot_hal_sdl_video_gl_cover(const OtHalCover *cover);
 /* The lit textures are on (weather.md, W4): windows, lamps and signs on the built-in list (sdl_video.h's lit_textures.h) keep their light at night, a car's headlights are off by
  * day, and the lit faces light the ground near them. `overrides` is the text of the player's Config\Atmosphere\lit_textures.txt (a line `+<key>` adds a texture, `-<key>` takes one
  * off; `#` starts a comment), or 0. Call it before the textures are uploaded, once; never called, no texture is looked at. */
@@ -118,6 +121,7 @@ typedef struct OtHalVideoStats {
     uint32_t atmo_draws;   /* the game's draws in the atmosphere's program */
     uint32_t atmo_lamp_draws; /* GL calls in it lit by the lamps (a run of draws is one call: gl_draws) */
     uint32_t atmo_sky_draws;  /* GL calls in it that sent the sky band (a sky draw is a call of its own) */
+    uint32_t atmo_surface_draws; /* W6: GL calls in it whose ground answers the weather (wet, snow) */
     uint32_t program_switches; /* glUseProgram calls made by draws */
     uint32_t lit_harvests; /* draws of a lit texture searched for lamps */
     uint32_t lamps;        /* lamps found in this level so far (now) */

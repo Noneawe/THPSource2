@@ -22,6 +22,9 @@ int main() {
     CHECK(atmo::parse("hour=own", s) && s.on && s.hour < 0.0f && s.weather == atmo::kClear);
     CHECK(atmo::parse("hour=25", s) && s.hour == 1.0f);   // the day wraps
     CHECK(atmo::parse("weather=snow,passing=frozen", s) && s.weather == atmo::kSnow && s.hour < 0.0f);
+    CHECK(s.wet_ground == 1.0f && s.snow_cover == 1.0f);   // W6: full strength unless the launcher says otherwise
+    CHECK(atmo::parse("weather=rain,wet=0.3,cover=2", s) && s.wet_ground == 0.3f && s.snow_cover == 1.0f);   // clamped to 0..1
+    CHECK(atmo::parse("weather=rain,wet=-1", s) && s.wet_ground == 0.0f);
 
     // the setters wrap, clamp and count
     atmo::state() = atmo::State{};
@@ -331,6 +334,60 @@ int main() {
         clock.hour = 12.5f;
         const atmo::Scene noon = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);
         CHECK(noon.look.sky_zenith[3] == 0.0f);
+    }
+
+    // W6: the ground's wetness and snow, stepped on the game's time: a level is entered wet in the rain and with patches of snow; the rain wets within half a minute and the
+    // ground drains over a minute; snow grows toward a blanket; nothing indoors, nothing with the strength at 0, nothing in clear weather
+    {
+        atmo::State rain{};
+        rain.on = true;
+        rain.weather = atmo::kRain;
+        rain.intensity = 1.0f;
+        const atmo::Surface wet = atmo::surface_step(rain, 4, atmo::Surface{}, 0.0f, true);
+        CHECK(wet.wet == 1.0f && wet.snow == 0.0f);
+        rain.intensity = 0.0f;
+        CHECK(std::fabs(atmo::surface_target(rain, 4).wet - 0.65f) < 1e-6f);   // the lightest rain still wets
+        CHECK(atmo::surface_target(rain, 12).wet == 0.0f && atmo::surface_target(rain, 0).wet == 0.0f);   // the Warehouse and the Hangar are indoors
+        rain.wet_ground = 0.0f;
+        CHECK(atmo::surface_step(rain, 4, atmo::Surface{}, 0.0f, true).wet == 0.0f);   // off: W5's picture
+        atmo::State dry = rain;
+        dry.weather = atmo::kClear;
+        atmo::Surface drying = wet;
+        for (int frame = 0; frame < 30 * 30; ++frame) {   // half a minute at 30 frames a second
+            drying = atmo::surface_step(dry, 4, drying, 1.0f / 30.0f, false);
+        }
+        CHECK(drying.wet > 0.45f && drying.wet < 0.55f);
+        for (int frame = 0; frame < 30 * 31; ++frame) {
+            drying = atmo::surface_step(dry, 4, drying, 1.0f / 30.0f, false);
+        }
+        CHECK(drying.wet == 0.0f);
+        atmo::State wetting = rain;
+        wetting.wet_ground = 1.0f;
+        wetting.intensity = 1.0f;
+        atmo::Surface rising{};
+        for (int frame = 0; frame < 30 * 31; ++frame) {
+            rising = atmo::surface_step(wetting, 4, rising, 1.0f / 30.0f, false);
+        }
+        CHECK(rising.wet == 1.0f);
+        CHECK(atmo::surface_step(wetting, 4, rising, 5.0f, false).wet == 1.0f);   // a long frame is one second at most
+
+        atmo::State snow{};
+        snow.on = true;
+        snow.weather = atmo::kSnow;
+        snow.intensity = 1.0f;
+        atmo::Surface lying = atmo::surface_step(snow, 1, atmo::Surface{}, 0.0f, true);
+        CHECK(lying.wet == 0.0f && std::fabs(lying.snow - 0.6f) < 1e-6f);   // patches at first
+        for (int frame = 0; frame < 30 * 120; ++frame) {
+            lying = atmo::surface_step(snow, 1, lying, 1.0f / 30.0f, false);
+        }
+        CHECK(lying.snow > 0.95f && lying.snow <= 1.0f);   // a blanket after two minutes
+        CHECK(atmo::surface_step(snow, 1, lying, 0.0f, false).snow == lying.snow);   // a pause holds it
+        snow.intensity = 0.0f;
+        CHECK(std::fabs(atmo::surface_target(snow, 1).snow - 0.5f) < 1e-6f);
+        snow.snow_cover = 0.0f;
+        CHECK(atmo::surface_target(snow, 1).snow == 0.0f);
+        snow.on = false;
+        CHECK(atmo::surface_target(snow, 1).snow == 0.0f);
     }
 
     std::cout << "atmosphere test ok\n";

@@ -170,11 +170,12 @@ bool parse(const char* text, State& out) {
                 s.rare = value == "on";
                 any = true;
             }
-        } else if (key == "intensity" || key == "wind") {
+        } else if (key == "intensity" || key == "wind" || key == "wet" || key == "cover") {
             char* stop = nullptr;
             const float number = std::strtof(value.c_str(), &stop);
             if (stop != value.c_str() && number == number) {
-                (key == "intensity" ? s.intensity : s.wind) = clampf(number, key == "intensity" ? 0.0f : -1.0f, 1.0f);
+                float& target = key == "intensity" ? s.intensity : (key == "wind" ? s.wind : (key == "wet" ? s.wet_ground : s.snow_cover));
+                target = clampf(number, key == "wind" ? -1.0f : 0.0f, 1.0f);
                 any = true;
             }
         }
@@ -887,6 +888,39 @@ WeatherLook weather_look(const State& st) {
         break;
     }
     return w;
+}
+
+// ---- W6: wet ground and settled snow ---------------------------------------------------------------------------------------------------------------------------------
+
+Surface surface_target(const State& st, int level) {
+    Surface target{};
+    if (!st.on || level < 0 || level > 12 || level_info(level).indoor) {
+        return target;
+    }
+    const float i = clampf(st.intensity, 0.0f, 1.0f);
+    if (st.weather == kRain) {
+        target.wet = clampf(st.wet_ground, 0.0f, 1.0f) * (0.65f + 0.35f * i);   // the lightest rain still wets the street
+    } else if (st.weather == kSnow) {
+        target.snow = clampf(st.snow_cover, 0.0f, 1.0f) * (0.5f + 0.5f * i);
+    }
+    return target;
+}
+
+Surface surface_step(const State& st, int level, Surface now, float seconds, bool fresh) {
+    const Surface target = surface_target(st, level);
+    if (fresh) {
+        return Surface{target.wet, target.snow * 0.6f};
+    }
+    const float dt = clampf(seconds, 0.0f, 1.0f);
+    const auto toward = [dt](float value, float goal, float rise, float fall) {
+        if (value < goal) {
+            return std::min(goal, value + dt / rise);
+        }
+        return std::max(goal, value - dt / fall);
+    };
+    now.wet = toward(now.wet, target.wet, 30.0f, 60.0f);
+    now.snow = toward(now.snow, target.snow, 300.0f, 120.0f);   // 0.6 to 1 of the target in two minutes: a whole blanket would take five
+    return now;
 }
 
 float daylight(const State& st, int level) {

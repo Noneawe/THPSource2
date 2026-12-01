@@ -20,6 +20,8 @@ struct State {
     int weather = kClear;     // W5: overcast changes the light, rain and snow do too and fall
     float intensity = 0.5f;   // 0..1: how hard it rains or snows (W5)
     float wind = 0.0f;        // (W5)
+    float wet_ground = 1.0f;  // W6: how strongly rain wets the open ground, 0..1 (0: W5's picture)
+    float snow_cover = 1.0f;  // W6: how strongly snow settles on the open ground, 0..1 (0: W5's picture)
     bool moon_full = false;   // W3: the moon is always full; otherwise it has the real date's phase (OT_ATMOSPHERE moon=full|real)
     bool rare = true;         // W3: a shooting star at night (OT_ATMOSPHERE rare=off is the plain sky)
     std::uint32_t revision = 0;   // incremented by every change: a look is worked out again when it differs
@@ -27,7 +29,7 @@ struct State {
 
 [[nodiscard]] State& state();
 
-// OT_ATMOSPHERE=hour=19.5,weather=rain,intensity=0.6,wind=0.2 (hour=own: the level's own). False when the text names nothing it understands; the state is then left off.
+// OT_ATMOSPHERE=hour=19.5,weather=rain,intensity=0.6,wind=0.2,wet=1.0,cover=1.0 (hour=own: the level's own). False when the text names nothing it understands; the state is then left off.
 bool parse(const char* text, State& out);
 
 // The setters the live hour keys and the mod menu call. They clamp, and bump the revision.
@@ -71,6 +73,17 @@ struct WeatherLook {
 [[nodiscard]] WeatherLook weather_look(const State& state);
 // How bright the day is in a level at the state's hour (the level's own when none), 0..1: the colour of the drops follows it
 [[nodiscard]] float daylight(const State& state, int level);
+
+// ---- W6: wet ground and settled snow ---------------------------------------------------------------------------------------------------------------------------------
+// How wet the open ground is and how much snow lies on it, 0..1 each, stepped once a scene on the game's own time. Rain wets the ground within half a minute and it drains over
+// a minute after; snow builds from patches toward a blanket over two minutes and melts over two after. A level is entered already wet (it has been raining) and with patches of
+// snow (`fresh`). The targets follow the intensity and the player's strengths; an indoor level has none.
+struct Surface {
+    float wet = 0.0f;
+    float snow = 0.0f;
+};
+[[nodiscard]] Surface surface_target(const State& state, int level);
+[[nodiscard]] Surface surface_step(const State& state, int level, Surface now, float seconds, bool fresh);
 
 // ---- W4: night lights ------------------------------------------------------------------------------------------------------------------------------------------------
 // How far the lights of a place are on at an hour, 0..1: off by day, coming on from 17.5 h to 20.5 h, off again from 5 h to 7 h

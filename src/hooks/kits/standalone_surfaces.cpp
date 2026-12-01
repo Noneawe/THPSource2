@@ -155,6 +155,12 @@ extern "C" __declspec(dllexport) void __cdecl ot_standalone_set_atmosphere_sink(
     opentony::runtime::drawkit::set_output(opentony::kitdll::g_draw_output);
 }
 
+// W6: the video's atmosphere program also takes the level's cover map (wet ground, settled snow under the open sky only); without a sink the ground does not answer the weather.
+extern "C" __declspec(dllexport) void __cdecl ot_standalone_set_cover_sink(void(__cdecl* sink)(const OtHalCover* cover)) {
+    opentony::kitdll::g_draw_output.cover = sink;
+    opentony::runtime::drawkit::set_output(opentony::kitdll::g_draw_output);
+}
+
 // The draw path's counts since the start (draw_kit.hpp, Counters): draws, unsupported, presents, packets, no texture, oversized, faded
 extern "C" __declspec(dllexport) void __cdecl ot_standalone_draw_counters(std::uint32_t out[7]) {
     const auto& c = opentony::runtime::drawkit::counters();

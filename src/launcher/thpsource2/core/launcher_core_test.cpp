@@ -179,6 +179,8 @@ void test_settings() {
     game.weather = 2;
     game.weather_intensity = 8;
     game.weather_wind = -4;
+    game.wet_ground = 7;
+    game.snow_cover = 2;
     game.show_fps = true;
     game.hide_hud = true;
     game.directinput_pads = true;
@@ -254,15 +256,21 @@ void test_settings() {
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear");
         quick.time_of_day = 0;
         quick.weather = 2;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
         quick.weather = 1;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=overcast,intensity=0.5,wind=0.0");
         quick.weather = 3;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0,cover=1.0");
+        quick.snow_cover = 3;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0,cover=0.3");
+        quick.snow_cover = 10;
         quick.weather = 2;
         quick.weather_intensity = 10;
         quick.weather_wind = -3;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=1.0,wind=-0.3");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=1.0,wind=-0.3,wet=1.0");
+        quick.wet_ground = 0;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=1.0,wind=-0.3,wet=0.0");
+        quick.wet_ground = 10;
         quick.weather_intensity = 5;
         quick.weather_wind = 0;
         {   // the lit textures' overrides file (W4): handed over with an atmosphere, never without one
@@ -337,7 +345,7 @@ void test_settings() {
           std::any_of(old_env.begin(), old_env.end(), [](const auto& entry) { return entry.first == "OT_ASPECT" && entry.second == "window"; }));
     CHECK(reloaded.unlock_cheats && reloaded.unlock_movies && !reloaded.quick_start && reloaded.quick_level == 12 && reloaded.quick_skater == 19 &&
           reloaded.quick_mode == 1 && reloaded.quick_look == 3);
-    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && default_settings().time_of_day == 0 && default_settings().weather == 0);
+    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && default_settings().time_of_day == 0 && default_settings().weather == 0);
     CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 4 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
     CHECK(reloaded.hide_hud && !default_settings().hide_hud);
     CHECK(reloaded.directinput_pads && !default_settings().directinput_pads);

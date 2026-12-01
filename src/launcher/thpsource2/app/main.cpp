@@ -3052,6 +3052,11 @@ private:
         if (settings.weather >= 2 && settings.weather <= 3) {   // rainy, snowy: how much, and which way
             slider_row("Intensity", "How hard it rains or snows.", settings.weather_intensity, 0, 10);
             slider_row("Wind", "The slant of the rain and the drift of the snow, along the level's x axis. 0 falls straight down.", settings.weather_wind, -10, 10);
+            if (settings.weather == 2) {
+                slider_row("Wet ground", "How wet the open ground gets: darker paint, a shine of the sky at a low angle, puddles and rings where the drops land. Under a roof the ground stays dry. 0 is off.", settings.wet_ground, 0, 10);
+            } else {
+                slider_row("Snow cover", "How much snow lies on the open ground: patches at first, more as the run goes on; never on steep faces, and the paint shows through a little. 0 is off.", settings.snow_cover, 0, 10);
+            }
         }
         note_if(true, "Experimental: the Quick Start buttons only.");
         section("Start");
@@ -3565,6 +3570,8 @@ private:
         fresh.weather = settings.weather;
         fresh.weather_intensity = settings.weather_intensity;
         fresh.weather_wind = settings.weather_wind;
+        fresh.wet_ground = settings.wet_ground;
+        fresh.snow_cover = settings.snow_cover;
         fresh.quick_trick_set = settings.quick_trick_set;
         fresh.speed_run_cash = settings.speed_run_cash;
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo

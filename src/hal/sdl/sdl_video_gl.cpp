@@ -173,7 +173,53 @@ const char *kAtmosphereFragmentShader =
     "uniform vec4 u_sky_h;\n"    // the sky behind: rgb at the horizon
     "uniform vec4 u_sky_z;\n"    // rgb overhead, w how far the texels are turned grey
     "uniform vec4 u_sky_band[64];\n" // the band's lowest and highest elevation (as its sine) in 128 bins of azimuth, two to a vec4 (lowest > highest: not seen)
+    "uniform int u_surf;\n"      // W6: this draw's ground answers the weather (a projected, unblended world draw with the level's cover map)
+    "uniform vec4 u_surface;\n"  // wet, snow cover, ripples (raining now), the game's seconds
+    "uniform vec4 u_reflect;\n"  // rgb: the sky the wet ground shows at a grazing angle
+    "uniform sampler2D u_cover;\n" // the cover map: the topmost surface's height (world y, down positive) of each cell, 32767 none
+    "uniform vec4 u_cover_at;\n" // the map's corner x, z, 1 / cell, the height above a pixel that makes a roof
     "out vec4 o_color;\n"
+    // W6's helpers: a fixed hash of a cell (the host's own numbers, never the game's), value noise on the world's ground plane, the rings of drops landing
+    "uint hash_u(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }\n"
+    "float hash2(ivec2 c) { return float(hash_u(uint(c.x) * 0x9e3779b1u ^ hash_u(uint(c.y) + 0x632be5abu)) >> 8) * (1.0 / 16777216.0); }\n"
+    "float vnoise(vec2 x) {\n"
+    "    vec2 i = floor(x);\n"
+    "    vec2 f = x - i;\n"
+    "    vec2 u = f * f * (3.0 - 2.0 * f);\n"
+    "    ivec2 c = ivec2(i) + ivec2(65536);\n"
+    "    return mix(mix(hash2(c), hash2(c + ivec2(1, 0)), u.x), mix(hash2(c + ivec2(0, 1)), hash2(c + ivec2(1, 1)), u.x), u.y);\n"
+    "}\n"
+    // how open the sky is over a pixel, 0..1: each of the four nearest cells is open when its topmost surface is not a roof's height above the pixel; blended over a cell, so the
+    // dry ground under a roof has a soft edge
+    "float cover_open(vec3 p) {\n"
+    "    vec2 c = (p.xz - u_cover_at.xy) * u_cover_at.z - vec2(0.5);\n"
+    "    vec2 i = floor(c);\n"
+    "    vec2 f = c - i;\n"
+    "    ivec2 size = textureSize(u_cover, 0);\n"
+    "    float o = 0.0;\n"
+    "    for (int k = 0; k < 4; ++k) {\n"
+    "        ivec2 q = ivec2(i) + ivec2(k & 1, k >> 1);\n"
+    "        float top = (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) ? 32767.0 : texelFetch(u_cover, q, 0).r;\n"
+    "        float w = ((k & 1) == 1 ? f.x : 1.0 - f.x) * ((k >> 1) == 1 ? f.y : 1.0 - f.y);\n"
+    "        o += (top >= p.y - u_cover_at.w ? 1.0 : 0.0) * w;\n"
+    "    }\n"
+    "    return smoothstep(0.0, 1.0, o);\n"
+    "}\n"
+    // rings where drops land: two offset grids of 56-unit cells, a ring in each that grows from its own point and fades, each on its own phase
+    "float ripple(vec2 q, float t) {\n"
+    "    float r = 0.0;\n"
+    "    for (int layer = 0; layer < 2; ++layer) {\n"
+    "        vec2 g = q / 56.0 + vec2(float(layer) * 0.5);\n"
+    "        vec2 i = floor(g);\n"
+    "        ivec2 c = ivec2(i) + ivec2(65536 + layer * 977);\n"
+    "        float ph = fract(t * 1.4 + hash2(c));\n"
+    "        vec2 centre = i + vec2(0.3) + 0.4 * vec2(hash2(c + ivec2(13, 7)), hash2(c + ivec2(5, 31)));\n"
+    "        float d = length(g - centre) * 56.0;\n"
+    "        float x = (d - ph * 18.0) / 2.5;\n"
+    "        r += exp(-x * x) * (1.0 - ph) * step(0.55, hash2(c + ivec2(71, 3)));\n"
+    "    }\n"
+    "    return r;\n"
+    "}\n"
     "void main() {\n"
     "    vec4 color = u_flat != 0 ? v_flat_color : v_color;\n"
     "    vec3 light = color.rgb;\n"
@@ -184,33 +230,66 @@ const char *kAtmosphereFragmentShader =
     "    light = max(light, vec3(u_tone.y));\n"
     // lamp light on what is near a lit face: the pixel's place in the world from its depth (the plan's W1: world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw, f / rhw)), the face's
     // direction from the screen derivatives (turned toward the camera: what is seen faces it), a soft pool by distance, kept off faces that point away from the lamp
-    "    if (u_lamps > 0) {\n"
+    "    vec3 p = vec3(0.0);\n"
+    "    vec3 n = vec3(0.0, -1.0, 0.0);\n"
+    "    float nl = 0.0;\n"
+    "    vec3 lamp = vec3(0.0);\n"
+    "    if (u_lamps > 0 || u_surf != 0) {\n"
     "        vec2 px = vec2(gl_FragCoord.x / u_screen.z * u_screen.x, (1.0 - gl_FragCoord.y / u_screen.w) * u_screen.y) - vec2(0.5);\n"
     "        vec3 v = vec3(px.x - u_proj.y, px.y - u_proj.z, u_proj.x) / gl_FragCoord.w;\n"
-    "        vec3 p = u_view_pos.xyz + vec3(dot(u_view_inv[0].xyz, v), dot(u_view_inv[1].xyz, v), dot(u_view_inv[2].xyz, v));\n"
-    "        vec3 n = cross(dFdx(p), dFdy(p));\n"
-    "        float nl = length(n);\n"
+    "        p = u_view_pos.xyz + vec3(dot(u_view_inv[0].xyz, v), dot(u_view_inv[1].xyz, v), dot(u_view_inv[2].xyz, v));\n"
+    "        n = cross(dFdx(p), dFdy(p));\n"
+    "        nl = length(n);\n"
     "        n = nl > 0.0 ? n / nl : vec3(0.0, -1.0, 0.0);\n"
     "        if (dot(n, u_view_pos.xyz - p) < 0.0) n = -n;\n"
-    "        vec3 add = vec3(0.0);\n"
+    "    }\n"
+    "    if (u_lamps > 0) {\n"
     "        for (int i = 0; i < u_lamps; ++i) {\n"
     "            vec3 d = u_lamp_pos[i].xyz - p;\n"
     "            float dist = length(d);\n"
     "            float f = clamp(1.0 - dist / u_lamp_pos[i].w, 0.0, 1.0);\n"
     "            float facing = nl > 0.0 ? smoothstep(-0.2, 0.4, dot(n, d / max(dist, 1.0))) : 0.5;\n"
-    "            add += u_lamp_col[i].rgb * (f * f * facing);\n"
+    "            lamp += u_lamp_col[i].rgb * (f * f * facing);\n"
     "        }\n"
-    "        light += add * u_lamp_gain * (u_mode == 3 ? 0.5 : 1.0);\n"
+    "        lamp *= u_lamp_gain * (u_mode == 3 ? 0.5 : 1.0);\n"
+    "        light += lamp;\n"
     "    }\n"
     "    float fog = clamp(1.0 - v_fog, 0.0, 1.0);\n"
     "    if (u_fog.w > 0.0) fog = max(fog, u_fog.w * clamp((u_distance / gl_FragCoord.w - 0.1) / 0.9, 0.0, 1.0));\n"
     "    vec3 raw = mix(color.rgb, u_fog.rgb, fog);\n" // the light as the art has it, before the grade (the lit texels use it)
+    "    vec3 graded = light;\n"   // the graded light before the fog (settled snow is lit by it)
     "    light = mix(light, u_fog.rgb, fog);\n"
     "    vec4 lit = vec4(light, color.a);\n"
     "    vec4 result = lit;\n"
     "    vec4 tex = vec4(1.0);\n"
     "    if (u_mode >= 1) tex = texture(u_texture, v_uv);\n"
     "    if (u_sky_on != 0) tex.rgb = mix(tex.rgb, vec3(dot(tex.rgb, vec3(0.299, 0.587, 0.114))), u_sky_z.w);\n"
+    // W6: the ground answers the weather. Where the sky is open over a pixel (the cover map) the paint darkens and deepens when wet (walls less than the ground), and on flat
+    // ground a slow noise picks puddles, darker still; snow lies on faces that point up, through a noise edge that grows from patches to a blanket with the cover, never on a
+    // face steeper than about 40 degrees, and capped so the paint underneath shows a little
+    "    float wet = 0.0;\n"
+    "    float puddle = 0.0;\n"
+    "    float snow = 0.0;\n"
+    "    float upness = 0.0;\n"
+    "    float nearby = 0.0;\n"
+    "    float paint = dot(tex.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "    if (u_surf != 0 && u_mode >= 2) {\n"
+    "        float open = cover_open(p);\n"
+    "        upness = nl > 0.0 ? -n.y : 0.0;\n"
+    "        nearby = 1.0 - smoothstep(2200.0, 4200.0, length(p - u_view_pos.xyz));\n"
+    "        if (u_surface.x > 0.0) {\n"
+    "            wet = u_surface.x * open;\n"
+    "            puddle = wet * smoothstep(0.85, 0.97, upness) * smoothstep(0.56, 0.72, vnoise(p.xz / 420.0) * 0.7 + vnoise(p.xz / 130.0) * 0.3);\n"
+    "            float darken = wet * mix(0.45, 1.0, smoothstep(0.3, 0.8, upness));\n"
+    "            vec3 soaked = max(mix(vec3(paint), tex.rgb, 1.3) * 0.6, vec3(0.0));\n"
+    "            tex.rgb = mix(tex.rgb, soaked, clamp(darken * 0.85 + puddle * 0.15, 0.0, 1.0)) * (1.0 - 0.25 * puddle);\n"
+    "        }\n"
+    "        if (u_surface.y > 0.0) {\n"
+    "            float pattern = vnoise(p.xz / 300.0) * 0.6 + vnoise(p.xz / 90.0) * 0.3 + mix(0.5, vnoise(p.xz / 23.0), nearby) * 0.1;\n"
+    "            float edge = 1.0 - u_surface.y * 1.15;\n"
+    "            snow = smoothstep(edge - 0.04, edge + 0.04, pattern) * open * smoothstep(0.74, 0.90, upness) * 0.78;\n"
+    "        }\n"
+    "    }\n"
     "    if (u_mode == 1) result = tex;\n"
     "    else if (u_mode == 2) result = tex * lit;\n"
     "    else if (u_mode == 3) result = tex * lit * vec4(2.0, 2.0, 2.0, 1.0);\n"
@@ -222,6 +301,24 @@ const char *kAtmosphereFragmentShader =
     "        vec3 emit = tex.rgb * (raw * (1.0 + 1.5 * u_lit.z) + vec3(0.2 * u_lit.z * (1.0 - fog))) * (u_mode == 3 ? 2.0 : 1.0);\n"
     "        result.rgb = mix(result.rgb, emit, mask * u_lit.x);\n"
     "        result.rgb *= 1.0 - mix(0.45, 1.0, blended) * u_lit.y * mask;\n"
+    "    }\n"
+    // W6: the snow, lit as the ground is and fogged as a texture is (the paint shows faintly through it); then the wet ground's sheen: the sky's colour (and the lamps' light)
+    // at grazing angles (Schlick's curve), stronger on the puddles, with the rings of the rain on them near the camera
+    "    if (u_surf != 0 && u_mode >= 2) {\n"
+    "        if (snow > 0.0) {\n"
+    "            float scale = u_mode == 3 ? 2.0 : 1.0;\n"
+    "            vec3 lit_snow = mix(graded * (u_mode == 3 ? 0.85 : 1.45), u_fog.rgb, fog) * scale;\n"
+    "            vec3 flake = vec3(0.90, 0.93, 0.98) * mix(0.62, 1.0, clamp(paint * 1.6, 0.0, 1.0));\n"
+    "            result.rgb = mix(result.rgb, min(flake * lit_snow, vec3(1.0)), snow);\n"
+    "        }\n"
+    "        if (wet > 0.0) {\n"
+    "            float ndv = clamp(dot(n, normalize(u_view_pos.xyz - p)), 0.0, 1.0);\n"
+    "            float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);\n"
+    "            float rings = u_surface.z > 0.0 ? ripple(p.xz, u_surface.w) * nearby : 0.0;\n"
+    "            float face = smoothstep(0.5, 0.9, upness);\n"
+    "            float sheen = face * (wet * 0.22 + puddle * 0.38) * fresnel * (1.0 + 1.5 * rings) + face * rings * (wet * 0.015 + puddle * 0.05);\n"
+    "            result.rgb += (u_reflect.rgb + lamp * 1.5) * sheen * (1.0 - fog);\n"
+    "        }\n"
     "    }\n"
     // the sky model's band: the pixel's view ray (W1's formula without the depth), its elevation and azimuth; near the band's lowest and highest elevation at that azimuth
     // (interpolated between the bins) the model fades into the sky behind it, which the host drew with the same gradient
@@ -629,6 +726,13 @@ int32_t g_plain_coverage = -1;     // u_coverage as last set in the plain progra
 int g_atmo_class_set = -1;         // the class whose grade the program holds (-1: none)
 bool g_atmo_tried = false;
 GLint g_atmo_sky_on = -1, g_atmo_sky_h = -1, g_atmo_sky_z = -1, g_atmo_sky_band = -1;
+// W6: the level's cover map (ot_hal_sdl_video_gl_cover) as a float texture on unit 2, which nothing else binds; the surface uniforms are sent once a look
+GLint g_atmo_surf = -1, g_atmo_surface = -1, g_atmo_reflect = -1, g_atmo_cover_at = -1;
+GLuint g_cover_texture = 0;
+int32_t g_cover_level = -1;
+float g_cover_at[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+uint32_t g_atmo_surface_sent = ~0u;   // the look whose surface uniforms the program has
+const float kCoverRoof = 240.0f;      // a surface this far above a pixel (world units; the skater is about 164 tall) keeps it dry
 // The sky models' band (W3 follow-up): per level, the lowest and highest elevation the sky class covers in each of 128 bins of azimuth, from the draws seen (they are placed by
 // the camera's rotation alone, so the band stays put in the directions); a new level forgets the last one's
 const int kSkyBins = 128;
@@ -2183,6 +2287,11 @@ void OT_HAL_CALL video_shutdown(void) {
     gl.glDeleteBuffers(1, &g_vertex_buffer);
     gl.glDeleteVertexArrays(1, &g_vertex_array);
     gl.glDeleteProgram(g_program);
+    if (g_cover_texture != 0) {
+        gl.glDeleteTextures(1, &g_cover_texture);
+        g_cover_texture = 0;
+        g_cover_level = -1;
+    }
     if (g_atmo_program != 0) {
         gl.glDeleteProgram(g_atmo_program);
         g_atmo_program = 0;
@@ -3103,11 +3212,18 @@ bool build_atmosphere_program() {
     g_atmo_sky_band = gl.glGetUniformLocation(g_atmo_program, "u_sky_band");
     g_atmo_lamp_pos = gl.glGetUniformLocation(g_atmo_program, "u_lamp_pos");
     g_atmo_lamp_col = gl.glGetUniformLocation(g_atmo_program, "u_lamp_col");
+    g_atmo_surf = gl.glGetUniformLocation(g_atmo_program, "u_surf");
+    g_atmo_surface = gl.glGetUniformLocation(g_atmo_program, "u_surface");
+    g_atmo_reflect = gl.glGetUniformLocation(g_atmo_program, "u_reflect");
+    g_atmo_cover_at = gl.glGetUniformLocation(g_atmo_program, "u_cover_at");
     gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_texture"), 0);
+    gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_cover"), 2);
+    gl.glUniform1i(g_atmo_surf, 0);
     gl.glUseProgram(g_program);
     g_atmo_current = false;
     g_atmo_view_sent = ~0u;
     g_atmo_lamps_sent = ~0u;
+    g_atmo_surface_sent = ~0u;
     // the specular word's alpha is the fourth attribute (the vertex array is the one every draw uses)
     gl.glBindVertexArray(g_vertex_array);
     gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
@@ -3129,7 +3245,7 @@ struct ReplayState {
     GLenum blend_src, blend_dst, blend_eq, depth_func;
     int plain_mode, plain_perspective, plain_flat, plain_alpha_test;   // the plain program's uniforms
     float plain_alpha_ref;
-    int atmo_mode, atmo_perspective, atmo_flat, atmo_alpha_test, atmo_coverage, atmo_lamps, atmo_sky;   // the atmosphere program's
+    int atmo_mode, atmo_perspective, atmo_flat, atmo_alpha_test, atmo_coverage, atmo_lamps, atmo_sky, atmo_surf;   // the atmosphere program's
     float atmo_alpha_ref, atmo_lamp_gain;
     float atmo_lit[4];
 };
@@ -3143,7 +3259,7 @@ void replay_reset(ReplayState &c) {
     c.blend_src = c.blend_dst = c.blend_eq = c.depth_func = ~0u;
     c.plain_mode = c.plain_perspective = c.plain_flat = c.plain_alpha_test = -1;
     c.plain_alpha_ref = kUnset;
-    c.atmo_mode = c.atmo_perspective = c.atmo_flat = c.atmo_alpha_test = c.atmo_coverage = c.atmo_lamps = c.atmo_sky = -1;
+    c.atmo_mode = c.atmo_perspective = c.atmo_flat = c.atmo_alpha_test = c.atmo_coverage = c.atmo_lamps = c.atmo_sky = c.atmo_surf = -1;
     c.atmo_alpha_ref = c.atmo_lamp_gain = kUnset;
     for (float &value : c.atmo_lit) {
         value = kUnset;
@@ -3185,15 +3301,23 @@ void set_atmosphere_lights(const OtHalDrawState *state, ReplayState &c) {
     }
     const int lamps = (cls != OT_HAL_ATMOSPHERE_SKY && (state->flags & OT_HAL_DRAW_PERSPECTIVE) && g_atmo_look.projection[0] > 0.0f) ? g_lamps_shown : 0;
     const int sky = (cls == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f && g_atmo_look.projection[0] > 0.0f) ? 1 : 0;
+    // W6: the ground answers the weather on a projected world draw that is not additive or subtractive (retail blends everything: opaque is ONE, ZERO, and a cut-out or the
+    // paint's alpha bit is SRC_ALPHA, INV_SRC_ALPHA), with this level's cover map
+    const bool glow = (state->flags & OT_HAL_DRAW_BLEND) && (state->dst_factor == OT_HAL_FACTOR_ONE || state->src_factor == OT_HAL_FACTOR_ZERO ||
+                                                            state->dst_factor == OT_HAL_FACTOR_INV_SRC_COLOR || state->blend_op != OT_HAL_BLEND_OP_ADD);
+    const int surf = (cls == OT_HAL_ATMOSPHERE_WORLD && (state->flags & OT_HAL_DRAW_PERSPECTIVE) && !glow && g_atmo_look.projection[0] > 0.0f &&
+                      g_cover_texture != 0 && g_cover_level == g_atmo_look.level && (g_atmo_look.surface[0] > 0.0f || g_atmo_look.surface[1] > 0.0f)) ? 1 : 0;
     uniform_int(g_atmo_lamps, lamps, c.atmo_lamps);
     uniform_int(g_atmo_sky_on, sky, c.atmo_sky);
+    uniform_int(g_atmo_surf, surf, c.atmo_surf);
+    g_stats.atmo_surface_draws += surf != 0 ? 1u : 0u;
     g_stats.atmo_lamp_draws += lamps > 0 ? 1u : 0u;
     g_stats.atmo_sky_draws += sky != 0 ? 1u : 0u;
     g_stats.lamps = static_cast<uint32_t>(g_lamp_count);
     g_stats.lamps_shown = static_cast<uint32_t>(g_lamps_shown);
     const int32_t target_w = g_target_width != 0 ? g_target_width : g_mode.width;
     const int32_t target_h = g_target_height != 0 ? g_target_height : g_mode.height;
-    if ((lamps > 0 || sky) && (g_atmo_view_sent != g_atmo_scene_serial || g_atmo_view_sent_target[0] != target_w || g_atmo_view_sent_target[1] != target_h)) {
+    if ((lamps > 0 || sky || surf) && (g_atmo_view_sent != g_atmo_scene_serial || g_atmo_view_sent_target[0] != target_w || g_atmo_view_sent_target[1] != target_h)) {
         g_atmo_view_sent = g_atmo_scene_serial;
         g_atmo_view_sent_target[0] = target_w;
         g_atmo_view_sent_target[1] = target_h;
@@ -3206,6 +3330,12 @@ void set_atmosphere_lights(const OtHalDrawState *state, ReplayState &c) {
         gl.glUniform4fv(g_atmo_sky_h, 1, g_atmo_look.sky_horizon);
         gl.glUniform4fv(g_atmo_sky_z, 1, g_atmo_look.sky_zenith);
         gl.glUniform4fv(g_atmo_sky_band, kSkyBins / 2, g_sky_band);
+    }
+    if (surf && g_atmo_surface_sent != g_atmo_scene_serial) {
+        g_atmo_surface_sent = g_atmo_scene_serial;
+        gl.glUniform4fv(g_atmo_surface, 1, g_atmo_look.surface);
+        gl.glUniform4fv(g_atmo_reflect, 1, g_atmo_look.reflect);
+        gl.glUniform4fv(g_atmo_cover_at, 1, g_cover_at);
     }
     if (lamps > 0) {
         uniform_float(g_atmo_lamp_gain, cls == OT_HAL_ATMOSPHERE_SKATER ? 0.6f : 1.0f, c.atmo_lamp_gain);
@@ -4128,6 +4258,51 @@ extern "C" void ot_hal_sdl_video_gl_atmosphere(const OtHalAtmosphere *look) {
         ++g_lamps_shown;
     }
     (void)taken;
+}
+
+// W6: the level's cover map (video.h, OtHalCover) into a float texture on unit 2 (the heights as they are; 32767 none), read by the atmosphere program with texelFetch. Unit 0
+// stays the active one.
+extern "C" void ot_hal_sdl_video_gl_cover(const OtHalCover *cover) {
+    if (cover == 0 || cover->top == 0 || cover->width <= 0 || cover->height <= 0 || !(cover->cell > 0.0f)) {
+        return;
+    }
+    GLint largest = 0;
+    gl.glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
+    if (cover->width > largest || cover->height > largest) {
+        fprintf(stderr, "video: cover map %dx%d is larger than the textures can be (%d): no wet ground or snow\n", static_cast<int>(cover->width), static_cast<int>(cover->height),
+                static_cast<int>(largest));
+        return;
+    }
+    flush_draws();   // the queued draws are of the map before
+    const size_t count = static_cast<size_t>(cover->width) * static_cast<size_t>(cover->height);
+    float *heights = static_cast<float *>(malloc(count * sizeof(float)));
+    if (heights == 0) {
+        return;
+    }
+    for (size_t k = 0; k < count; ++k) {
+        heights[k] = static_cast<float>(cover->top[k]);
+    }
+    if (g_cover_texture == 0) {
+        gl.glGenTextures(1, &g_cover_texture);
+    }
+    gl.glActiveTexture(GL_TEXTURE2);
+    gl.glBindTexture(GL_TEXTURE_2D, g_cover_texture);
+    gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, cover->width, cover->height, 0, GL_RED, GL_FLOAT, heights);
+    gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    gl.glActiveTexture(GL_TEXTURE0);
+    free(heights);
+    g_cover_level = cover->level;
+    g_cover_at[0] = cover->min_x;
+    g_cover_at[1] = cover->min_z;
+    g_cover_at[2] = 1.0f / cover->cell;
+    g_cover_at[3] = kCoverRoof;
+    g_atmo_surface_sent = ~0u;
+    printf("video: cover map of level %d, %dx%d cells of %.0f\n", static_cast<int>(cover->level), static_cast<int>(cover->width), static_cast<int>(cover->height), cover->cell);
 }
 
 // The list of lit textures is on (weather.md, W4): `overrides` is the text of the player's Config\Atmosphere\lit_textures.txt (`+<key>` or `-<key>` a line, `#` a comment; 0 = no file).

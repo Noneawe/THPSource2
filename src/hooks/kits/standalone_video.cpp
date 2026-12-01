@@ -1013,6 +1013,9 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
         if (const auto set_sink = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalAtmosphere*))>(GetProcAddress(kits, "ot_standalone_set_atmosphere_sink"))) {
             set_sink(&ot_hal_sdl_video_gl_atmosphere);
         }
+        if (const auto set_cover = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalCover*))>(GetProcAddress(kits, "ot_standalone_set_cover_sink"))) {
+            set_cover(&ot_hal_sdl_video_gl_cover);   // W6: the level's cover map, for the wet ground and the settled snow
+        }
         // W4: the lit textures. OT_LIT_TEXTURES names the player's overrides file (`+<key>` / `-<key>` lines); the list itself is built into the backend
         std::string lit_text;
         wchar_t lit_path[1024] = {};

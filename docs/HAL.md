@@ -519,6 +519,22 @@ preferred backend, OpenGL 3.3 the fallback.
   `colour x (1 - d / 650)^2 x facing` for each, with its place from its depth and its face's
   direction from the screen derivatives. Nothing of this runs without the option, and with
   the level's own hour (`lit` zero) a lit texture is drawn as any other.
+- **Wet ground and settled snow** (weather plan W6, same option, rain or snow in an outdoor
+  level). `ot_hal_sdl_video_gl_cover(cover)` (registered by `standalone_video.cpp` as the
+  draw path's cover sink, `ot_standalone_set_cover_sink`) copies the level's cover map
+  (`OtHalCover`: the topmost surface's height in each 128-unit cell, the world's y, 32767
+  none) into an `R32F` texture on unit 2, which nothing else binds; the program reads it with
+  `texelFetch`. `OtHalAtmosphere::surface` = {wet, snow, ripples, seconds} and `reflect` (the
+  sky's colour) come with each look. A projected world draw that is not additive or
+  subtractive (retail blends everything: opaque is ONE, ZERO; a cut-out SRC_ALPHA,
+  INV_SRC_ALPHA), of the level the map is of, with `surface` not zero, takes it: the pixel's
+  place (W4's formula) and its face's direction from the derivatives; open where none of the
+  four nearest cells has a surface more than 240 units above it, blended over a cell. Wet:
+  the texel darkened and saturated (walls half), puddles from value noise on flat ground,
+  a Schlick sheen of `reflect` plus the lamps' light, rain's rings within 4,200 units. Snow:
+  up-facing faces (`-n.y` 0.74 to 0.90), a noise edge that moves with the cover, capped at
+  0.78, lit by the graded light and fogged as a texel. `surface` zero (the launcher's 0, any
+  other weather, no map yet): the branch is not taken and the picture is W5's.
 
 ## Audio (`audio.h`)
 

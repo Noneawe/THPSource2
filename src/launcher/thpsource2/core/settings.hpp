@@ -127,6 +127,8 @@ struct Settings {
     int weather = 0;               // kWeatherNames: 0 Clear (the game's own), 1 Overcast, 2 Rainy, 3 Snowy
     int weather_intensity = 5;     // 0..10 (tenths): how hard it rains or snows
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
+    int wet_ground = 10;           // 0..10 (tenths): how strongly rain wets the open ground (0: no wet ground)
+    int snow_cover = 10;           // 0..10 (tenths): how strongly snow settles on the open ground (0: none settles)
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set
     bool speed_run_cash = false;   // the Goals Speed Run ends at all ten goals, the 100% one (every cash icon) too; off: at the other nine

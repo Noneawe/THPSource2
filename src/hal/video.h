@@ -131,7 +131,25 @@ typedef struct OtHalAtmosphere {
      * texels are turned grey before the grade (0..1). All zero at the level's own hour. */
     float sky_horizon[4];
     float sky_zenith[4];
+    /* W6, the ground answers the weather. `surface`: {wet 0..1, snow cover 0..1, ripples 0..1 (it is raining now), the game's seconds (a pause holds them, wrapped at an hour)};
+     * all zero: nothing (W5's picture). Only the world class of a projected draw that is not additive or subtractive takes it, and only with the level's cover map (OtHalCover) given: a pixel under a
+     * surface of the map more than a roof's height above it stays dry and bare. `reflect`: rgb of the sky the wet ground shows at a grazing angle. */
+    float surface[4];
+    float reflect[4];
 } OtHalAtmosphere;
+
+/* W6: the level's cover map for the atmosphere program, given once a level (weather.md, W5's map): the height of the topmost surface over each cell of a grid on the world's
+ * x and z (the world's y points down: a smaller y is higher), OT_HAL_COVER_NONE where there is none. The video copies it; `top` need not outlive the call. */
+#define OT_HAL_COVER_NONE 0x7fff
+typedef struct OtHalCover {
+    int32_t level;      /* the game's level number the map is of (OtHalAtmosphere.level) */
+    int32_t width;      /* cells along x */
+    int32_t height;     /* cells along z */
+    float min_x;        /* the world x and z of cell (0, 0)'s corner */
+    float min_z;
+    float cell;         /* a cell's side, world units */
+    const int16_t *top; /* width x height heights, row by row along x */
+} OtHalCover;
 
 typedef struct OtHalDrawState {
     OtHalHandle texture;  /* OT_HAL_INVALID_HANDLE = untextured */

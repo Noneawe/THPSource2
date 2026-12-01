@@ -429,6 +429,8 @@ Settings read_settings(const IniFile& ini) {
     s.weather = std::clamp(ini.get_int(kAtmosphere, "Weather", d.weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
     s.weather_intensity = std::clamp(ini.get_int(kAtmosphere, "WeatherIntensity", d.weather_intensity), 0, 10);
     s.weather_wind = std::clamp(ini.get_int(kAtmosphere, "WeatherWind", d.weather_wind), -10, 10);
+    s.wet_ground = std::clamp(ini.get_int(kAtmosphere, "WetGround", d.wet_ground), 0, 10);
+    s.snow_cover = std::clamp(ini.get_int(kAtmosphere, "SnowCover", d.snow_cover), 0, 10);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
     s.speed_run_cash = ini.get_bool(kGame, "SpeedRunCash", d.speed_run_cash);
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
@@ -549,6 +551,8 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kAtmosphere, "Weather", s.weather);
     ini.set_int(kAtmosphere, "WeatherIntensity", s.weather_intensity);
     ini.set_int(kAtmosphere, "WeatherWind", s.weather_wind);
+    ini.set_int(kAtmosphere, "WetGround", s.wet_ground);
+    ini.set_int(kAtmosphere, "SnowCover", s.snow_cover);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
     ini.set_bool(kGame, "SpeedRunCash", s.speed_run_cash);
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
@@ -681,6 +685,12 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
                 // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
                 const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };
                 atmosphere += ",intensity=" + tenths(std::clamp(s.weather_intensity, 0, 10)) + ",wind=" + tenths(std::clamp(s.weather_wind, -10, 10));
+                // W6: what the weather leaves on the ground (rain: wet, snow: settled), each only with its own weather
+                if (s.weather == 2) {
+                    atmosphere += ",wet=" + tenths(std::clamp(s.wet_ground, 0, 10));
+                } else if (s.weather == 3) {
+                    atmosphere += ",cover=" + tenths(std::clamp(s.snow_cover, 0, 10));
+                }
             }
         }
         env.emplace_back("OT_ATMOSPHERE", atmosphere);

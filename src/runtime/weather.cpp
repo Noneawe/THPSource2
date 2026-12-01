@@ -8,6 +8,7 @@ namespace opentony::runtime::weather {
 namespace {
 
 constexpr std::int16_t kEmpty = 0x7fff;
+static_assert(kEmpty == OT_HAL_COVER_NONE, "the video reads the cover map's empty word");
 
 float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 float smooth(float t) { t = clampf(t, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
@@ -79,6 +80,14 @@ bool on_screen(const Camera& c, float x, float y, float margin) { return x > -ma
 }  // namespace
 
 // ---- the cover map -------------------------------------------------------------------------------------------------------------------------------------------------------
+
+void Cover::top_layer(std::vector<std::int16_t>& out) const {
+    const std::size_t count = cells();
+    out.assign(count, static_cast<std::int16_t>(OT_HAL_COVER_NONE));
+    for (std::size_t k = 0; k < count && k * kLayers < heights_.size(); ++k) {
+        out[k] = heights_[k * kLayers];   // kEmpty is OT_HAL_COVER_NONE
+    }
+}
 
 void Cover::clear() {
     built_ = false;

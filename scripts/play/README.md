@@ -95,6 +95,7 @@ they are tracked now.
 | `w4/candidates.py DUMPDIR OUTDIR` | contact sheets (`cand_N.png`, the index in each cell) of the dumped world textures that might be light sources, and `cands.json`: how the built-in list `src/hal/sdl/lit_textures.h` was picked by eye |
 | `w5/cover.sh` | the cover map of each outdoor level as a picture (`build/w5/cover_L<level>.ppm`, `cover_sheet.png`): grey by height, red where there is ground under a roof (`OT_COVER_DUMP`) |
 | `w5/weather.sh LEVEL PREFIX [FRAME]` | one level in the game's own picture and each weather (misty, rain, storm, snow, sunny) side by side -> `build/w2/<PREFIX>_sheet.png` |
+| `w6/ground.sh LEVEL PREFIX [FRAME] [HOUR]` | W6: one level's ground in the game's own picture, rain with the wet ground off (W5), rain with it and snow -> `build/w2/<PREFIX>_sheet.png` (2 x 2) |
 | `w4/litscore.py DUMPDIR TAG` | the score behind the candidates (bright share, dark share, warm tint) and what the strict rule calls lit in one run's textures (`pc-L3` = New York, PC set) |
 
 ## Stats S1: the memory probe (plan `stats.md`)

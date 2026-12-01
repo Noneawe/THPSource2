@@ -41,6 +41,12 @@ public:
     [[nodiscard]] std::size_t cells() const { return static_cast<std::size_t>(nx_) * static_cast<std::size_t>(nz_); }
     // The share of the cells that have a second layer (something under a roof or a bridge)
     [[nodiscard]] std::size_t stacked_cells() const;
+    // W6: the map as the video's atmosphere program reads it (OtHalCover): the topmost surface of each cell, row by row along x, OT_HAL_COVER_NONE where there is none
+    [[nodiscard]] int width() const { return nx_; }
+    [[nodiscard]] int depth() const { return nz_; }
+    [[nodiscard]] float min_x() const { return min_x_; }
+    [[nodiscard]] float min_z() const { return min_z_; }
+    void top_layer(std::vector<std::int16_t>& out) const;
 
     // A picture of the map for a check by eye (a binary PPM, one pixel a cell, north up as z grows downward): grey by the topmost surface's height, red where there is ground under a roof
     // (a second layer more than `gap` below the first), black where there is nothing. False when the file cannot be written.
