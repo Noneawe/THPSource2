@@ -45,6 +45,7 @@ namespace opentony::stats {
 inline constexpr const char* kMagic = "# THPSource2 stats v1";
 inline constexpr const char* kFileName = "stats.tsv";   // not a *.SAV: the memory card's scan of "<Saves>\*.SAV" passes it by
 inline constexpr const char* kSessionKey = "session";
+inline constexpr const char* kGapKey = "gap";   // a record line per gap landed in the visit: value the times, text the gap's name (S5); not a record
 inline constexpr int kLevelCount = opentony::scores::kLevelCount;
 
 struct Trick {
@@ -429,6 +430,9 @@ inline std::map<std::string, BestRecord> best_records(const std::vector<Visit>& 
             continue;
         }
         for (const Record& r : v.records) {
+            if (r.key == kGapKey) {
+                continue;   // a gap landed in the visit: a list (gaps_found), not a record
+            }
             const auto found = best.find(r.key);
             if (found != best.end() && found->second.value >= r.value) {
                 continue;
@@ -448,6 +452,35 @@ inline std::vector<std::pair<std::string, int>> visits_per_day(const std::vector
         }
     }
     return {days.begin(), days.end()};
+}
+
+// The gaps landed: one a level and name (without case: the first spelling seen), with the times landed in every visit (cheat or not: a gap found is found),
+// by level then name
+struct GapFound {
+    int level = 0;
+    std::string name;
+    std::int64_t times = 0;
+};
+
+inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
+    std::map<std::pair<int, std::string>, GapFound> found;
+    for (const Visit& v : visits) {
+        for (const Record& r : v.records) {
+            if (r.key != kGapKey || r.text.empty()) {
+                continue;
+            }
+            GapFound& g = found[{v.level, detail::lower(r.text)}];
+            if (g.name.empty()) {
+                g = GapFound{v.level, r.text, 0};
+            }
+            g.times += std::max<std::int64_t>(r.value, 0);
+        }
+    }
+    std::vector<GapFound> out;
+    for (auto& [key, g] : found) {
+        out.push_back(std::move(g));
+    }
+    return out;
 }
 
 // A session: the visits that share a game start (the `session` counter), in the order of the file. A visit without the counter is a session of its own.
@@ -491,26 +524,52 @@ inline std::string duration_text(std::int64_t millis) {
     return std::to_string(seconds) + " s";
 }
 
-// The game's units to a distance: 291 units a metre (an estimate from the game's gravity, the plan's S1), "12.3 m" below 100 m, "1,234 m" below 10 km, "12.3 km" above
-inline std::string distance_text(std::int64_t units) {
-    const std::int64_t decimetres = std::max<std::int64_t>(units, 0) * 10 / 291;
+// How the page shows distances and speeds: metric (m, km, km/h) or imperial (ft, mi, mph). The launcher's [Launcher] StatsUnits remembers the choice.
+enum class Units { metric, imperial };
+
+// The game's units to a distance: 291 units a metre (an estimate from the game's gravity, the plan's S1). Metric: "12.3 m" below 100 m, "1,234 m" below 10 km, "12.3 km"
+// above. Imperial (a foot is 0.3048 m, a mile 5,280 ft): "12.3 ft" below 100 ft, "1,234 ft" below a mile, "12.3 mi" above
+inline std::string distance_text(std::int64_t units, Units u = Units::metric) {
+    units = std::max<std::int64_t>(units, 0);
+    const auto tenths_text = [](std::int64_t tenths, const char* unit) {
+        return opentony::scores::thousands(tenths / 10) + "." + std::to_string(tenths % 10) + " " + unit;
+    };
+    if (u == Units::imperial) {
+        const std::int64_t tenth_feet = units * 10 * 10000 / (291 * 3048);   // units / 291 m / 0.3048 m a foot
+        if (tenth_feet == 0) {
+            return "0 ft";
+        }
+        if (tenth_feet < 1000) {
+            return tenths_text(tenth_feet, "ft");
+        }
+        const std::int64_t feet = tenth_feet / 10;
+        if (feet < 5280) {
+            return opentony::scores::thousands(feet) + " ft";
+        }
+        return tenths_text(feet * 10 / 5280, "mi");
+    }
+    const std::int64_t decimetres = units * 10 / 291;
     if (decimetres == 0) {
         return "0 m";
     }
     if (decimetres < 1000) {
-        return std::to_string(decimetres / 10) + "." + std::to_string(decimetres % 10) + " m";
+        return tenths_text(decimetres, "m");
     }
     const std::int64_t metres = decimetres / 10;
     if (metres < 10000) {
         return opentony::scores::thousands(metres) + " m";
     }
-    const std::int64_t tenths = metres / 100;
-    return opentony::scores::thousands(tenths / 10) + "." + std::to_string(tenths % 10) + " km";
+    return tenths_text(metres / 100, "km");
 }
 
-// A speed in the game's units a second as km/h, at 291 units a metre: "26 km/h"
-inline std::string speed_text(std::int64_t units_per_second) {
-    const std::int64_t kmh = (std::max<std::int64_t>(units_per_second, 0) * 36 + 291 * 5) / (291 * 10);
+// A speed in the game's units a second, at 291 units a metre: "26 km/h", or "16 mph" (a mile is 1,609.344 m)
+inline std::string speed_text(std::int64_t units_per_second, Units u = Units::metric) {
+    const std::int64_t ups = std::max<std::int64_t>(units_per_second, 0);
+    if (u == Units::imperial) {
+        const std::int64_t divisor = 291LL * 1609344;   // units a mile, x 1000
+        return std::to_string((ups * 3600 * 1000 + divisor / 2) / divisor) + " mph";
+    }
+    const std::int64_t kmh = (ups * 36 + 291 * 5) / (291 * 10);
     return std::to_string(kmh) + " km/h";
 }
 
@@ -533,7 +592,8 @@ inline std::string key_label(const std::string& key) {
         {"grind_ms", "Time grinding"}, {"manual_ms", "Time in manuals"}, {"wall_ms", "Time riding walls"}, {"lip_ms", "Time on lips"},
         {"top_speed", "Top speed"}, {"highest_air", "Highest air"}, {"longest_air_ms", "Longest air"}, {"longest_grind_ms", "Longest grind"},
         {"longest_grind_dist", "Longest grind (distance)"}, {"longest_manual_ms", "Longest manual"}, {"longest_clean_ms", "Longest without a bail"},
-        {"longest_line", "Biggest combo"},
+        {"lines_landed", "Trick lines landed"}, {"perfect", "Perfect landings"}, {"sloppy", "Sloppy landings"}, {"switch", "Tricks done switch"},
+        {"gaps", "Gaps landed"}, {"cash", "Cash collected"}, {"longest_line", "Longest trick line"}, {"best_combo", "Biggest combo"},
     };
     for (const auto& [k, name] : kNames) {
         if (key == k) {
@@ -550,8 +610,9 @@ struct Row {
 };
 
 // How a counter's or a record's number reads: `_ms` ones are milliseconds (a total as "1 h 2 min", a moment as "3.4 s"), `_s` seconds, distances (`dist`,
-// `grind_dist`, `longest_grind_dist`, `highest_air`) the game's units, `top_speed` units a second, the rest counts with thousands separators
-inline std::string counter_text(const std::string& key, std::int64_t value) {
+// `grind_dist`, `longest_grind_dist`, `highest_air`) the game's units, `top_speed` units a second, `cash` dollars, `longest_line` tricks, the rest counts with
+// thousands separators
+inline std::string counter_text(const std::string& key, std::int64_t value, Units u = Units::metric) {
     const auto ends = [&key](const char* tail) {
         const std::size_t n = std::char_traits<char>::length(tail);
         return key.size() > n && key.compare(key.size() - n, n, tail) == 0;
@@ -563,34 +624,63 @@ inline std::string counter_text(const std::string& key, std::int64_t value) {
         return duration_text(value * 1000);
     }
     if (key == "dist" || ends("_dist") || key == "highest_air") {
-        return distance_text(value);
+        return distance_text(value, u);
     }
     if (key == "top_speed") {
-        return speed_text(value);
+        return speed_text(value, u);
+    }
+    if (key == "cash") {
+        return "$" + opentony::scores::thousands(value);
+    }
+    if (key == "longest_line") {
+        return opentony::scores::thousands(value) + (value == 1 ? " trick" : " tricks");
+    }
+    if (key == "best_combo") {
+        return opentony::scores::thousands(value) + " points";
     }
     return opentony::scores::thousands(value);
 }
 
 // Every total the file has, in a fixed order: the time and the visits, then the counters the plan lists first, then any other counter by its key
-inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits) {
+inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u = Units::metric) {
     const Totals t = lifetime(visits);
     std::vector<Row> rows;
     rows.push_back({"Time skating", duration_text(t.millis)});
     rows.push_back({"Visits to levels", opentony::scores::thousands(t.visits)});
     rows.push_back({"Sessions played", opentony::scores::thousands(static_cast<std::int64_t>(sessions(visits).size()))});
     rows.push_back({"Days played", opentony::scores::thousands(static_cast<std::int64_t>(visits_per_day(visits).size()))});
-    static const char* const kFirst[] = {"tricks", "bails", "dist", "grind_dist", "air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms"};
+    static const char* const kFirst[] = {"dist", "grind_dist", "air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms", "tricks", "bails", "lines_landed",
+                                         "perfect", "sloppy", "switch", "gaps", "cash"};
     std::set<std::string> done;
     for (const char* key : kFirst) {
         const auto found = t.counters.find(key);
         if (found != t.counters.end()) {
-            rows.push_back({key_label(key), counter_text(key, found->second)});
+            rows.push_back({key_label(key), counter_text(key, found->second, u)});
             done.insert(key);
+        }
+        if (std::string_view(key) == "lines_landed") {
+            // the share of trick lines that ended in a bail, over the visits that count lines (S5 on): every bail ends the line being built
+            std::int64_t landed = 0, bailed = 0;
+            for (const Visit& v : visits) {
+                if (v.counters.count("lines_landed") != 0) {
+                    landed += v.counter("lines_landed");
+                    bailed += v.counter("bails");
+                }
+            }
+            if (landed + bailed > 0) {
+                rows.push_back({"Trick lines that ended in a bail", std::to_string((bailed * 100 + (landed + bailed) / 2) / (landed + bailed)) + " %"});
+            }
+        }
+        if (std::string_view(key) == "gaps") {
+            const std::size_t distinct = gaps_found(visits).size();
+            if (distinct > 0) {
+                rows.push_back({"Different gaps found", opentony::scores::thousands(static_cast<std::int64_t>(distinct))});
+            }
         }
     }
     for (const auto& [key, value] : t.counters) {
         if (done.count(key) == 0 && key != kSessionKey) {
-            rows.push_back({key_label(key), counter_text(key, value)});
+            rows.push_back({key_label(key), counter_text(key, value, u)});
         }
     }
     return rows;

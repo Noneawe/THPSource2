@@ -48,6 +48,18 @@ constexpr std::uint32_t kSkaterVelocity = 0x4c;      // three dwords, Q12 units 
 constexpr std::uint32_t kSkaterManual = 0x2dd4;      // 1 manual, 2 nose manual
 constexpr std::uint32_t kSkaterBailing = 0x2f64;     // not 0 from a bail until the skater is up
 constexpr std::uint32_t kSkaterState = 0x30b8;       // the physics state (the plan's S1 table)
+constexpr std::uint32_t kSkaterStackCount = 0x2858;  // the trick stack's entries (S5; the HUD panel's count, mirrored)
+constexpr std::uint32_t kSkaterStack = 0x918;        // the panel (+0x168) + 0x7b0: entries of 0x28 bytes
+constexpr std::uint32_t kStackEntrySize = 0x28;
+constexpr std::uint32_t kEntryKind = 0x10;
+constexpr std::uint32_t kEntrySwitch = 0x1c;
+constexpr std::uint32_t kSkaterBestComboTricks = 0x176;   // u16
+constexpr std::uint32_t kSkaterBestCombo = 0x178;
+constexpr std::uint32_t kSkaterBestComboText = 0x17c;     // three 0x64-byte lines
+constexpr std::uint32_t kSkaterPerfect = 0x3078;
+constexpr std::uint32_t kSkaterSloppy = 0x307c;
+constexpr std::uint32_t kCareerRecords = 0x00568a6c;      // a character's career record, 0x104 bytes: +0x04 all cash earned
+constexpr std::uint32_t kCareerRecordSize = 0x104;
 constexpr std::uint32_t kSkaterReach = 0x3300;         // the skater object is read up to here
 
 bool g_checked = false;
@@ -91,6 +103,42 @@ bool cheat_on_now() {
 // the player's address is trusted only inside the game's image and heap, with the whole object before the arena's top
 bool plausible_object(std::uint32_t address) { return address >= 0x00400000u && address < 0x7ff00000u - kSkaterReach; }
 
+// The trick stack and the best combo's text of the player at one poll (S5). Reads only.
+class GuestStack final : public statscol::StackReader {
+public:
+    explicit GuestStack(std::uint32_t player) : player_(player) {}
+    statscol::StackEntry entry(std::uint32_t index) const override {
+        const std::uint32_t at = player_ + kSkaterStack + index * kStackEntrySize;
+        statscol::StackEntry e;
+        e.name_ptr = retail<std::uint32_t>(at);
+        e.kind = retail<std::int32_t>(at + kEntryKind);
+        e.switched = retail<std::uint32_t>(at + kEntrySwitch) != 0;
+        return e;
+    }
+    void name(std::uint32_t name_ptr, char* out, std::size_t size) const override {
+        // a name in the image (0x0532cd24 "BS Boardslide") or the heap (the trick set's strings); anything else is not followed
+        std::size_t n = 0;
+        if (name_ptr >= 0x00400000u && name_ptr < 0x7ff00000u - size) {
+            for (; n + 1 < size; ++n) {
+                const char c = static_cast<char>(retail<std::uint8_t>(name_ptr + static_cast<std::uint32_t>(n)));
+                if (c == 0) {
+                    break;
+                }
+                out[n] = static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+            }
+        }
+        out[n] = 0;
+    }
+    void best_combo_text(char* out, std::size_t size) const override {
+        for (std::size_t k = 0; k < size; ++k) {
+            out[k] = static_cast<char>(retail<std::uint8_t>(player_ + kSkaterBestComboText + static_cast<std::uint32_t>(k)));
+        }
+    }
+
+private:
+    std::uint32_t player_;
+};
+
 }  // namespace
 
 void stats_each_poll() {
@@ -126,6 +174,18 @@ void stats_each_poll() {
             s.pos[k] = retail<std::int32_t>(s.player + kSkaterPosition + 4 * k);
             s.vel[k] = retail<std::int32_t>(s.player + kSkaterVelocity + 4 * k);
         }
+        s.stack_count = retail<std::uint32_t>(s.player + kSkaterStackCount);
+        s.perfect = retail<std::uint32_t>(s.player + kSkaterPerfect);
+        s.sloppy = retail<std::uint32_t>(s.player + kSkaterSloppy);
+        s.best_combo = retail<std::int32_t>(s.player + kSkaterBestCombo);
+        s.best_combo_tricks = retail<std::uint16_t>(s.player + kSkaterBestComboTricks);
+        if (s.mode == 1 && s.skater >= 0 && s.skater < static_cast<std::int32_t>(opentony::scores::kSkaterNames.size())) {
+            s.cash = retail<std::uint32_t>(kCareerRecords + static_cast<std::uint32_t>(s.skater) * kCareerRecordSize + 4);
+        }
+    }
+    const GuestStack stack(s.player);
+    if (s.have_player) {
+        s.stack = &stack;
     }
     g_collector->poll(s, std::time(nullptr));
 }

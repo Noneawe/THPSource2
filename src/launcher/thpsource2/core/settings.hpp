@@ -159,6 +159,7 @@ struct Settings {
     bool debug_mode = false;       // [Launcher] DebugMode: every run is logged and kept in full (input log, texture dump, run history); off, only the last session is kept and a crash asks what happened
     bool check_updates = true;     // [Launcher] CheckForUpdates: when the launcher opens it asks GitHub for the newest release (core/update_check.hpp); off, it never touches the network
     std::string skipped_update;    // [Launcher] SkippedUpdate: the release tag ("v0.8") whose notice the player dismissed; a newer release shows its notice again
+    bool stats_imperial = false;   // [Launcher] StatsUnits: the Stats page's distances and speeds in feet, miles and mph ("imperial"); else metres, km and km/h ("metric")
 
     WindowMode window_mode() const;
     void set_window_mode(WindowMode mode);

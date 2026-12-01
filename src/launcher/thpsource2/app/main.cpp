@@ -2658,9 +2658,21 @@ private:
         namespace st = opentony::stats;
         namespace sc = opentony::scores;
         ImGui::Spacing();
-        {   // the file's folder, at the right of the row (recording is always on: not a setting)
+        const st::Units units = settings.stats_imperial ? st::Units::imperial : st::Units::metric;
+        {   // the units at the left of the row (remembered: [Launcher] StatsUnits, saved as every change is), the file's folder at the right (recording is always on: not a setting)
             const ImGuiStyle& style = ImGui::GetStyle();
             const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            static const char* const kUnits[] = {"Metric", "Imperial"};
+            int imperial = settings.stats_imperial ? 1 : 0;
+            ImGui::BeginGroup();
+            if (segmented("##statsunits", imperial, kUnits, 2)) {
+                settings.stats_imperial = imperial == 1;
+            }
+            ImGui::EndGroup();
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", "Distances and speeds in metres and km/h, or in feet, miles and mph.");
+            }
+            ImGui::SameLine();
             const float open_width = ImGui::CalcTextSize("Open Saves folder").x + style.FramePadding.x * 2.0f;
             const std::string skipped = stat_file.bad_lines > 0 ? std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
             const float skipped_width = skipped.empty() ? 0.0f : ImGui::CalcTextSize(skipped.c_str()).x + style.ItemSpacing.x;
@@ -2690,7 +2702,7 @@ private:
                 big_number(label, value);
             };
             cell("Time skating", st::duration_text(life.millis));
-            cell("Distance", life.counters.count("dist") != 0 ? st::distance_text(life.counter("dist")) : std::string("-"));
+            cell("Distance", life.counters.count("dist") != 0 ? st::distance_text(life.counter("dist"), units) : std::string("-"));
             cell("Tricks landed", sc::thousands(life.counter("tricks")));
             cell("Bails", sc::thousands(life.counter("bails")));
             ImGui::EndTable();
@@ -2716,7 +2728,7 @@ private:
             }
             ImGui::TextColored(kDim, "%s", ("Played: " + levels).c_str());
             for (const auto& [key, best] : last.new_records) {
-                std::string text = st::key_label(key) + ": " + st::counter_text(key, best.value);
+                std::string text = st::key_label(key) + ": " + st::counter_text(key, best.value, units);
                 if (!best.text.empty()) {
                     text += " (" + best.text + ")";
                 }
@@ -2733,7 +2745,7 @@ private:
         if (ImGui::BeginTable("##lifetime", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp, ImVec2(px(520.0f), 0))) {
             ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.4f);
             ImGui::TableSetupColumn("##total", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            for (const st::Row& row : st::lifetime_rows(visits)) {
+            for (const st::Row& row : st::lifetime_rows(visits, units)) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(row.label.c_str());
@@ -3584,6 +3596,7 @@ private:
         fresh.speed_run_cash = settings.speed_run_cash;
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo
         fresh.skipped_update = settings.skipped_update;
+        fresh.stats_imperial = settings.stats_imperial;   // how the Stats page reads, not how the game plays
         // as a new file: the defaults are Enhanced (smooth textures, 16x anisotropy), which uses the upscaled textures once they have been made
         fresh.upscaled_textures = upscale_setup::set_exists(upscale_state());
         return fresh;

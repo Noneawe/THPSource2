@@ -28,19 +28,37 @@
 //  - `top_speed`: the length of the velocity (Q12 units per 30 Hz frame at every frame rate, so units a second = |v| x 30 / 4096) held for at least a quarter of a
 //    second of game time: the lowest speed of the last 15 ticks, so a one-poll spike (a collision) never wins. In units a second;
 //  - `longest_clean_ms`: the most skating time between two bails (or the visit's start or end and a bail).
+//
+// Tricks (S5), from the trick stack in the skater's HUD panel (count +0x2858, entries of 0x28 bytes from +0x918, at most 200: +0x00 the name, +0x10 the kind,
+// +0x1c switch), read through a StackReader at the polls of the visit:
+//  - while the count is above 0 the collector keeps a copy of the entries (a name's text is read again only when its pointer changes). A landing commits the line:
+//    at the next poll the count is 0 and the landed counter (+0x172) has grown by the line's length. Both ways the entries stay in memory after the count goes to 0
+//    until the next push, so at a landing poll with the count at 0 the line is read from memory (it holds an entry pushed in the landing frame itself, which no poll
+//    saw); with a new line already begun (count above 0) the copy is used. A bail (+0x174 moved) drops the copy: a bailed line counts for nothing but `bails`;
+//  - a landed line adds one to `lines_landed` and to each of its tricks (kind 0 an air trick, 1 a grind, manual or wall ride: `trick` lines, names merged without
+//    case, the first spelling kept), and to `switch` for each done switch. Kind 2 is a gap: `gaps`, and a `record` line `gap` per gap name (value the times,
+//    text the name; stats::gaps_found). A spin is not an entry (the HUD puts "180" before the name): not counted;
+//  - `longest_line`: the most tricks (gaps left out) in one landed line, its text the first three names;
+//  - `perfect`, `sloppy`: the landing flags (+0x3078, +0x307c), 1 for exactly one poll of a landing: counted when they come on;
+//  - `best_combo`: the skater's best line of the level loop (+0x178 points, +0x176 tricks, +0x17c three 0x64-byte lines of the HUD's text, filled from the last),
+//    taken when the points change (the skater is rebuilt at a Retry: the visit has it by then); the text with the Perfect / Sloppy markup ("~Perfect!]") cut out;
+//  - `cash` (career only): the growth of the character's all-cash-earned word (career record 0x00568a6c + character x 0x104, +0x04).
 #pragma once
 
 #include "../../launcher/stats.hpp"
 #include "score_recorder.hpp"   // cheat_on: the same rule as the score file's (docs/LAUNCHER.md, "Scores")
 
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace opentony::kitdll::statscol {
 
@@ -52,6 +70,28 @@ constexpr std::int64_t kIdSpan = 10000;                // visits of one game sta
 constexpr double kMaxUnitsPerSecond = 6000.0;          // faster than this between two polls is a teleport (top speed ~2,100 units/s; a bail's throw ~3,600)
 constexpr std::uint32_t kSpeedHoldTicks = 15;          // a top speed counts when held for a quarter of a second
 constexpr double kQ12 = 4096.0;
+constexpr std::uint32_t kStackMax = 200;               // the trick stack's entries (Panel, hud_panel.hpp)
+constexpr std::size_t kNameMax = 64;                   // a trick's or a gap's name is read up to this many bytes
+constexpr std::size_t kComboTextMax = 3 * 0x64;        // the best combo's three lines
+
+// One entry of the trick stack as read from the game
+struct StackEntry {
+    std::uint32_t name_ptr = 0;   // +0x00
+    std::int32_t kind = 0;        // +0x10: 0 an air trick, 1 a trick that ends a chain (grind, manual, wall ride), 2 a gap
+    bool switched = false;        // +0x1c
+};
+
+// What the memory layer gives the collector to read the trick stack and the best combo's text on demand (a test gives made-up ones). Called only for a poll
+// whose Sample has the player.
+class StackReader {
+public:
+    virtual ~StackReader() = default;
+    virtual StackEntry entry(std::uint32_t index) const = 0;
+    // the text at `name_ptr`, at most `size - 1` bytes, ends in a 0; empty when it cannot be read
+    virtual void name(std::uint32_t name_ptr, char* out, std::size_t size) const = 0;
+    // the best combo's three lines (+0x17c), each 0x64 bytes
+    virtual void best_combo_text(char* out, std::size_t size) const = 0;
+};
 
 // What one poll read. The player's fields are only filled (`have_player`) when the loop is running and the player word is not 0.
 struct Sample {
@@ -77,7 +117,46 @@ struct Sample {
     std::uint32_t bailing = 0;        // player +0x2f64: not 0 from a bail until the skater is up
     std::array<std::int32_t, 3> pos{};   // player +0x08: Q12 world units, y down
     std::array<std::int32_t, 3> vel{};   // player +0x4c: Q12 units per 30 Hz frame
+    // tricks (S5)
+    std::uint32_t stack_count = 0;    // player +0x2858: entries in the trick stack (more than kStackMax: not read)
+    std::uint32_t perfect = 0;        // player +0x3078
+    std::uint32_t sloppy = 0;         // player +0x307c
+    std::int32_t best_combo = 0;      // player +0x178: the best line's points this level loop
+    std::uint32_t best_combo_tricks = 0;   // player +0x176 (u16)
+    std::uint32_t cash = 0;           // career only: the character's all cash earned (0x00568a6c + character x 0x104 + 4)
+    const StackReader* stack = nullptr;
 };
+
+// The best combo's text (three 0x64-byte lines, the HUD's, filled from the last; a line that overflowed ends in " +") as one line, the Perfect / Sloppy markup
+// ("~Perfect!]", "|Sloppy]") cut out and the spaces tidied
+inline std::string combo_text(const char* lines, std::size_t size) {
+    std::string joined;
+    for (std::size_t at = 0; at + 0x64 <= size; at += 0x64) {
+        std::size_t n = 0;
+        while (n < 0x64 && lines[at + n] != 0) {
+            ++n;
+        }
+        joined += std::string(lines + at, n) + " ";
+    }
+    std::string out;
+    bool marked = false;
+    for (const char c : joined) {
+        if (c == '~' || c == '|') {
+            marked = true;
+        } else if (c == ']' && marked) {
+            marked = false;
+        } else if (!marked && static_cast<unsigned char>(c) >= 0x20) {
+            if (c == ' ' && (out.empty() || out.back() == ' ')) {
+                continue;
+            }
+            out += c;
+        }
+    }
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    return out;
+}
 
 // What the skater is doing at a poll, for the time, the distance and the streaks
 enum class Doing : int { none = 0, ground, manual, air, grind, wall, lip, count };
@@ -195,6 +274,29 @@ private:
         top_speed_ = 0.0;
         clean_ticks_ = 0;
         best_clean_ = 0;
+        held_count_ = 0;
+        for (Held& h : held_) {
+            h.name_ptr = 0;   // a heap name's pointer may mean another string in the next level loop
+            h.name[0] = 0;
+        }
+        tricks_seen_.clear();
+        trick_at_.clear();
+        gaps_seen_.clear();
+        gap_at_.clear();
+        lines_landed_ = 0;
+        gaps_ = 0;
+        switched_ = 0;
+        perfect_ = 0;
+        sloppy_ = 0;
+        prev_perfect_ = s.perfect != 0;
+        prev_sloppy_ = s.sloppy != 0;
+        longest_line_ = 0;
+        longest_line_text_.clear();
+        combo_seen_ = s.best_combo;   // the skater is new at a level start (0); what is there now is not this visit's to claim
+        best_combo_ = 0;
+        best_combo_text_.clear();
+        cash_seen_ = s.cash;
+        cash_ = 0;
     }
 
     void step(const Sample& s) {
@@ -208,8 +310,11 @@ private:
         prev_skating_ = skating;
         last_time_ = s.game_time;
         // growth of a counter; a counter that went down was reset (and has grown from 0 since)
-        tricks_ += s.landed >= landed_ ? s.landed - landed_ : s.landed;
-        bails_ += s.bailed >= bailed_ ? s.bailed - bailed_ : s.bailed;
+        const std::uint32_t landed_growth = s.landed >= landed_ ? s.landed - landed_ : s.landed;
+        const std::uint32_t bailed_growth = s.bailed >= bailed_ ? s.bailed - bailed_ : s.bailed;
+        tricks_ += landed_growth;
+        bails_ += bailed_growth;
+        trick_lines(s, landed_growth);
         landed_ = s.landed;
         bailed_ = s.bailed;
         if (ticks_ - checkpoint_ticks_ >= kCheckpointTicks) {
@@ -298,6 +403,113 @@ private:
         prev_pos_ = s.pos;
     }
 
+    // The trick stack at a poll: a landed line is counted, then the copy is brought up to date (S5)
+    void trick_lines(const Sample& s, std::uint32_t landed_growth) {
+        const std::uint32_t count = s.stack_count <= kStackMax ? s.stack_count : 0;
+        if (landed_growth > 0 && s.stack != nullptr) {
+            std::uint32_t n = (std::min)(landed_growth, kStackMax);
+            if (count == 0) {
+                for (std::uint32_t k = 0; k < n; ++k) {   // the line is still in memory: read it whole, an entry of the landing frame too
+                    refresh(*s.stack, k);
+                }
+            } else {
+                n = (std::min)(n, held_count_);   // a new line has begun over entry 0: the copy of the last poll
+            }
+            land(n);
+        }
+        // a bailed line (+0x174 moved) counts for nothing but `bails`: the copy is simply replaced
+        if (s.stack != nullptr) {
+            for (std::uint32_t k = 0; k < count; ++k) {
+                refresh(*s.stack, k);
+            }
+        }
+        held_count_ = count;
+        if (s.perfect != 0 && !prev_perfect_) {
+            ++perfect_;
+        }
+        if (s.sloppy != 0 && !prev_sloppy_) {
+            ++sloppy_;
+        }
+        prev_perfect_ = s.perfect != 0;
+        prev_sloppy_ = s.sloppy != 0;
+        if (s.best_combo != combo_seen_) {
+            combo_seen_ = s.best_combo;
+            if (s.best_combo > best_combo_ && s.stack != nullptr) {
+                best_combo_ = s.best_combo;
+                char text[kComboTextMax] = {};
+                s.stack->best_combo_text(text, sizeof text);
+                const std::string names = combo_text(text, sizeof text);
+                best_combo_text_ = std::to_string(s.best_combo_tricks) + (s.best_combo_tricks == 1 ? " trick" : " tricks") + (names.empty() ? "" : ": " + names);
+            }
+        }
+        if (mode_ == 1 && s.cash > cash_seen_) {
+            cash_ += s.cash - cash_seen_;
+        }
+        cash_seen_ = s.cash;
+    }
+
+    // entry `k` of the stack into the copy: its name read again only when the pointer changed
+    void refresh(const StackReader& stack, std::uint32_t k) {
+        const StackEntry e = stack.entry(k);
+        Held& h = held_[k];
+        if (e.name_ptr != h.name_ptr || h.name[0] == 0) {
+            h.name_ptr = e.name_ptr;
+            h.name[0] = 0;
+            if (e.name_ptr != 0) {
+                stack.name(e.name_ptr, h.name.data(), h.name.size());
+                h.name.back() = 0;
+            }
+        }
+        h.kind = e.kind;
+        h.switched = e.switched;
+    }
+
+    // a landed line of the copy's first `n` entries
+    void land(std::uint32_t n) {
+        if (n == 0) {
+            return;
+        }
+        ++lines_landed_;
+        std::int64_t tricks = 0;
+        std::string first_names;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            const Held& h = held_[k];
+            const std::string name = stats::detail::clean(h.name.data());
+            if (h.kind == 2) {
+                ++gaps_;
+                if (!name.empty()) {
+                    count_name(gaps_seen_, gap_at_, name, false);
+                }
+                continue;
+            }
+            ++tricks;
+            switched_ += h.switched ? 1 : 0;
+            if (!name.empty()) {
+                count_name(tricks_seen_, trick_at_, name, h.switched);
+            }
+            if (tricks <= 3) {
+                first_names += (tricks == 1 ? "" : " + ") + (name.empty() ? std::string("?") : name);
+            } else if (tricks == 4) {
+                first_names += " + ...";
+            }
+        }
+        if (tricks > longest_line_) {
+            longest_line_ = tricks;
+            longest_line_text_ = first_names;
+        }
+    }
+
+    static void count_name(std::vector<stats::Trick>& seen, std::map<std::string, std::size_t>& at, const std::string& name, bool switched) {
+        const std::string key = stats::detail::lower(name);
+        auto found = at.find(key);
+        if (found == at.end()) {
+            found = at.emplace(key, seen.size()).first;
+            seen.push_back(stats::Trick{name, 0, 0});
+        }
+        ++seen[found->second].landed;
+        seen[found->second].switched += switched ? 1 : 0;
+    }
+
     void close() {
         if (!open_) {
             return;
@@ -325,6 +537,15 @@ private:
         visit_.counters["lip_ms"] = doing_millis(Doing::lip);
         visit_.counters["dist"] = static_cast<std::int64_t>(dist_);
         visit_.counters["grind_dist"] = static_cast<std::int64_t>(grind_dist_);
+        visit_.counters["lines_landed"] = lines_landed_;
+        visit_.counters["gaps"] = gaps_;
+        visit_.counters["switch"] = switched_;
+        visit_.counters["perfect"] = perfect_;
+        visit_.counters["sloppy"] = sloppy_;
+        if (mode_ == 1) {
+            visit_.counters["cash"] = cash_;
+        }
+        visit_.tricks = tricks_seen_;
         visit_.records.clear();
         const std::pair<const char*, std::int64_t> records[] = {
             {"longest_grind_ms", best_millis(Doing::grind)},
@@ -339,6 +560,15 @@ private:
             if (value > 0) {
                 visit_.records.push_back(stats::Record{key, value, std::string()});
             }
+        }
+        if (longest_line_ > 0) {
+            visit_.records.push_back(stats::Record{"longest_line", longest_line_, longest_line_text_});
+        }
+        if (best_combo_ > 0) {
+            visit_.records.push_back(stats::Record{"best_combo", best_combo_, best_combo_text_});
+        }
+        for (const stats::Trick& g : gaps_seen_) {
+            visit_.records.push_back(stats::Record{stats::kGapKey, g.landed, g.name});
         }
         std::string error;
         if (stats::append(file_, visit_, &error)) {
@@ -396,6 +626,34 @@ private:
     double top_speed_ = 0.0;
     std::int64_t clean_ticks_ = 0;
     std::int64_t best_clean_ = 0;
+
+    // tricks (S5)
+    struct Held {
+        std::uint32_t name_ptr = 0;
+        std::int32_t kind = 0;
+        bool switched = false;
+        std::array<char, kNameMax> name{};
+    };
+    std::array<Held, kStackMax> held_{};   // the copy of the stack
+    std::uint32_t held_count_ = 0;
+    std::vector<stats::Trick> tricks_seen_;   // the visit's landed tricks, in the order first landed
+    std::map<std::string, std::size_t> trick_at_;
+    std::vector<stats::Trick> gaps_seen_;     // the gaps landed (`landed` the times)
+    std::map<std::string, std::size_t> gap_at_;
+    std::int64_t lines_landed_ = 0;
+    std::int64_t gaps_ = 0;
+    std::int64_t switched_ = 0;
+    std::int64_t perfect_ = 0;
+    std::int64_t sloppy_ = 0;
+    bool prev_perfect_ = false;
+    bool prev_sloppy_ = false;
+    std::int64_t longest_line_ = 0;
+    std::string longest_line_text_;
+    std::int32_t combo_seen_ = 0;
+    std::int32_t best_combo_ = 0;
+    std::string best_combo_text_;
+    std::uint32_t cash_seen_ = 0;
+    std::int64_t cash_ = 0;
 };
 
 }  // namespace opentony::kitdll::statscol

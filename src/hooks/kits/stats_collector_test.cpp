@@ -1,13 +1,16 @@
 // The stats collector (stats_collector.hpp) driven with made-up samples, the file read back through the launcher's reader (src/launcher/stats.hpp): a plain visit,
 // a Retry, a pause, a counter reset in the middle, a cheat switched on, a checkpoint then a close, a shutdown with a visit open, the visits that are not visits
-// (shell, load, replay, two players, the demo), a short visit, and the same play sampled at 30, 60 and 120 polls a second.
+// (shell, load, replay, two players, the demo), a short visit, and the same play sampled at 30, 60 and 120 polls a second. S4's motion; S5's trick stack (a landed
+// line, a bailed one, a gap, a switch trick, a stack seen at every second poll, a line begun in the landing frame, the best combo, the landings, career cash).
 #include "stats_collector.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <cstring>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -30,8 +33,35 @@ constexpr std::time_t kStart = 1764180200;
 
 bool near(std::int64_t a, std::int64_t b, std::int64_t within) { return a >= b - within && a <= b + within; }
 
+// The trick stack as the game would hold it: entries stay in memory after the count goes to 0, until a push overwrites them
+struct FakeStack final : sc::StackReader {
+    std::array<sc::StackEntry, sc::kStackMax> entries{};
+    std::map<std::uint32_t, std::string> names;   // pointer -> text
+    char combo[sc::kComboTextMax] = {};
+    mutable int name_reads = 0;
+    sc::StackEntry entry(std::uint32_t index) const override { return entries.at(index); }
+    void name(std::uint32_t ptr, char* out, std::size_t size) const override {
+        ++name_reads;
+        const auto found = names.find(ptr);
+        const std::string text = found == names.end() ? std::string() : found->second.substr(0, size - 1);
+        std::memcpy(out, text.c_str(), text.size() + 1);
+    }
+    void best_combo_text(char* out, std::size_t size) const override { std::memcpy(out, combo, size); }
+    std::uint32_t pointer(const std::string& text) {   // one pointer a spelling, as the game's strings
+        for (const auto& [ptr, name] : names) {
+            if (name == text) {
+                return ptr;
+            }
+        }
+        const std::uint32_t ptr = 0x00530000u + static_cast<std::uint32_t>(names.size()) * 0x40;
+        names[ptr] = text;
+        return ptr;
+    }
+};
+
 struct Rig {
     fs::path file;
+    FakeStack stack;
     std::vector<std::string> logs;
     sc::Collector collector;
     std::uint32_t time = 0;   // the game's clock, 1/60 s ticks
@@ -50,6 +80,7 @@ struct Rig {
         s.skater = 1;
         s.have_player = true;
         s.player = 0x054c9530;
+        s.stack = &stack;
     }
     ~Rig() { fs::remove(file); }
 
@@ -110,7 +141,37 @@ struct Rig {
         s.paused = 0;
     }
     st::File read() const { return st::load(file); }
+    // the trick stack: a push (no poll), a landing (the count to 0, the landed counter up by the line), a bail
+    void push(const std::string& name, std::int32_t kind = 0, bool switched = false) {
+        stack.entries.at(s.stack_count) = sc::StackEntry{stack.pointer(name), kind, switched};
+        ++s.stack_count;
+    }
+    void land() {
+        s.landed += s.stack_count;
+        s.stack_count = 0;
+    }
+    void bail() {
+        s.bailed += 1;
+        s.stack_count = 0;
+    }
 };
+
+const st::Record* record_line(const st::Visit& v, const std::string& key, const std::string& text = "") {
+    for (const st::Record& r : v.records) {
+        if (r.key == key && (text.empty() || r.text == text)) {
+            return &r;
+        }
+    }
+    return nullptr;
+}
+const st::Trick* trick(const st::Visit& v, const std::string& name) {
+    for (const st::Trick& t : v.tricks) {
+        if (t.name == name) {
+            return &t;
+        }
+    }
+    return nullptr;
+}
 
 void test_a_plain_visit() {
     Rig r("plain");
@@ -653,6 +714,189 @@ void test_a_checkpoint_has_the_motion_so_far() {
     CHECK(f.visits.size() == 1 && near(record(f.visits.at(0), "longest_grind_ms"), 60000, 34) && near(f.visits.at(0).counter("grind_dist"), 60000, 60));
 }
 
+
+void test_a_landed_line_and_a_bailed_one() {
+    Rig r("lines");
+    r.level_start();
+    r.play(30);
+    r.push("kickflip");
+    r.play(10);
+    r.push("BS Boardslide", 1);
+    r.play(60);
+    r.push("manual", 1);
+    r.play(30);
+    r.land();
+    r.play(30);
+    r.push("heelflip");   // a bailed line: its tricks count for nothing
+    r.play(10);
+    r.push("50-50", 1);
+    r.play(10);
+    r.bail();
+    r.play(60);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(v.tricks.size() == 3 && v.tricks[0].name == "kickflip" && v.tricks[1].name == "BS Boardslide" && v.tricks[2].name == "manual");
+    CHECK(v.tricks[0].landed == 1 && v.tricks[0].switched == 0 && trick(v, "heelflip") == nullptr && trick(v, "50-50") == nullptr);
+    CHECK(v.counter("lines_landed") == 1 && v.counter("tricks") == 3 && v.counter("bails") == 1 && v.counter("gaps") == 0 && v.counter("switch") == 0);
+    const st::Record* longest = record_line(v, "longest_line");
+    CHECK(longest != nullptr && longest->value == 3 && longest->text == "kickflip + BS Boardslide + manual");
+    CHECK(v.counters.count("cash") == 0);   // free skate: no cash
+}
+
+void test_a_gap_a_switch_trick_and_case() {
+    Rig r("gaps");
+    r.level_start();
+    r.play(30);
+    r.push("kickflip", 0, true);
+    r.play(10);
+    r.push("Kicker Gap", 2);
+    r.play(10);
+    r.land();
+    r.play(30);
+    r.push("KICKFLIP");
+    r.play(10);
+    r.push("50-50", 1);
+    r.play(10);
+    r.push("50-50", 1);
+    r.play(10);
+    r.push("KICKER GAP", 2);
+    r.push("Over the Pipe", 2);
+    r.play(10);
+    r.land();
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    const st::Trick* kickflip = trick(v, "kickflip");
+    CHECK(kickflip != nullptr && kickflip->landed == 2 && kickflip->switched == 1 && trick(v, "KICKFLIP") == nullptr);
+    CHECK(trick(v, "50-50") != nullptr && trick(v, "50-50")->landed == 2 && trick(v, "Kicker Gap") == nullptr);
+    CHECK(v.counter("gaps") == 3 && v.counter("switch") == 1 && v.counter("lines_landed") == 2 && v.counter("tricks") == 7);
+    const st::Record* kicker = record_line(v, "gap", "Kicker Gap");
+    const st::Record* pipe = record_line(v, "gap", "Over the Pipe");
+    CHECK(kicker != nullptr && kicker->value == 2 && pipe != nullptr && pipe->value == 1 && record_line(v, "gap", "KICKER GAP") == nullptr);
+    CHECK(record_line(v, "longest_line") != nullptr && record_line(v, "longest_line")->value == 3 && record_line(v, "longest_line")->text == "KICKFLIP + 50-50 + 50-50");
+    const auto gaps = st::gaps_found({v});
+    CHECK(gaps.size() == 2 && st::best_records({v}).count("gap") == 0);
+}
+
+void test_a_stack_seen_at_every_second_poll() {
+    Rig r("sparse");
+    r.level_start();
+    r.play(30);
+    r.push("ollie");
+    r.push("kickflip");   // two pushes between two polls
+    r.play(2);
+    r.push("nosegrind", 1);
+    r.push("Kicker Gap", 2);   // pushed in the landing frame: no poll saw it, the memory still has it
+    r.land();
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(trick(v, "ollie") != nullptr && trick(v, "kickflip") != nullptr && trick(v, "nosegrind") != nullptr && v.counter("gaps") == 1);
+    CHECK(record_line(v, "longest_line") != nullptr && record_line(v, "longest_line")->value == 3 && v.counter("lines_landed") == 1);
+}
+
+void test_a_line_begun_in_the_landing_frame() {
+    Rig r("overwrite");
+    r.level_start();
+    r.play(30);
+    r.push("heelflip");
+    r.play(4);
+    r.push("manual", 1);
+    r.play(4);
+    r.land();
+    r.push("kickflip");   // the same frame: entry 0 is the new line's
+    r.play(4);
+    r.push("crooked grind", 1);
+    r.play(4);
+    r.land();
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(v.tricks.size() == 4 && trick(v, "heelflip") != nullptr && trick(v, "manual") != nullptr && trick(v, "kickflip") != nullptr && trick(v, "crooked grind") != nullptr);
+    CHECK(v.counter("lines_landed") == 2 && v.counter("tricks") == 4);
+}
+
+void test_names_are_read_once() {
+    Rig r("namereads");
+    r.level_start();
+    r.push("kickflip");
+    r.push("50-50", 1);
+    r.play(60 * 5);   // 150 polls with the same two entries
+    r.land();
+    r.play(30);
+    CHECK(r.stack.name_reads == 2);
+    r.to_shell();
+}
+
+void test_landings_and_the_best_combo() {
+    Rig r("combo");
+    r.level_start();
+    r.play(30);
+    r.s.perfect = 1;   // one poll each, and one held for two polls counts once
+    r.play(1);
+    r.s.perfect = 0;
+    r.play(10);
+    r.s.sloppy = 1;
+    r.play(4);   // two polls
+    r.s.sloppy = 0;
+    r.play(10);
+    r.s.perfect = 1;
+    r.play(1);
+    r.s.perfect = 0;
+    const char* const lines[3] = {"", "fs shove it +", "~Perfect!] nose manual + VARIAL KICKFLIP"};
+    for (int k = 0; k < 3; ++k) {
+        std::strncpy(r.stack.combo + k * 0x64, lines[k], 0x63);
+    }
+    r.s.best_combo = 1500;
+    r.s.best_combo_tricks = 3;
+    r.play(10);
+    std::memset(r.stack.combo, 0, sizeof r.stack.combo);   // a smaller line later does not replace it (the game would not change it either)
+    r.s.best_combo = 900;
+    r.play(60 * 5);   // a visit with no trick counted is kept only past 5 s
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(v.counter("perfect") == 2 && v.counter("sloppy") == 1);
+    const st::Record* combo = record_line(v, "best_combo");
+    CHECK(combo != nullptr && combo->value == 1500 && combo->text == "3 tricks: fs shove it + nose manual + VARIAL KICKFLIP");
+    CHECK(sc::combo_text("|Sloppy] ollie", 14) == "" && sc::combo_text("", 0).empty());
+    char one[0x64 * 3] = {};
+    std::strcpy(one + 0xc8, "|Sloppy] kickflip");
+    CHECK(sc::combo_text(one, sizeof one) == "kickflip");
+}
+
+void test_a_retry_keeps_the_best_combo() {
+    Rig r("comboretry");
+    r.level_start();
+    r.play(30);
+    std::strcpy(r.stack.combo + 0xc8, "kickflip + 50-50");
+    r.s.best_combo = 400;
+    r.s.best_combo_tricks = 2;
+    r.play(60 * 6);
+    r.s.best_combo = 0;   // the Retry rebuilds the skater
+    r.s.best_combo_tricks = 0;
+    r.level_start();
+    r.play(60 * 6);
+    r.to_shell();
+    const st::File f = r.read();
+    CHECK(f.visits.size() == 2 && record_line(f.visits[0], "best_combo") != nullptr && record_line(f.visits[0], "best_combo")->text == "2 tricks: kickflip + 50-50" &&
+          record_line(f.visits[1], "best_combo") == nullptr);
+}
+
+void test_career_cash() {
+    Rig r("cash");
+    r.s.mode = 1;
+    r.s.cash = 2500;   // what the character had earned before
+    r.level_start();
+    r.play(60 * 3);
+    r.s.cash = 2750;   // a cash icon
+    r.play(60 * 3);
+    r.s.cash = 3750;   // a goal's reward
+    r.play(60);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(v.mode == "career" && v.counter("cash") == 1250);
+}
+
 }  // namespace
 
 int main() {
@@ -683,6 +927,14 @@ int main() {
     test_a_bail_is_not_air_and_breaks_the_clean_run();
     test_a_pause_does_not_break_a_grind();
     test_a_checkpoint_has_the_motion_so_far();
+    test_a_landed_line_and_a_bailed_one();
+    test_a_gap_a_switch_trick_and_case();
+    test_a_stack_seen_at_every_second_poll();
+    test_a_line_begun_in_the_landing_frame();
+    test_names_are_read_once();
+    test_landings_and_the_best_combo();
+    test_a_retry_keeps_the_best_combo();
+    test_career_cash();
     if (g_failures == 0) {
         std::printf("stats collector: all checks passed\n");
     }

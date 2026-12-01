@@ -118,3 +118,4 @@ they are tracked now.
 | Script | Does |
 |---|---|
 | `s4/probe_times.py PROBE_LOG` | the air, grind, manual, wall and lip times (and the longest of each) of the first level loop in an S1 probe log (`build/m12/replay/s1single/output.txt`), by S4's rules from the probe's change lines: compare with the collector's `visit` line for the same replay |
+| `s5/probe_tricks.py PROBE_LOG [STATS_TSV]` | the landed lines of the first level loop in an S1 probe log by S5's rules (tricks by name, switch, gaps, lines, landings, longest line, best combo and its text); with a stats file, its first visit beside it and the differences named |

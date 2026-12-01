@@ -394,6 +394,16 @@ void test_settings() {
         CHECK(!back.check_updates && back.skipped_update == "v0.8");
         CHECK(read_settings(IniFile::parse("[Launcher]\nCheckForUpdates=1\n")).check_updates && !read_settings(IniFile::parse("[Launcher]\nCheckForUpdates=0\n")).check_updates);
     }
+    // the Stats page's units: metric for a new file or one without the key, imperial remembered
+    {
+        CHECK(!default_settings().stats_imperial && !read_settings(IniFile::parse("[Launcher]\n")).stats_imperial);
+        Settings chosen = default_settings();
+        chosen.stats_imperial = true;
+        IniFile file;
+        write_settings(file, chosen);
+        CHECK(file.get_string("Launcher", "StatsUnits", "") == "imperial" && read_settings(IniFile::parse(file.text())).stats_imperial);
+        CHECK(!read_settings(IniFile::parse("[Launcher]\nStatsUnits=metric\n")).stats_imperial && !read_settings(IniFile::parse("[Launcher]\nStatsUnits=junk\n")).stats_imperial);
+    }
     // score initials: three of A to Z or a space, upper-cased; anything else is empty and the variable stays set-but-empty so nothing leaks between runs
     {
         CHECK(normalize_initials("afc") == "AFC" && normalize_initials("A C") == "A C" && normalize_initials("AB ") == "AB " && normalize_initials("\"AB \"") == "AB ");
@@ -1263,6 +1273,49 @@ void test_stats(const fs::path& scratch) {
           st::counter_text("highest_air", 695) == "2.3 m" && st::counter_text("longest_grind_dist", 4571) == "15.7 m" && st::counter_text("top_speed", 2110) == "26 km/h" &&
           st::counter_text("dist", 291 * 1234) == "1,234 m" && st::key_label("longest_grind_ms") == "Longest grind" && st::key_label("grind_ms") == "Time grinding");
     CHECK(st::key_label("tricks") == "Tricks landed" && st::key_label("future_thing") == "future_thing" && st::counter_text("air_s", 90) == "1 min" && st::counter_text("tricks", 12345) == "12,345");
+    // imperial: 291 units a metre, 0.3048 m a foot, 5,280 ft a mile
+    {
+        const auto imp = st::Units::imperial;
+        CHECK(st::distance_text(0, imp) == "0 ft" && st::distance_text(2, imp) == "0 ft" && st::distance_text(695, imp) == "7.8 ft" && st::distance_text(8800, imp) == "99.2 ft");
+        CHECK(st::distance_text(8869, imp) == "99.9 ft" && st::distance_text(8870, imp) == "100 ft" && st::distance_text(291 * 1000, imp) == "3,280 ft" && st::distance_text(291 * 1609, imp) == "5,278 ft" &&
+              st::distance_text(291 * 1610, imp) == "1.0 mi" && st::distance_text(291 * 16093, imp) == "9.9 mi" && st::distance_text(291 * 1609344, imp) == "1,000.0 mi");
+        CHECK(st::speed_text(2110, imp) == "16 mph" && st::speed_text(0, imp) == "0 mph" && st::counter_text("top_speed", 2110, imp) == "16 mph" &&
+              st::counter_text("highest_air", 695, imp) == "7.8 ft" && st::counter_text("tricks", 5, imp) == "5" && st::counter_text("air_ms", 90000, imp) == "1 min");
+        CHECK(st::distance_text(291 * 1234, st::Units::metric) == "1,234 m" && st::speed_text(2110, st::Units::metric) == "26 km/h");
+    }
+    // S5's keys: labels and words
+    CHECK(st::key_label("best_combo") == "Biggest combo" && st::key_label("longest_line") == "Longest trick line" && st::key_label("gaps") == "Gaps landed" &&
+          st::counter_text("cash", 12500) == "$12,500" && st::counter_text("longest_line", 7) == "7 tricks" && st::counter_text("longest_line", 1) == "1 trick" &&
+          st::counter_text("best_combo", 12345) == "12,345 points" && st::counter_text("perfect", 3) == "3");
+    // gaps: a list per level, not a record; the share of lines bailed counts only visits that count lines
+    {
+        st::Visit g1 = make(201, "2026-11-30 10:00:00", "free", 0, 0, 60000);
+        g1.counters = {{"lines_landed", 6}, {"bails", 2}, {"gaps", 3}};
+        g1.records = {{"gap", 2, "Over the Pipe"}, {"gap", 1, "Kicker Gap"}, {"top_speed", 2000, ""}};
+        st::Visit g2 = make(202, "2026-11-30 10:05:00", "single", 0, 0, 60000);
+        g2.counters = {{"lines_landed", 2}, {"bails", 0}, {"gaps", 1}};
+        g2.records = {{"gap", 1, "OVER THE PIPE"}};
+        st::Visit g3 = make(203, "2026-11-30 10:10:00", "free", 12, 0, 60000);
+        g3.counters = {{"bails", 50}};   // before S5: no lines counted, left out of the share
+        g3.records = {{"gap", 4, "Over the Pipe"}};
+        const std::vector<st::Visit> gv = {g1, g2, g3};
+        const auto gaps = st::gaps_found(gv);
+        CHECK(gaps.size() == 3 && gaps[0].level == 0 && gaps[0].name == "Kicker Gap" && gaps[0].times == 1 && gaps[1].name == "Over the Pipe" && gaps[1].times == 3 &&
+              gaps[2].level == 12 && gaps[2].times == 4);
+        const auto best_g = st::best_records(gv);
+        CHECK(best_g.size() == 1 && best_g.count("gap") == 0);
+        const std::vector<st::Row> rows = st::lifetime_rows(gv);
+        const auto row = [&rows](const char* label) {
+            for (const st::Row& r : rows) {
+                if (r.label == label) {
+                    return r.value;
+                }
+            }
+            return std::string("<absent>");
+        };
+        CHECK(row("Trick lines landed") == "8" && row("Trick lines that ended in a bail") == "20 %" && row("Gaps landed") == "4" && row("Different gaps found") == "3");
+        CHECK(st::gaps_found({}).empty() && row("Bails") == "52");
+    }
     {
         const std::vector<st::Row> rows = st::lifetime_rows(all);
         CHECK(rows.size() == 7 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&

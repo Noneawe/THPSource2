@@ -457,6 +457,7 @@ Settings read_settings(const IniFile& ini) {
     s.debug_mode = ini.get_bool(kLauncher, "DebugMode", d.debug_mode);
     s.check_updates = ini.get_bool(kLauncher, "CheckForUpdates", d.check_updates);
     s.skipped_update = ini.get_string(kLauncher, "SkippedUpdate", d.skipped_update);
+    s.stats_imperial = ini.get_string(kLauncher, "StatsUnits", d.stats_imperial ? "imperial" : "metric") == "imperial";
     const std::string theme = ini.get_string(kLauncher, "Theme", "system");
     s.theme = theme == "light" ? Theme::Light : theme == "dark" ? Theme::Dark : Theme::System;
     return s;
@@ -578,6 +579,7 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kLauncher, "DebugMode", s.debug_mode);
     ini.set_bool(kLauncher, "CheckForUpdates", s.check_updates);
     ini.set(kLauncher, "SkippedUpdate", s.skipped_update);
+    ini.set(kLauncher, "StatsUnits", s.stats_imperial ? "imperial" : "metric");
     ini.set(kLauncher, "Theme", s.theme == Theme::Light ? "light" : s.theme == Theme::System ? "system" : "dark");
 }
 
