@@ -914,51 +914,55 @@ void build_clouds(const Clouds& clouds, const SkyView& view, double seconds, flo
     if (!(clouds.cover > 0.0f) || !(view.focal > 0.0f) || view.width <= 0.0f || view.height <= 0.0f) {
         return;
     }
-    // the inverse of the view matrix: a corner's view ray in the world
-    OtHalAtmosphere placed{};
-    const float origin[3] = {0.0f, 0.0f, 0.0f};
-    if (!fill_view(placed, origin, view.rot, view.focal, view.cx, view.cy)) {
-        return;
-    }
-    constexpr int kAcross = 48;
-    constexpr int kDown = 32;
+    // The layer is a mesh fixed on the sky (columns of heading, rows of elevation, closer near the horizon where the shapes crowd), each corner's cloud worked out for its
+    // world direction and the corners projected through the view: a turn of the camera moves the clouds on the picture and nothing else. (A grid fixed on the picture, as
+    // first built, sampled the noise at new places at every turn and the clouds shimmered.)
+    constexpr int kColumns = 120;   // 3 degrees
+    constexpr float kRows[] = {-3.0f, 0.0f, 1.0f, 2.0f, 3.5f, 5.0f, 7.0f, 9.5f, 12.5f, 16.0f, 20.0f, 25.0f, 31.0f, 38.0f, 46.0f, 55.0f, 65.0f, 77.0f, 90.0f};
+    constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0]));
     // the layer drifts on the game's own time (a pause holds it), faster with the wind; the plane is a unit high: a ray's place on it is its horizontal part over its rise
     const float drift = static_cast<float>(std::fmod(seconds, 100000.0)) * (0.004f + 0.02f * std::fabs(clampf(wind, -1.0f, 1.0f)));
     const float threshold = 1.0f - clouds.cover;
-    std::uint32_t colour[kDown + 1][kAcross + 1];
-    float xs[kAcross + 1];
-    float ys[kDown + 1];
+    const float* r = view.rot;
+    struct Point {
+        float x, y;
+        bool front;
+        std::uint32_t colour;
+    };
+    static thread_local std::vector<Point> grid;
+    grid.assign(static_cast<std::size_t>(kRowCount) * kColumns, Point{});
     bool any = false;
-    for (int i = 0; i <= kAcross; ++i) {
-        xs[i] = view.width * static_cast<float>(i) / kAcross;
-    }
-    for (int j = 0; j <= kDown; ++j) {
-        ys[j] = view.height * static_cast<float>(j) / kDown;
-    }
-    for (int j = 0; j <= kDown; ++j) {
-        for (int i = 0; i <= kAcross; ++i) {
-            const float v[3] = {xs[i] - view.cx, ys[j] - view.cy, view.focal};
-            float d[3];
-            for (int row = 0; row < 3; ++row) {
-                d[row] = placed.view_inv[row][0] * v[0] + placed.view_inv[row][1] * v[1] + placed.view_inv[row][2] * v[2];
+    for (int j = 0; j < kRowCount; ++j) {
+        for (int i = 0; i < kColumns; ++i) {
+            const Vec3 d = direction(kRows[j], 2.0f * kPi * static_cast<float>(i) / kColumns);
+            Point& p = grid[static_cast<std::size_t>(j) * kColumns + i];
+            const float pz = r[6] * d.x + r[7] * d.y + r[8] * d.z;
+            p.front = pz >= 0.2f;
+            if (p.front) {
+                p.x = view.cx + view.focal * (r[0] * d.x + r[1] * d.y + r[2] * d.z) / pz;
+                p.y = view.cy + view.focal * (r[3] * d.x + r[4] * d.y + r[5] * d.z) / pz;
             }
-            const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            const float up = n > 0.0f ? -d[1] / n : 0.0f;   // up is -Y
+            const float below = -d.y;   // up is -Y
+            const float up = std::max(below, 0.0f);
             float alpha = 0.0f;
             float thick = 0.0f;
             float toward_sun = 0.0f;
-            if (up > 0.0f) {
+            // a little below the horizon too: a closed sky meets the ground with no band of the sky behind showing between (the world hides the rest)
+            if (below > -0.06f) {
                 const float rise = std::max(up, 0.06f);
-                const float px = d[0] / n / rise * 1.6f + drift;
-                const float pz = d[2] / n / rise * 1.6f + 0.37f * drift;
-                const float shape = cloud_noise(px, pz);
+                const float px = d.x / rise * 1.6f + drift;
+                const float pzp = d.z / rise * 1.6f + 0.37f * drift;
+                const float shape = cloud_noise(px, pzp);
                 // near the horizon the shapes crowd together: they give way to an even haze of the same cover
                 const float far = smooth(up / 0.22f);
                 const float density = lerp(clouds.cover, smooth((shape - threshold + 0.12f) / 0.30f), far);
                 thick = clampf((shape - threshold) / 0.35f, 0.0f, 1.0f);
                 const float edge = lerp(smooth(up / 0.035f), 1.0f, clouds.cover * clouds.cover);   // a closed sky reaches down to the horizon
                 alpha = clampf(density, 0.0f, 1.0f) * edge * (0.55f + 0.45f * clouds.cover);
-                const float facing = (d[0] * clouds.sun[0] + d[1] * clouds.sun[1] + d[2] * clouds.sun[2]) / n;
+                if (below < 0.0f) {
+                    alpha *= smooth((clouds.cover - 0.6f) / 0.4f);   // only a closed sky goes below the horizon
+                }
+                const float facing = d.x * clouds.sun[0] + d.y * clouds.sun[1] + d.z * clouds.sun[2];
                 toward_sun = facing > 0.0f ? facing * facing * facing * facing : 0.0f;
             }
             float c[3];
@@ -972,33 +976,46 @@ void build_clouds(const Clouds& clouds, const SkyView& view, double seconds, flo
             }
             const auto a = static_cast<std::uint32_t>(clampf(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
             any = any || a > 0;
-            colour[j][i] = (a << 24) | pack(c);
+            p.colour = (a << 24) | (Mesh::pack(c) & 0x00ffffffu);
         }
     }
     if (!any) {
         return;
     }
-    const auto corner = [&](int i, int j) {
+    const float margin = 8.0f;
+    const auto emit = [&](const Point& p) {
         OtHalVertex v{};
-        v.x = xs[i];
-        v.y = ys[j];
+        v.x = p.x;
+        v.y = p.y;
         v.z = 0.5f;
         v.rhw = 1.0f;
-        v.color = colour[j][i];
+        v.color = p.colour;
         v.specular = 0xff000000u;
         out.push_back(v);
     };
-    for (int j = 0; j < kDown; ++j) {
-        for (int i = 0; i < kAcross; ++i) {
-            if ((colour[j][i] | colour[j][i + 1] | colour[j + 1][i] | colour[j + 1][i + 1]) >> 24 == 0) {
-                continue;   // clear sky or below the horizon: nothing to blend
+    const auto triangle = [&](const Point& a, const Point& b, const Point& c) {
+        if (!a.front || !b.front || !c.front || ((a.colour | b.colour | c.colour) >> 24) == 0) {
+            return;
+        }
+        if ((a.x < -margin && b.x < -margin && c.x < -margin) || (a.x > view.width + margin && b.x > view.width + margin && c.x > view.width + margin) ||
+            (a.y < -margin && b.y < -margin && c.y < -margin) || (a.y > view.height + margin && b.y > view.height + margin && c.y > view.height + margin)) {
+            return;
+        }
+        emit(a);
+        emit(b);
+        emit(c);
+    };
+    for (int j = 0; j + 1 < kRowCount; ++j) {
+        for (int i = 0; i < kColumns; ++i) {
+            const int n = (i + 1) % kColumns;
+            const Point& p00 = grid[static_cast<std::size_t>(j) * kColumns + i];
+            const Point& p10 = grid[static_cast<std::size_t>(j) * kColumns + n];
+            const Point& p01 = grid[static_cast<std::size_t>(j + 1) * kColumns + i];
+            const Point& p11 = grid[static_cast<std::size_t>(j + 1) * kColumns + n];
+            triangle(p00, p10, p11);
+            if (j + 2 < kRowCount) {   // the top row's corners all meet at the zenith: one triangle a column
+                triangle(p00, p11, p01);
             }
-            corner(i, j);
-            corner(i + 1, j);
-            corner(i + 1, j + 1);
-            corner(i, j);
-            corner(i + 1, j + 1);
-            corner(i, j + 1);
         }
     }
 }

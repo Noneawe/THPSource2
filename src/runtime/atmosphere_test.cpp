@@ -359,6 +359,27 @@ int main() {
             std::vector<OtHalVertex> again;
             atmo::build_clouds(ny.clouds, up_view, 12.0, 0.0f, again);
             CHECK(again.size() == layer.size() && std::memcmp(again.data(), layer.data(), layer.size() * sizeof(OtHalVertex)) == 0);   // the same sky every run
+            // the clouds are fixed on the sky: a small turn of the camera moves them on the picture but keeps each corner's colour (a grid fixed on the picture
+            // sampled the noise at new places at every turn: the clouds shimmered)
+            {
+                atmo::SkyView turned = up_view;
+                const float yaw = 0.7f * 3.14159265f / 180.0f;
+                const float c = std::cos(yaw), s = std::sin(yaw);
+                const float rot[9] = {c, 0.0f, -s, 0.0f, 1.0f, 0.0f, s, 0.0f, c};
+                std::memcpy(turned.rot, rot, sizeof(rot));
+                std::vector<OtHalVertex> moved;
+                atmo::build_clouds(ny.clouds, turned, 12.0, 0.0f, moved);
+                std::vector<std::uint32_t> before;
+                for (const OtHalVertex& v : layer) {
+                    before.push_back(v.color);
+                }
+                std::sort(before.begin(), before.end());
+                std::size_t kept = 0;
+                for (const OtHalVertex& v : moved) {
+                    kept += std::binary_search(before.begin(), before.end(), v.color) ? 1u : 0u;
+                }
+                CHECK(!moved.empty() && kept * 100 >= moved.size() * 95);
+            }
             atmo::Clouds none{};
             std::vector<OtHalVertex> empty;
             atmo::build_clouds(none, up_view, 12.0, 0.0f, empty);

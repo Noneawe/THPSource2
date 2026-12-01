@@ -46,6 +46,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -839,6 +840,10 @@ private:
         speed_run_open = false;
         Settings launch = settings;   // the quick start is for this launch only: it is neither saved nor set by PLAY
         launch.quick_start = quick >= 0;
+        if (quick >= 0) {   // the Shuffle boxes pick again for every Quick Start button (a restart in the game keeps the run's picks: the launcher is not asked)
+            shuffle_quick_start(launch, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS()));
+            shuffled_last = shuffle_summary(launch);
+        }
         launch.quick_mode = quick >= 0 ? quick : launch.quick_mode;
         launch.quick_tricks.clear();   // the trick set's block, for a quick start only (OT_QUICK_TRICKS)
         if (const TrickSet* set = trick_set_named(settings.quick_trick_set); quick >= 0 && set != nullptr && tricks_catalog() != nullptr) {
@@ -3066,52 +3071,135 @@ private:
         ImGui::EndChild();
     }
 
+    // what the Shuffle boxes picked for the last Quick Start, for the line under the buttons (empty with no box ticked)
+    std::string shuffled_last;
+    std::string shuffle_summary(const Settings& s) const {
+        static constexpr const char* kLooks[] = {"Style A", "Style B", "Style C", "Style D"};
+        std::string out;
+        const auto add = [&out](const std::string& part) { out += (out.empty() ? "" : ", ") + part; };
+        if (s.shuffle_skater) {
+            add(std::string(kSkaterNames[static_cast<std::size_t>(s.quick_skater)]) + (skater_style_count(s.quick_skater) >= 2 ? std::string(" (") + kLooks[s.quick_look] + ")" : ""));
+        }
+        if (s.shuffle_time_of_day) {
+            add(kTimeOfDayNames[static_cast<std::size_t>(s.time_of_day)]);
+        }
+        if (s.shuffle_weather) {
+            add(kWeatherNames[static_cast<std::size_t>(s.weather)]);
+        }
+        return out;
+    }
+
+    // A dropdown row with a Shuffle box at its right: the dropdown narrows so the row ends where the others do, and greys while the box is ticked (it then reads `shuffled`)
+    float shuffle_box_width() const {
+        return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Shuffle").x;
+    }
+    bool shuffle_combo(const char* id, int& value, const char* const* names, std::size_t count, bool shuffled, const char* tip) {
+        ImGui::SetNextItemWidth(control_width() - shuffle_box_width() - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::PushID(id);
+        bool changed = false;
+        if (shuffled) {
+            ImGui::BeginDisabled();
+            if (ImGui::BeginCombo("##v", "Random each start")) {
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+        } else {
+            changed = combo("##v", value, names, count);
+            tooltip(tip);
+        }
+        ImGui::PopID();
+        return changed;
+    }
+    void shuffle_box(const char* id, bool& value, const char* tip) {
+        ImGui::SameLine();
+        ImGui::PushID(id);
+        ImGui::Checkbox("Shuffle", &value);
+        tooltip(tip);
+        ImGui::PopID();
+    }
+
     void quick_start_page() {
         section("Level and skater");
         int level = settings.quick_level;
         combo_row("Level", nullptr, level, kLevelNames.data(), kLevelNames.size());
         settings.quick_level = level;
         row("Skater", nullptr);
-        if (ImGui::BeginCombo("##skater", kSkaterNames[static_cast<std::size_t>(settings.quick_skater)])) {
-            for (std::size_t k = 0; k < kSkaterNames.size(); ++k) {
-                if (skater_is_custom(static_cast<int>(k))) {
-                    continue;
+        {
+            // the custom skaters are not offered (placeholder models until the player makes one)
+            const int value = settings.quick_skater;
+            ImGui::SetNextItemWidth(control_width() - shuffle_box_width() - ImGui::GetStyle().ItemSpacing.x);
+            ImGui::PushID("skater");
+            if (settings.shuffle_skater) {
+                ImGui::BeginDisabled();
+                if (ImGui::BeginCombo("##v", "Random each start")) {
+                    ImGui::EndCombo();
                 }
-                if (ImGui::Selectable(kSkaterNames[k], settings.quick_skater == static_cast<int>(k))) {
-                    settings.quick_skater = static_cast<int>(k);
+                ImGui::EndDisabled();
+            } else if (ImGui::BeginCombo("##v", kSkaterNames[static_cast<std::size_t>(value)])) {
+                for (std::size_t k = 0; k < kSkaterNames.size(); ++k) {
+                    if (skater_is_custom(static_cast<int>(k))) {
+                        continue;
+                    }
+                    if (ImGui::Selectable(kSkaterNames[k], value == static_cast<int>(k))) {
+                        settings.quick_skater = static_cast<int>(k);
+                    }
                 }
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
+            ImGui::PopID();
+            shuffle_box("skater", settings.shuffle_skater, "A different skater and style at every Quick Start (not the custom skaters). Restart in the game keeps them.");
         }
         // the style list follows the skater: only the styles that skater has, and nothing to choose with fewer than two
         const int styles = skater_style_count(settings.quick_skater);
         settings.quick_look = std::min(settings.quick_look, styles - 1);
-        if (styles >= 2) {
+        if (settings.shuffle_skater) {
+            row("Style", nullptr);
+            ImGui::BeginDisabled();
+            if (ImGui::BeginCombo("##style_random", "Random each start")) {
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+        } else if (styles >= 2) {
             static constexpr const char* kLooks[] = {"Style A", "Style B", "Style C", "Style D"};
             combo_row("Style", nullptr, settings.quick_look, kLooks, static_cast<std::size_t>(styles));
         }
         check_row("Max stats", "Every stat at 10.", settings.max_stats);
         trick_set_row();
-        // Experimental (the weather plan, W2): drawn by the game's own program over the level, only for the buttons below; PLAY, Career and the rest never get it
+        // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; PLAY, Career and the rest never get it
         section("Experimental");
-        combo_row("Time of day", "The level lit for another time of day: its light, sky and haze. Default is the game as it is. A level whose art is already that time (New York at night, Venice Beach at sunset) changes less. Keys [ and ] move the hour while playing.", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size());
-        combo_row("Weather", "Overcast greys and darkens the light and sky and brings the haze in; Rainy and Snowy do that too and fall in the level, stopping at roofs and bridges. Each works at any time of day. Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it: you would hear it more than see it.", settings.weather, kWeatherNames.data(), kWeatherNames.size());
-        if (settings.weather >= 2 && settings.weather <= 3) {   // rainy, snowy: how much, and which way
-            slider_row("Intensity", "How hard it rains or snows.", settings.weather_intensity, 0, 10);
-            slider_row("Wind", "The slant of the rain and the drift of the snow, along the level's x axis. 0 falls straight down.", settings.weather_wind, -10, 10);
-            if (settings.weather == 2) {
-                slider_row("Wet ground", "How wet the open ground gets: darker paint, a shine of the sky at a low angle, puddles and rings where the drops land. Under a roof the ground stays dry. 0 is off.", settings.wet_ground, 0, 10);
-            } else {
-                slider_row("Snow cover", "How much snow lies on the open ground: patches at first, more as the run goes on; never on steep faces, and the paint shows through a little. 0 is off.", settings.snow_cover, 0, 10);
+        static constexpr const char* kTimeTip = "The level lit for another time of day: its light, sky and haze. Default is the game as it is. Keys [ and ] move the hour while playing.";
+        row("Time of day", kTimeTip);
+        shuffle_combo("time", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.shuffle_time_of_day, kTimeTip);
+        shuffle_box("time", settings.shuffle_time_of_day, "Morning, Midday, Sunset or Night, picked again at every Quick Start. Restart in the game keeps it.");
+        static constexpr const char* kWeatherTip = "Default is the level as the game has it. Overcast greys and darkens the light and sky and brings the haze in; Rainy and Snowy do that too and fall in the level, stopping at roofs and bridges. Each works at any time of day. Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it: you would hear it more than see it.";
+        row("Weather", kWeatherTip);
+        shuffle_combo("weather", settings.weather, kWeatherNames.data(), kWeatherNames.size(), settings.shuffle_weather, kWeatherTip);
+        shuffle_box("weather", settings.shuffle_weather, "Overcast, Rainy or Snowy, picked again at every Quick Start. Restart in the game keeps it.");
+        // the fine controls sit behind Advanced: shown only when there is a weather (or a time of day, for its sound) to tune; with Shuffle every weather's rows are there
+        const bool any_weather = settings.weather > 0 || settings.shuffle_weather;
+        const bool any_time = settings.time_of_day > 0 || settings.shuffle_time_of_day;
+        if (any_weather || any_time) {
+            check_row("Advanced", "The weather's finer settings: how hard it falls, the wind, the ground and the sound.", settings.weather_advanced);
+            if (settings.weather_advanced) {
+                const bool rain = settings.weather == 2 || settings.shuffle_weather;
+                const bool snow = settings.weather == 3 || settings.shuffle_weather;
+                if (rain || snow) {   // how much, and which way
+                    slider_row("Intensity", "How hard it rains or snows.", settings.weather_intensity, 0, 10);
+                    slider_row("Wind", "The slant of the rain and the drift of the snow, along the level's x axis. 0 falls straight down.", settings.weather_wind, -10, 10);
+                }
+                if (rain) {
+                    slider_row("Wet ground", "How wet the open ground gets in the rain: darker paint, a shine of the sky at a low angle, puddles and rings where the drops land. Under a roof the ground stays dry. 0 is off.", settings.wet_ground, 0, 10);
+                }
+                if (snow) {
+                    slider_row("Snow cover", "How much snow lies on the open ground: patches at first, more as the run goes on; never on steep faces, and the paint shows through a little. 0 is off.", settings.snow_cover, 0, 10);
+                }
+                // W7: the weather's sound (rain, wind, crickets), made by the program
+                slider_row("Weather sound", "Rain, rain on the roof when you are under one, and wind, under the game's own effects volume. 0 is off.", settings.weather_sound, 0, 10);
+                if (!any_weather) {
+                    check_row("Crickets at night", "A couple of crickets on a clear night in an outdoor level.", settings.crickets);
+                }
             }
         }
-        if (settings.weather > 0 || settings.time_of_day > 0) {   // W7: the weather's sound (rain, wind, crickets), made by the program
-            slider_row("Weather sound", "Rain, rain on the roof when you are under one, and wind, under the game's own effects volume. 0 is off.", settings.weather_sound, 0, 10);
-            if (settings.weather == 0) {
-                check_row("Crickets at night", "A couple of crickets on a clear night in an outdoor level.", settings.crickets);
-            }
-        }
-        note_if(true, "Experimental: the Quick Start buttons only.");
         section("Start");
         const bool blocked = tables && bindings_dirty() && !conflicts().empty();
         indent_to_control();
@@ -3178,6 +3266,10 @@ private:
         ImGui::EndDisabled();
         if (blocked) {
             tooltip("Fix the binding conflicts first.");
+        }
+        if (!shuffled_last.empty() && (settings.shuffle_skater || settings.shuffle_time_of_day || settings.shuffle_weather)) {
+            indent_to_control();
+            ImGui::TextColored(kDim, "Last shuffle: %s", shuffled_last.c_str());
         }
     }
 

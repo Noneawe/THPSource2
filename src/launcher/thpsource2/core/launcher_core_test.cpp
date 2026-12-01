@@ -354,6 +354,36 @@ void test_settings() {
           reloaded.quick_mode == 1 && reloaded.quick_look == 3);
     CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && default_settings().time_of_day == 0 && default_settings().weather == 0);
     CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 4 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
+    // the Shuffle boxes: stored, off by default; each pick is in range, never a custom skater or Default, and every choice turns up; the boxes that are off keep the choice
+    {
+        Settings boxes = default_settings();
+        CHECK(!boxes.shuffle_skater && !boxes.shuffle_time_of_day && !boxes.shuffle_weather && !boxes.weather_advanced);
+        boxes.shuffle_skater = boxes.shuffle_time_of_day = boxes.shuffle_weather = boxes.weather_advanced = true;
+        IniFile box_file;
+        write_settings(box_file, boxes);
+        const Settings box_back = read_settings(box_file);
+        CHECK(box_back.shuffle_skater && box_back.shuffle_time_of_day && box_back.shuffle_weather && box_back.weather_advanced);
+        bool seen_skater[kSkaterNames.size()] = {};
+        bool seen_hour[5] = {};
+        bool seen_weather[4] = {};
+        bool picks_ok = true;
+        for (std::uint32_t k = 0; k < 2000; ++k) {
+            Settings pick = boxes;
+            shuffle_quick_start(pick, k * 2654435761u);
+            picks_ok = picks_ok && !skater_is_custom(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
+                       pick.time_of_day >= 1 && pick.time_of_day <= 4 && pick.weather >= 1 && pick.weather <= 3;
+            seen_skater[pick.quick_skater] = seen_hour[pick.time_of_day] = seen_weather[pick.weather] = true;
+        }
+        CHECK(picks_ok && seen_hour[1] && seen_hour[2] && seen_hour[3] && seen_hour[4] && seen_weather[1] && seen_weather[2] && seen_weather[3]);
+        for (int k = 0; k < static_cast<int>(kSkaterNames.size()); ++k) {
+            CHECK(seen_skater[k] != skater_is_custom(k));
+        }
+        Settings kept = default_settings();
+        kept.quick_skater = 5;
+        kept.time_of_day = 2;
+        shuffle_quick_start(kept, 12345u);
+        CHECK(kept.quick_skater == 5 && kept.time_of_day == 2 && kept.weather == 0);
+    }
     CHECK(reloaded.hide_hud && !default_settings().hide_hud);
     CHECK(reloaded.directinput_pads && !default_settings().directinput_pads);
     {

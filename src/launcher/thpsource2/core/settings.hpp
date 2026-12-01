@@ -122,9 +122,15 @@ struct Settings {
     int quick_skater = 0;          // the game's skater rows 0..19
     int quick_look = 0;            // the skater's style: 0 A, 1 B, 2 C, 3 D (a skater without it keeps the style it has)
     bool max_stats = false;        // quick start only: every skater's stats at 10
+    // the Quick Start page's Shuffle boxes: each Quick Start button picks again (shuffle_quick_start, on the launch's copy: the stored choice is kept); a restart in the game
+    // keeps the run's picks (the launcher is not asked again)
+    bool shuffle_skater = false;      // any skater but the four custom rows, and any of that skater's styles
+    bool shuffle_time_of_day = false; // Morning, Midday, Sunset or Night (not Default)
+    bool shuffle_weather = false;     // Overcast, Rainy or Snowy (not Default)
+    bool weather_advanced = false;    // the page shows the weather's sliders (intensity, wind, ground, sound)
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
     int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night
-    int weather = 0;               // kWeatherNames: 0 Clear (the game's own), 1 Overcast, 2 Rainy, 3 Snowy
+    int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy
     int weather_intensity = 5;     // 0..10 (tenths): how hard it rains or snows
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
     int wet_ground = 10;           // 0..10 (tenths): how strongly rain wets the open ground (0: no wet ground)
@@ -223,6 +229,8 @@ extern const std::array<const char*, 13> kLevelNames;
 extern const std::array<const char*, 5> kTimeOfDayNames;
 extern const std::array<const char*, 4> kWeatherNames;
 float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), or -1 for "the level's own"
+// A Quick Start launch's picks for the Shuffle boxes that are on, from `random` (any 32-bit number: the launcher gives a fresh one each launch)
+void shuffle_quick_start(Settings& settings, std::uint32_t random);
 bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters (placeholder models until the player makes one)
 // The Quick Start's Goals Speed Run takes a level with ten goals of its own: Hangar, School II, New York City, Venice Beach, Philadelphia (not the three
 // competitions, not Chopper Drop and Skatepark Heaven, which have none, nor Downhill Jam, Skate Park and Warehouse, whose rows are Hangar's copied and whose

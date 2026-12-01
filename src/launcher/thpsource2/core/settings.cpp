@@ -98,7 +98,36 @@ const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
 const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night"};
-const std::array<const char*, 4> kWeatherNames = {"Clear", "Overcast", "Rainy", "Snowy"};
+const std::array<const char*, 4> kWeatherNames = {"Default", "Overcast", "Rainy", "Snowy"};
+void shuffle_quick_start(Settings& s, std::uint32_t random) {
+    // a small mixer of its own (splitmix32): every pick its own draw from the one number
+    const auto draw = [&random](int count) {
+        random += 0x9e3779b9u;
+        std::uint32_t z = random;
+        z = (z ^ (z >> 16)) * 0x85ebca6bu;
+        z = (z ^ (z >> 13)) * 0xc2b2ae35u;
+        z ^= z >> 16;
+        return static_cast<int>(z % static_cast<std::uint32_t>(count));
+    };
+    if (s.shuffle_skater) {
+        int skaters[kSkaterNames.size()];
+        int count = 0;
+        for (int k = 0; k < static_cast<int>(kSkaterNames.size()); ++k) {
+            if (!skater_is_custom(k)) {
+                skaters[count++] = k;
+            }
+        }
+        s.quick_skater = skaters[draw(count)];
+        s.quick_look = draw(skater_style_count(s.quick_skater));
+    }
+    if (s.shuffle_time_of_day) {
+        s.time_of_day = 1 + draw(static_cast<int>(kTimeOfDayNames.size()) - 1);
+    }
+    if (s.shuffle_weather) {
+        s.weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
+    }
+}
+
 float time_of_day_hour(int time_of_day) {
     static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
     return time_of_day >= 0 && time_of_day < 5 ? kHours[time_of_day] : -1.0f;
@@ -425,6 +454,10 @@ Settings read_settings(const IniFile& ini) {
     }
     s.quick_look = std::clamp(ini.get_int(kGame, "QuickLook", d.quick_look), 0, skater_style_count(s.quick_skater) - 1);
     s.max_stats = ini.get_bool(kGame, "MaxStats", d.max_stats);
+    s.shuffle_skater = ini.get_bool(kGame, "ShuffleSkater", d.shuffle_skater);
+    s.shuffle_time_of_day = ini.get_bool(kAtmosphere, "ShuffleTimeOfDay", d.shuffle_time_of_day);
+    s.shuffle_weather = ini.get_bool(kAtmosphere, "ShuffleWeather", d.shuffle_weather);
+    s.weather_advanced = ini.get_bool(kAtmosphere, "Advanced", d.weather_advanced);
     s.time_of_day = std::clamp(ini.get_int(kAtmosphere, "TimeOfDay", d.time_of_day), 0, static_cast<int>(kTimeOfDayNames.size()) - 1);
     s.weather = std::clamp(ini.get_int(kAtmosphere, "Weather", d.weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
     s.weather_intensity = std::clamp(ini.get_int(kAtmosphere, "WeatherIntensity", d.weather_intensity), 0, 10);
@@ -550,6 +583,10 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kGame, "QuickSkater", s.quick_skater);
     ini.set_int(kGame, "QuickLook", s.quick_look);
     ini.set_bool(kGame, "MaxStats", s.max_stats);
+    ini.set_bool(kGame, "ShuffleSkater", s.shuffle_skater);
+    ini.set_bool(kAtmosphere, "ShuffleTimeOfDay", s.shuffle_time_of_day);
+    ini.set_bool(kAtmosphere, "ShuffleWeather", s.shuffle_weather);
+    ini.set_bool(kAtmosphere, "Advanced", s.weather_advanced);
     ini.set_int(kAtmosphere, "TimeOfDay", s.time_of_day);
     ini.set_int(kAtmosphere, "Weather", s.weather);
     ini.set_int(kAtmosphere, "WeatherIntensity", s.weather_intensity);
