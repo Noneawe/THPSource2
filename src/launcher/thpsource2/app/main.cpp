@@ -169,7 +169,8 @@ bool is_modifier_scancode(SDL_Scancode code) {
            code == SDL_SCANCODE_RSHIFT;
 }
 
-void apply_theme(bool light);   // the colours of the dark or the light theme (below)
+void apply_theme(bool light);
+void style_ui(float scale);   // the sizes and the dark colours, at a scale (below)   // the colours of the dark or the light theme (below)
 
 class App {
 public:
@@ -178,7 +179,11 @@ public:
     std::string page;   // --page: the tab (or "setup") shown first; the screenshot mode of the tests uses it
     std::string controls_page;   // the Controls tab's page to show first (gamepad, keyboard, hotkeys)
     bool play_requested = false;   // --play: start the game at once with the saved settings (a desktop shortcut that skips the launcher's page)
-    float scale = 1.0f;            // the display's content scale: every size in the layout is multiplied by it
+    float scale = 1.0f;            // every size in the layout is multiplied by it: the display's content scale, or Console mode's (rescale)
+    float dpi_scale = 1.0f;        // the display's content scale
+    float font_px = 18.0f;         // the text's size before the scale (15 with ImGui's own font, when Segoe UI is missing)
+    bool console = false;          // Console mode: full screen, sized for the screen's height, led by a controller (docs/LAUNCHER.md, "Console mode")
+    bool console_screenshot = false;   // --page console: Console mode's sizes in the window as it is (a --screenshot), never full screen and not remembered
     SDL_Texture* logo = nullptr;   // the header's picture (resource 2), or none
     bool update_check_allowed = true;   // false for --no-update-check and a --screenshot: the launcher makes no web request
     std::string running_version = kVersion;   // the version the update check compares with: --pretend-version sets another, to test an update (docs/LAUNCHER.md, "Updates")
@@ -214,6 +219,58 @@ public:
         if ((settings.check_updates || update_now) && update_check_allowed) {
             start_update_check();
         }
+    }
+
+    // Console mode on or off: the window full screen (borderless, the desktop's size) or as it was, and the sizes for it. `remember`: [Launcher] ConsoleMode
+    // is written (autosave), so the launcher opens in the mode it was left in
+    void set_console(bool on, bool remember = true) {
+        console = on;
+        if (!console_screenshot) {
+            SDL_SetWindowFullscreen(window, on);
+        }
+        if (remember && !console_screenshot) {
+            settings.console_mode = on;
+        }
+        rescale();
+    }
+    bool opens_in_console() const { return settings.console_mode || settings.start_in_console; }
+    // the window left full screen by other means (Windows' keys, a display change): back to the desktop's look, remembered
+    void window_left_fullscreen() {
+        if (console && !console_screenshot) {
+            set_console(false);
+        }
+    }
+    // the window is back after the game: full screen again in Console mode
+    void window_shown_again() {
+        if (console && !console_screenshot) {
+            SDL_SetWindowFullscreen(window, true);
+        }
+    }
+
+    // The layout's scale: the display's content scale, or in Console mode the screen's height over 720 lines (1080p 1.5, 4K 3), so the page reads from a sofa
+    // as it does from a desk. The style is made again at the new scale and the text drawn at its size (Dear ImGui 1.92 renders the glyphs at any size)
+    void rescale() {
+        float wanted = dpi_scale;
+        if (console) {
+            int w = 0, h = 0;
+            SDL_GetWindowSize(window, &w, &h);
+            if (!console_screenshot) {   // the display's height: the window may not have its full-screen size yet
+                if (const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window)); mode != nullptr && mode->h > 0) {
+                    h = mode->h;
+                }
+            }
+            wanted = std::max(dpi_scale, static_cast<float>(h) / 720.0f);
+        }
+        if (wanted == scale && styled) {
+            return;
+        }
+        styled = true;
+        scale = wanted;
+        ImGui::GetStyle() = ImGuiStyle();
+        style_ui(scale);
+        apply_theme(theme_light);
+        ImGui::GetStyle().FontSizeBase = font_px * scale;
+        ImGui::GetStyle()._NextFrameFontSizeBase = font_px * scale;   // set mid-frame, the size is taken at the next frame (as Dear ImGui's own style editor does)
     }
 
     void shutdown() {
@@ -346,6 +403,10 @@ public:
         }
         poll_dialog();
         poll_task();
+        console_keys();
+        if (console) {
+            rescale();   // the window's height may have changed (a screenshot's --size, a display change)
+        }
         if (play_requested && screen == Screen::Main && !task.running) {
             play_requested = false;
             start_play();
@@ -387,6 +448,27 @@ public:
     static constexpr float kMaxContentWidth = 1180.0f;   // the widest the page's column grows (before the display's scale)
 
     bool light() const { return theme_light; }
+
+    // Console mode's switch: F11 or Alt+Enter, or the controller's View (Back) button held a second; not while a binding is being taken or a box typed in
+    void console_keys() {
+        ImGuiIO& io = ImGui::GetIO();
+        if (capture.active) {
+            back_hold_done = true;   // a View press that was bound is not also the switch
+            return;
+        }
+        if (!io.WantTextInput && (ImGui::IsKeyPressed(ImGuiKey_F11, false) || (io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Enter, false)))) {
+            set_console(!console);
+        }
+        if (!ImGui::IsKeyDown(ImGuiKey_GamepadBack)) {
+            back_hold_done = false;
+            back_down_at = 0;
+        } else if (back_down_at == 0) {
+            back_down_at = SDL_GetTicks();
+        } else if (!back_hold_done && SDL_GetTicks() - back_down_at >= 1000) {
+            back_hold_done = true;
+            set_console(!console);
+        }
+    }
     void update_tick() { auto_update_step(); }   // once a frame, on every screen (--update-now)
     bool game_running() const { return task.kind == Task::Kind::Play && task.running && task.game_started; }
 
@@ -397,6 +479,9 @@ private:
     // header's buttons) and the trick sets' editor (the Tricks row's Edit Tricks)
     enum class View { Home, Settings, Scores, Stats, Tricks };
     View view = View::Home;
+    bool styled = false;          // rescale has made the style once
+    bool back_hold_done = false;
+    Uint64 back_down_at = 0;      // when the View button went down (0 up)  // the controller's View (Back) button held a second toggled Console mode: not again until it is let go
     bool speed_run_open = false;   // the Goals Speed Run was clicked: its two ways to start show under the buttons
     // the home page's Last run card: the runs the session that just ended wrote (records or not), shown until dismissed or the next start
     bool last_card = false;
@@ -852,6 +937,11 @@ private:
             shuffled_last = shuffle_summary(launch);
         }
         launch.quick_mode = quick >= 0 ? quick : launch.quick_mode;
+        if (console && launch.window_mode() != WindowMode::Fullscreen) {   // Console mode plays full screen at the desktop's size (this launch only; Display keeps its own)
+            launch.set_window_mode(WindowMode::Fullscreen);
+            launch.resolution_x = 0;
+            launch.resolution_y = 0;
+        }
         launch.quick_tricks.clear();   // the trick set's block, for a quick start only (OT_QUICK_TRICKS)
         if (const TrickSet* set = trick_set_named(settings.quick_trick_set); quick >= 0 && set != nullptr && tricks_catalog() != nullptr) {
             launch.quick_tricks = trick_block_hex(trick_catalog->block(*set));
@@ -1175,12 +1265,20 @@ private:
         }
     }
 
+    // A television drawn in `ink` round `c`: the screen and its stand (Console mode's button)
+    static void draw_tv(ImDrawList* draw, ImVec2 c, float h, ImU32 ink, float line) {
+        const float w = h * 0.30f, t = h * 0.20f;
+        draw->AddRect(ImVec2(c.x - w, c.y - t - h * 0.04f), ImVec2(c.x + w, c.y + t - h * 0.04f), ink, h * 0.05f, line);
+        draw->AddLine(ImVec2(c.x, c.y + t - h * 0.04f), ImVec2(c.x, c.y + t + h * 0.06f), ink, line);
+        draw->AddLine(ImVec2(c.x - w * 0.55f, c.y + t + h * 0.08f), ImVec2(c.x + w * 0.55f, c.y + t + h * 0.08f), ink, line);
+    }
+
     // The header's buttons at the right, laid out from the right edge: Trophies (coming soon), Stats, High Scores, and the cog that opens the settings. A
     // page's own button is hidden on it (the back arrow at the left leaves it).
     void header_buttons(float top, float size) {
         const float height = ImGui::GetFrameHeight() * 1.4f;
         const float gap = px(12.0f);
-        const float trophies_w = px(112.0f), stats_w = px(100.0f), scores_w = px(170.0f), cog_w = height;
+        const float trophies_w = px(112.0f), stats_w = px(100.0f), scores_w = px(170.0f), cog_w = height, tv_w = height;
         const bool show_stats = view != View::Stats, show_scores = view != View::Scores, show_cog = view != View::Settings;
         ImGui::SameLine();
         const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
@@ -1188,6 +1286,7 @@ private:
         total += show_stats ? gap + stats_w : 0.0f;
         total += show_scores ? gap + scores_w : 0.0f;
         total += show_cog ? gap + cog_w : 0.0f;
+        total += gap + tv_w;
         float x = std::max(ImGui::GetCursorPosX(), right - total);   // placed, not SameLine's: that is the version text's line
         const float y = top + (size - height) * 0.5f;
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
@@ -1237,6 +1336,24 @@ private:
             x += scores_w + gap;
         }
         ImGui::PopFont();
+        {   // Console mode's switch
+            ImGui::SetCursorPos(ImVec2(x, y));
+            if (console) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.30f));
+            }
+            const bool pressed = ImGui::Button("##console", ImVec2(tv_w, height));
+            if (console) {
+                ImGui::PopStyleColor();
+            }
+            const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+            draw_tv(ImGui::GetWindowDrawList(), ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f), height, ImGui::GetColorU32(ImGuiCol_Text), px(2.0f));
+            tooltip(console ? "Back to the desktop window (F11, Alt+Enter, or hold the controller's View button)."
+                            : "Console mode: full screen, sized for a TV and led by a controller (F11, Alt+Enter, or hold the controller's View button).");
+            if (pressed) {
+                set_console(!console);
+            }
+            x += tv_w + gap;
+        }
         if (show_cog) {
             ImGui::SetCursorPos(ImVec2(x, y));
             const bool pressed = ImGui::Button("##settings", ImVec2(cog_w, height));
@@ -1751,6 +1868,10 @@ private:
         } else if (page == "quickstart" || page == "home") {   // --page quickstart: the home page (the launcher opens on it anyway)
             page.clear();
             go_home();
+        } else if (page == "console") {   // --page console: the home page in Console mode's sizes, in the window as it is (the screenshot mode of the tests)
+            page.clear();
+            console_screenshot = true;
+            set_console(true, false);
         } else if (page == "settings") {   // --page settings: the settings' first tab
             page.clear();
             view = View::Settings;
@@ -3977,6 +4098,7 @@ private:
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo
         fresh.skipped_update = settings.skipped_update;
         fresh.stats_imperial = settings.stats_imperial;   // how the Stats page reads, not how the game plays
+        fresh.console_mode = settings.console_mode;       // the mode the launcher is in now
         // as a new file: the defaults are Enhanced (smooth textures, 16x anisotropy), which uses the upscaled textures once they have been made
         fresh.upscaled_textures = upscale_setup::set_exists(upscale_state());
         return fresh;
@@ -4062,6 +4184,9 @@ private:
         if (combo_row("Theme", "The launcher's colours: dark, light, or the same as Windows' light or dark mode. It does not affect the game.", theme, kThemes, 3)) {
             settings.theme = static_cast<Theme>(theme);
         }
+        check_row("Start in console mode", "The launcher always opens full screen, sized for a TV and led by a controller. Without it, it opens in the mode it was left in. "
+                                           "F11, Alt+Enter or holding the controller's View button a second switches at any time.",
+                  settings.start_in_console);
 
         section("Diagnostics");
         check_row("Debug logging", "Keeps the logs of every run, records the frame times, slow frames and where the time went in each level, and dumps the textures the game draws to Data\\TextureDump. "
@@ -4561,6 +4686,7 @@ int main(int argc, char** argv) {
         return upscale_exit;
     }
     SDL_SetMainReady();
+    SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");   // Console mode's full-screen window stays up behind another window
     if (!read_settings(IniFile::load(install.ini())).directinput_pads) {
         SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");   // its device scan can hold SDL_Init for about 20 s (settings.hpp directinput_pads)
     }
@@ -4591,6 +4717,7 @@ int main(int argc, char** argv) {
     const char* windows = std::getenv("WINDIR");
     const fs::path font = fs::path(windows != nullptr ? windows : "C:\\Windows") / "Fonts" / "segoeui.ttf";
     std::error_code ec;
+    float font_px = 18.0f;
     if (fs::is_regular_file(font, ec)) {
         io.Fonts->AddFontFromFileTTF(utf8_of(font).c_str(), 18.0f * scale);
         // the arrows of the trick lists (the diagonals are not in every Segoe UI): Segoe UI Symbol fills in what the first font lacks
@@ -4602,6 +4729,7 @@ int main(int argc, char** argv) {
         }
     } else {
         ImFontConfig config;
+        font_px = 15.0f;
         config.SizePixels = 15.0f * scale;
         io.Fonts->AddFontDefault(&config);
     }
@@ -4617,6 +4745,8 @@ int main(int argc, char** argv) {
     App app;
     app.window = window;
     app.scale = scale;
+    app.dpi_scale = scale;
+    app.font_px = font_px;
     app.logo = load_logo(renderer);
     app.page = page;
     app.play_requested = play;
@@ -4626,6 +4756,9 @@ int main(int argc, char** argv) {
     }
     app.update_now = update_now && app.update_check_allowed;
     app.init(install.root);
+    if (app.opens_in_console() && screenshot.empty()) {   // the mode it was left in, or always with System > Start in console mode
+        app.set_console(true, false);
+    }
 
     bool hidden = false;
     int frames = 0;
@@ -4636,6 +4769,9 @@ int main(int argc, char** argv) {
                 continue;
             }
             ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN && event.window.windowID == SDL_GetWindowID(window) && !hidden) {
+                app.window_left_fullscreen();
+            }
             if (event.type == SDL_EVENT_QUIT || (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window))) {
                 app.quit = true;
             }
@@ -4651,6 +4787,7 @@ int main(int argc, char** argv) {
         }
         if (hidden) {
             SDL_ShowWindow(window);
+            app.window_shown_again();   // full screen again in Console mode
             SDL_RaiseWindow(window);
             hidden = false;
         }

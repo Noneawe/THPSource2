@@ -454,6 +454,20 @@ void test_settings() {
         CHECK(file.get_string("Launcher", "StatsUnits", "") == "imperial" && read_settings(IniFile::parse(file.text())).stats_imperial);
         CHECK(!read_settings(IniFile::parse("[Launcher]\nStatsUnits=metric\n")).stats_imperial && !read_settings(IniFile::parse("[Launcher]\nStatsUnits=junk\n")).stats_imperial);
     }
+    // Console mode: off for a new file; the last mode and the System tab's "Start in console mode" both remembered
+    {
+        CHECK(!default_settings().console_mode && !default_settings().start_in_console);
+        CHECK(!read_settings(IniFile::parse("[Launcher]\n")).console_mode && !read_settings(IniFile::parse("[Launcher]\n")).start_in_console);
+        Settings chosen = default_settings();
+        chosen.console_mode = true;
+        chosen.start_in_console = true;
+        IniFile file;
+        write_settings(file, chosen);
+        const Settings back = read_settings(IniFile::parse(file.text()));
+        CHECK(back.console_mode && back.start_in_console);
+        CHECK(file.get_bool("Launcher", "ConsoleMode", false) && file.get_bool("Launcher", "StartInConsole", false));
+        CHECK(!read_settings(IniFile::parse("[Launcher]\nConsoleMode=0\nStartInConsole=0\n")).console_mode);
+    }
     // score initials: three of A to Z or a space, upper-cased; anything else is empty and the variable stays set-but-empty so nothing leaks between runs
     {
         CHECK(normalize_initials("afc") == "AFC" && normalize_initials("A C") == "A C" && normalize_initials("AB ") == "AB " && normalize_initials("\"AB \"") == "AB ");
