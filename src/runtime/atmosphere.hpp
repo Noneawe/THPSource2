@@ -45,17 +45,29 @@ void set_weather(int weather);
 struct LevelInfo {
     float own_hour;        // the hour the art shows
     bool indoor;           // a covered or enclosed level: a weaker curve, no sky or fog replacement, no haze
-    float sky_replace;     // 0..1: how far a clock far from the level's own hour may replace the level's sky and fog colours with the clock's
-    bool sky_band;         // its no-fog draws are only its sky models (no distant scenery, W1): they may be recoloured and their band's edges faded into the sky behind
+    float sky_replace;     // 0..1: how far a chosen hour replaces the level's sky and fog colours with the clock's (W10: whatever the level's own hour)
+    bool sky_band;         // its no-fog draws are only its sky models (no distant scenery, W1): at a chosen hour they are left out and the program's sky drawn instead (W10)
+    float paint[3];        // W10: the gain that brings the level's textures to the levels' mean at a chosen hour (measured: weather.md, W10), so an hour looks alike everywhere
 };
 [[nodiscard]] LevelInfo level_info(int level);
 
 // The grade for a scene: `look` for the video, the clear colour (0x00RRGGBB, the level's sky word graded) and the fog colour (graded, in `look.fog`). The colours go in as
 // the game has them after its colour levels. `level` is the game's number (0 Hangar .. 12 Warehouse); the state's hour negative gives the identity. `fog_scale` is the video's
 // `distance` (the fog's own scale). A fog colour of 0x80000000 is the game's "fog off": it gets no haze.
+// W10: the program's clouds, drawn over the program's sky where a level's own sky models are left out: `cover` 0..1 of the sky, `lit` the colour where the light falls on them,
+// `shade` their undersides, `glow` how much brighter they are toward the sun (0 at night)
+struct Clouds {
+    float cover = 0.0f;
+    float lit[3] = {0.0f, 0.0f, 0.0f};
+    float shade[3] = {0.0f, 0.0f, 0.0f};
+    float glow = 0.0f;
+    float sun[3] = {0.0f, -1.0f, 0.0f};   // the sun's direction (world axes, up is -Y)
+};
 struct Scene {
     OtHalAtmosphere look;
     std::uint32_t clear;
+    bool own_sky_hidden = false;   // W10: the level's sky models are not drawn (a chosen hour on a level whose sky class is only them): the program's sky and clouds stand in
+    Clouds clouds;
 };
 [[nodiscard]] Scene evaluate(const State& state, int level, std::uint32_t clear_colour, std::uint32_t fog_colour, float fog_scale);
 
@@ -130,5 +142,8 @@ struct SkyBodies {
 // The sky's draw: one additive triangle list (the vertices' colours are the light to add, alpha 255), empty when there is no sky to show (the level's own hour, an indoor level).
 // `seconds` is the game's own time with a pause held (a shooting star runs on it); `now` the real date for the moon's phase. Appends to `out`.
 void build_sky(const State& state, int level, const SkyView& view, double seconds, double now, std::vector<OtHalVertex>& out);
+// W10: the clouds, one alpha-blended triangle list over the picture (a grid of the camera's view rays, each corner's cloud from a noise on a plane high above, drifting on the
+// game's own time), drawn after the sky's list so they hide the sun, the moon and the stars. Empty with no cover or no view. Appends to `out`.
+void build_clouds(const Clouds& clouds, const SkyView& view, double seconds, float wind, std::vector<OtHalVertex>& out);
 
 }  // namespace opentony::runtime::atmosphere

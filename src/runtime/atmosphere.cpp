@@ -27,18 +27,19 @@ struct Key {
     float haze;
     float zenith[3];      // the open sky's colour overhead (sky_colour is the horizon's)
     float sky_desat;      // how far the sky models' texels are turned grey before the hour's tint (a blue cloud texture takes a sunset's colour)
+    float cloud[3];       // W10: the colour of the program's clouds where the light falls on them (their undersides are darker)
 };
 
 constexpr Key kKeys[] = {
-    //  hour   world gain              gam  sat   sky gain               gam  sat   sky colour              fog colour               haze   zenith                  desat
-    {5.5f,  {0.80f, 0.76f, 0.88f}, 1.15f, 0.90f, {0.80f, 0.68f, 0.78f}, 1.10f, 0.90f, {0.74f, 0.52f, 0.55f}, {0.72f, 0.56f, 0.60f}, 0.35f, {0.42f, 0.44f, 0.62f}, 0.50f},   // dawn
-    {8.5f,  {1.03f, 1.00f, 0.94f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.58f, 0.74f, 0.92f}, {0.70f, 0.80f, 0.88f}, 0.15f, {0.34f, 0.52f, 0.86f}, 0.00f},   // morning
-    {12.5f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.52f, 0.72f, 0.96f}, {0.76f, 0.85f, 0.92f}, 0.00f, {0.30f, 0.50f, 0.90f}, 0.00f},   // noon
-    {17.5f, {1.10f, 0.97f, 0.80f}, 1.00f, 1.10f, {0.86f, 0.74f, 0.60f}, 1.00f, 1.05f, {0.84f, 0.72f, 0.56f}, {0.88f, 0.76f, 0.60f}, 0.20f, {0.50f, 0.56f, 0.74f}, 0.70f},   // golden hour
-    {19.5f, {1.06f, 0.82f, 0.68f}, 1.08f, 1.05f, {0.68f, 0.47f, 0.37f}, 1.10f, 1.10f, {0.78f, 0.40f, 0.26f}, {0.74f, 0.42f, 0.32f}, 0.30f, {0.36f, 0.24f, 0.40f}, 0.90f},   // sunset
-    {20.7f, {0.64f, 0.56f, 0.78f}, 1.30f, 0.90f, {0.36f, 0.32f, 0.50f}, 1.25f, 0.90f, {0.20f, 0.18f, 0.36f}, {0.24f, 0.21f, 0.35f}, 0.40f, {0.09f, 0.08f, 0.22f}, 0.80f},   // dusk
-    {23.5f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f},   // night
-    {26.0f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f},   // the small hours (2.0)
+    //  hour   world gain              gam  sat   sky gain               gam  sat   sky colour              fog colour               haze   zenith                  desat  cloud
+    {5.5f,  {0.80f, 0.76f, 0.88f}, 1.15f, 0.90f, {0.80f, 0.68f, 0.78f}, 1.10f, 0.90f, {0.74f, 0.52f, 0.55f}, {0.72f, 0.56f, 0.60f}, 0.35f, {0.42f, 0.44f, 0.62f}, 0.50f, {0.95f, 0.72f, 0.70f}},   // dawn
+    {8.5f,  {1.03f, 1.00f, 0.94f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.58f, 0.74f, 0.92f}, {0.70f, 0.80f, 0.88f}, 0.15f, {0.34f, 0.52f, 0.86f}, 0.00f, {0.96f, 0.95f, 0.93f}},   // morning
+    {12.5f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {1.00f, 1.00f, 1.00f}, 1.00f, 1.00f, {0.52f, 0.72f, 0.96f}, {0.76f, 0.85f, 0.92f}, 0.00f, {0.30f, 0.50f, 0.90f}, 0.00f, {1.00f, 1.00f, 1.00f}},   // noon
+    {17.5f, {1.10f, 0.97f, 0.80f}, 1.00f, 1.10f, {0.86f, 0.74f, 0.60f}, 1.00f, 1.05f, {0.84f, 0.72f, 0.56f}, {0.88f, 0.76f, 0.60f}, 0.20f, {0.50f, 0.56f, 0.74f}, 0.70f, {1.00f, 0.88f, 0.72f}},   // golden hour
+    {19.5f, {1.06f, 0.82f, 0.68f}, 1.08f, 1.05f, {0.68f, 0.47f, 0.37f}, 1.10f, 1.10f, {0.78f, 0.40f, 0.26f}, {0.74f, 0.42f, 0.32f}, 0.30f, {0.36f, 0.24f, 0.40f}, 0.90f, {0.96f, 0.60f, 0.44f}},   // sunset
+    {20.7f, {0.64f, 0.56f, 0.78f}, 1.30f, 0.90f, {0.36f, 0.32f, 0.50f}, 1.25f, 0.90f, {0.20f, 0.18f, 0.36f}, {0.24f, 0.21f, 0.35f}, 0.40f, {0.09f, 0.08f, 0.22f}, 0.80f, {0.30f, 0.25f, 0.36f}},   // dusk
+    {23.5f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f, {0.060f, 0.070f, 0.110f}},   // night
+    {26.0f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f, {0.060f, 0.070f, 0.110f}},   // the small hours (2.0)
 };
 constexpr int kKeyCount = static_cast<int>(sizeof(kKeys) / sizeof(kKeys[0]));
 
@@ -72,6 +73,7 @@ Key at_hour(float hour) {
                 out.sky_colour[c] = lerp(a.sky_colour[c], b.sky_colour[c], t);
                 out.fog_colour[c] = lerp(a.fog_colour[c], b.fog_colour[c], t);
                 out.zenith[c] = lerp(a.zenith[c], b.zenith[c], t);
+                out.cloud[c] = lerp(a.cloud[c], b.cloud[c], t);
             }
             out.sky_desat = lerp(a.sky_desat, b.sky_desat, t);
             out.gamma = lerp(a.gamma, b.gamma, t);
@@ -83,11 +85,6 @@ Key at_hour(float hour) {
         }
     }
     return kKeys[0];
-}
-
-float hour_distance(float a, float b) {
-    float d = std::fabs(std::fmod(a - b, 24.0f));
-    return d > 12.0f ? 24.0f - d : d;
 }
 
 void unpack(std::uint32_t colour, float out[3]) {
@@ -215,26 +212,26 @@ void set_weather(int weather) {
 }
 
 LevelInfo level_info(int level) {
-    //                          own    indoor  replace  sky band (the no-fog draws are only sky models: W1's table, distant scenery in Philadelphia and Chopper Drop)
+    //                          own    indoor  replace  sky band (the no-fog draws are only sky models: W1's table, distant scenery in Philadelphia and Chopper Drop)  paint (W10: scripts/play/w10/paint.py)
     static const LevelInfo table[] = {
-        {12.5f, true, 0.0f, false},    // 0 Hangar
-        {12.5f, false, 1.0f, true},    // 1 School II
-        {19.0f, false, 1.0f, true},    // 2 Marseille: sunset
-        {23.0f, false, 1.0f, true},    // 3 New York: night
-        {12.5f, false, 1.0f, true},    // 4 Venice Beach: day
-        {12.5f, true, 0.0f, false},    // 5 Skate Street: a covered street
-        {13.5f, false, 0.8f, false},   // 6 Philadelphia: an overcast day
-        {12.5f, true, 0.0f, false},    // 7 The Bullring: floodlit
-        {19.5f, false, 0.4f, false},   // 8 Chopper Drop: grey dusk at sea
-        {12.5f, true, 0.0f, false},    // 9 Skatepark Heaven: space, a time of day means little
-        {13.0f, false, 1.0f, true},    // 10 Downhill Jam: hazy day
-        {12.5f, true, 0.0f, false},    // 11 Skate Park (Vans)
-        {12.5f, true, 0.0f, false},    // 12 Warehouse
+        {12.5f, true, 0.0f, false, {1.23f, 1.25f, 1.20f}},    // 0 Hangar
+        {12.5f, false, 1.0f, true, {0.83f, 0.81f, 0.81f}},    // 1 School II
+        {19.0f, false, 1.0f, true, {1.15f, 1.15f, 1.05f}},    // 2 Marseille: sunset
+        {23.0f, false, 1.0f, true, {1.34f, 1.36f, 1.32f}},    // 3 New York: night
+        {12.5f, false, 1.0f, true, {0.90f, 0.93f, 0.99f}},    // 4 Venice Beach: day
+        {12.5f, true, 0.0f, false, {0.96f, 1.06f, 1.26f}},    // 5 Skate Street: a covered street
+        {13.5f, false, 0.8f, false, {0.95f, 0.92f, 0.91f}},   // 6 Philadelphia: an overcast day
+        {12.5f, true, 0.0f, false, {0.82f, 0.93f, 1.15f}},    // 7 The Bullring: floodlit
+        {19.5f, false, 0.4f, false, {1.34f, 1.25f, 1.23f}},   // 8 Chopper Drop: grey dusk at sea
+        {12.5f, true, 0.0f, false, {0.96f, 1.01f, 0.91f}},    // 9 Skatepark Heaven: space, a time of day means little
+        {13.0f, false, 1.0f, true, {0.83f, 0.86f, 0.90f}},    // 10 Downhill Jam: hazy day
+        {12.5f, true, 0.0f, false, {1.46f, 1.50f, 1.58f}},    // 11 Skate Park (Vans)
+        {12.5f, true, 0.0f, false, {1.30f, 1.40f, 1.55f}},    // 12 Warehouse
     };
     if (level >= 0 && level < static_cast<int>(sizeof(table) / sizeof(table[0]))) {
         return table[level];
     }
-    return {12.5f, true, 0.0f, false};   // the park editor's parks and anything else: no way to know
+    return {12.5f, true, 0.0f, false, {1.00f, 1.00f, 1.00f}};   // the park editor's parks and anything else: no way to know
 }
 
 float lights_on(float hour) {
@@ -297,15 +294,13 @@ static Scene evaluate_clock(const State& st, int level, std::uint32_t clear_colo
     const LevelInfo info = level_info(level);
     const Key target = at_hour(st.hour);
     const Key own = at_hour(info.own_hour);
-    // how much of the curve a level takes: an indoor one shows half of it, and a level whose art already shows the hour (New York is night, Venice Beach golden hour) takes
-    // less of it the nearer the hour is to its own, or its night would be darkened twice: nothing within the hour, the whole of it from four hours away
-    const float already = smooth(hour_distance(st.hour, info.own_hour) / 4.0f);
-    const float strength = (info.indoor ? 0.5f : 1.0f) * already;
-    // W4: the lights of the place. On by night; a level whose art is not at that hour (a lit car's headlights at noon in New York) has them dimmed off, and the level's own hour
-    // keeps its art as it is (nothing dims, nothing is added except what the night asks for)
+    // how much of the curve a level takes: an indoor one shows half of it. W10: a chosen hour looks alike on every level whatever hour its art shows (New York at Night is as
+    // dark as Venice Beach at Night); only Default is the level's own picture. The level's paint (its textures' brightness and tint) is brought to the levels' mean first.
+    const float strength = info.indoor ? 0.5f : 1.0f;
+    // W4: the lights of the place. On by night; dimmed off by day (a lit car's headlights at noon in New York)
     const float lights = lights_on(st.hour);
     look.lit[0] = lights;
-    look.lit[1] = (1.0f - lights) * already;
+    look.lit[1] = 1.0f - lights;
     look.lit[2] = 0.35f * lights;
     look.lit[3] = lights;
     const auto absolute = [strength](float v) { return lerp(1.0f, v, strength); };
@@ -317,7 +312,7 @@ static Scene evaluate_clock(const State& st, int level, std::uint32_t clear_colo
     const float sky_level = clampf(luma(target.sky) / luma(own.sky), 0.05f, 1.6f);
     float sky_gain[3];
     for (int c = 0; c < 3; ++c) {
-        look.grade[OT_HAL_ATMOSPHERE_WORLD][c] = absolute(target.world[c]);
+        look.grade[OT_HAL_ATMOSPHERE_WORLD][c] = absolute(target.world[c] * info.paint[c]);
         sky_gain[c] = absolute(sky_level * target.sky[c] / luma(target.sky));
         look.grade[OT_HAL_ATMOSPHERE_SKY][c] = sky_gain[c];
     }
@@ -334,8 +329,9 @@ static Scene evaluate_clock(const State& st, int level, std::uint32_t clear_colo
     look.grade[OT_HAL_ATMOSPHERE_SKATER][3] = std::pow(look.grade[OT_HAL_ATMOSPHERE_WORLD][3], 0.6f);
     look.tone[OT_HAL_ATMOSPHERE_SKATER][0] = look.tone[OT_HAL_ATMOSPHERE_WORLD][0];
     look.tone[OT_HAL_ATMOSPHERE_SKATER][1] = 0.14f * clampf((1.0f - lum) / 0.6f, 0.0f, 1.0f);
-    // the sky and fog colours: the level's own, graded like its sky models, and the further the clock is from the level's hour the more of the open air's own colours
-    const float replace = info.sky_replace * 0.9f * smooth(hour_distance(st.hour, info.own_hour) / 5.0f);
+    // the sky and fog colours: the level's own, graded like its sky models, replaced by the hour's own as far as the level allows (W10: whatever its own hour; a level whose
+    // sky models are left out shows the hour's colours exactly)
+    const float replace = info.sky_replace;
     float clear[3];
     unpack(clear_colour, clear);
     for (int c = 0; c < 3; ++c) {
@@ -347,19 +343,33 @@ static Scene evaluate_clock(const State& st, int level, std::uint32_t clear_colo
             fog[c] = lerp(clampf(fog[c] * sky_gain[c], 0.0f, 1.0f), target.fog_colour[c], replace);
             look.fog[c] = fog[c];
         }
-        look.fog[3] = info.indoor ? 0.0f : clampf(target.haze - own.haze, 0.0f, 1.0f);
+        look.fog[3] = info.indoor ? 0.0f : clampf(target.haze, 0.0f, 1.0f);   // W10: the hour's haze on every open level, not only the part beyond the level's own
     }
     scene.clear = pack(clear);
-    // the sky behind the sky models (W3 follow-up): the clear colour at the horizon, overhead the hour's zenith in the same proportion to its horizon; the sky models of a level
-    // whose no-fog draws are only sky models are turned grey by the hour (as far as the level takes the curve) before the hour's tint, and their band's edges fade into it
+    // the sky behind the sky models (W3 follow-up): the clear colour at the horizon, overhead the hour's zenith in the same proportion to its horizon. W10: a level whose no-fog
+    // draws are only sky models has them left out (the video never gets them) and shows this sky with the program's clouds instead, so every open level has the same sky at an
+    // hour; Philadelphia and Chopper Drop keep theirs (their distant scenery is in the same class), graded. No band is recoloured or faded any more (sky_horizon[3] stays 0).
     if (!info.indoor) {
         for (int c = 0; c < 3; ++c) {
             look.sky_horizon[c] = clampf(static_cast<float>((scene.clear >> (16 - 8 * c)) & 0xffu) / 255.0f, 0.0f, 1.0f);
             const float ratio = clampf(target.zenith[c] / std::max(target.sky_colour[c], 0.02f), 0.2f, 1.3f);
             look.sky_zenith[c] = clampf(look.sky_horizon[c] * ratio, 0.0f, 1.0f);
         }
-        look.sky_horizon[3] = info.sky_band ? 1.0f : 0.0f;
-        look.sky_zenith[3] = info.sky_band ? target.sky_desat * strength : 0.0f;
+        if (info.sky_band) {
+            scene.own_sky_hidden = true;
+            Clouds& clouds = scene.clouds;
+            clouds.cover = 0.34f;
+            const float day = smooth((sky_bodies(st.hour, level).sun_elevation + 6.0f) / 16.0f);   // the clouds' glow toward the sun, from a little before sunrise
+            for (int c = 0; c < 3; ++c) {
+                clouds.lit[c] = target.cloud[c];
+                clouds.shade[c] = clampf(0.55f * target.cloud[c] + 0.25f * target.sky_colour[c], 0.0f, 1.0f);
+            }
+            clouds.glow = 0.35f * day;
+            const SkyBodies bodies = sky_bodies(st.hour, level);
+            for (int c = 0; c < 3; ++c) {
+                clouds.sun[c] = bodies.sun[c];
+            }
+        }
     }
     return scene;
 }
@@ -858,6 +868,141 @@ void build_sky(const State& st, int level, const SkyView& view, double seconds, 
     }
 }
 
+// ---- W10: the program's clouds ---------------------------------------------------------------------------------------------------------------------------------------
+namespace {
+
+// A smooth value noise on a plane: corners hashed from a fixed seed (the same sky every run), blended with a smoothstep; four octaves for the cloud shapes
+float lattice(int x, int y) {
+    std::uint32_t h = static_cast<std::uint32_t>(x) * 0x8da6b343u ^ static_cast<std::uint32_t>(y) * 0xd8163841u ^ 0x2545f491u;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    h *= 0x297a2d39u;
+    h ^= h >> 15;
+    return static_cast<float>(h & 0xffffu) / 65535.0f;
+}
+
+float value_noise(float x, float y) {
+    const float fx = std::floor(x);
+    const float fy = std::floor(y);
+    const int ix = static_cast<int>(fx);
+    const int iy = static_cast<int>(fy);
+    const float tx = smooth(x - fx);
+    const float ty = smooth(y - fy);
+    const float top = lerp(lattice(ix, iy), lattice(ix + 1, iy), tx);
+    const float bottom = lerp(lattice(ix, iy + 1), lattice(ix + 1, iy + 1), tx);
+    return lerp(top, bottom, ty);
+}
+
+float cloud_noise(float x, float y) {
+    float sum = 0.0f;
+    float amplitude = 0.5f;
+    float total = 0.0f;
+    for (int octave = 0; octave < 4; ++octave) {
+        sum += amplitude * value_noise(x, y);
+        total += amplitude;
+        x = x * 2.03f + 17.1f;
+        y = y * 2.03f - 9.7f;
+        amplitude *= 0.5f;
+    }
+    return sum / total;
+}
+
+}  // namespace
+
+void build_clouds(const Clouds& clouds, const SkyView& view, double seconds, float wind, std::vector<OtHalVertex>& out) {
+    if (!(clouds.cover > 0.0f) || !(view.focal > 0.0f) || view.width <= 0.0f || view.height <= 0.0f) {
+        return;
+    }
+    // the inverse of the view matrix: a corner's view ray in the world
+    OtHalAtmosphere placed{};
+    const float origin[3] = {0.0f, 0.0f, 0.0f};
+    if (!fill_view(placed, origin, view.rot, view.focal, view.cx, view.cy)) {
+        return;
+    }
+    constexpr int kAcross = 48;
+    constexpr int kDown = 32;
+    // the layer drifts on the game's own time (a pause holds it), faster with the wind; the plane is a unit high: a ray's place on it is its horizontal part over its rise
+    const float drift = static_cast<float>(std::fmod(seconds, 100000.0)) * (0.004f + 0.02f * std::fabs(clampf(wind, -1.0f, 1.0f)));
+    const float threshold = 1.0f - clouds.cover;
+    std::uint32_t colour[kDown + 1][kAcross + 1];
+    float xs[kAcross + 1];
+    float ys[kDown + 1];
+    bool any = false;
+    for (int i = 0; i <= kAcross; ++i) {
+        xs[i] = view.width * static_cast<float>(i) / kAcross;
+    }
+    for (int j = 0; j <= kDown; ++j) {
+        ys[j] = view.height * static_cast<float>(j) / kDown;
+    }
+    for (int j = 0; j <= kDown; ++j) {
+        for (int i = 0; i <= kAcross; ++i) {
+            const float v[3] = {xs[i] - view.cx, ys[j] - view.cy, view.focal};
+            float d[3];
+            for (int row = 0; row < 3; ++row) {
+                d[row] = placed.view_inv[row][0] * v[0] + placed.view_inv[row][1] * v[1] + placed.view_inv[row][2] * v[2];
+            }
+            const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            const float up = n > 0.0f ? -d[1] / n : 0.0f;   // up is -Y
+            float alpha = 0.0f;
+            float thick = 0.0f;
+            float toward_sun = 0.0f;
+            if (up > 0.0f) {
+                const float rise = std::max(up, 0.06f);
+                const float px = d[0] / n / rise * 1.6f + drift;
+                const float pz = d[2] / n / rise * 1.6f + 0.37f * drift;
+                const float shape = cloud_noise(px, pz);
+                // near the horizon the shapes crowd together: they give way to an even haze of the same cover
+                const float far = smooth(up / 0.22f);
+                const float density = lerp(clouds.cover, smooth((shape - threshold + 0.12f) / 0.30f), far);
+                thick = clampf((shape - threshold) / 0.35f, 0.0f, 1.0f);
+                const float edge = lerp(smooth(up / 0.035f), 1.0f, clouds.cover * clouds.cover);   // a closed sky reaches down to the horizon
+                alpha = clampf(density, 0.0f, 1.0f) * edge * (0.55f + 0.45f * clouds.cover);
+                const float facing = (d[0] * clouds.sun[0] + d[1] * clouds.sun[1] + d[2] * clouds.sun[2]) / n;
+                toward_sun = facing > 0.0f ? facing * facing * facing * facing : 0.0f;
+            }
+            float c[3];
+            for (int k = 0; k < 3; ++k) {
+                c[k] = clampf(lerp(clouds.lit[k], clouds.shade[k], 0.75f * thick), 0.0f, 1.0f);
+            }
+            // the light through the edges of the clouds toward the sun (thin parts the most)
+            const float glow = clouds.glow * toward_sun * (1.0f - 0.6f * thick);
+            for (int k = 0; k < 3; ++k) {
+                c[k] = clampf(c[k] + glow * clouds.lit[k], 0.0f, 1.0f);
+            }
+            const auto a = static_cast<std::uint32_t>(clampf(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
+            any = any || a > 0;
+            colour[j][i] = (a << 24) | pack(c);
+        }
+    }
+    if (!any) {
+        return;
+    }
+    const auto corner = [&](int i, int j) {
+        OtHalVertex v{};
+        v.x = xs[i];
+        v.y = ys[j];
+        v.z = 0.5f;
+        v.rhw = 1.0f;
+        v.color = colour[j][i];
+        v.specular = 0xff000000u;
+        out.push_back(v);
+    };
+    for (int j = 0; j < kDown; ++j) {
+        for (int i = 0; i < kAcross; ++i) {
+            if ((colour[j][i] | colour[j][i + 1] | colour[j + 1][i] | colour[j + 1][i + 1]) >> 24 == 0) {
+                continue;   // clear sky or below the horizon: nothing to blend
+            }
+            corner(i, j);
+            corner(i + 1, j);
+            corner(i + 1, j + 1);
+            corner(i, j);
+            corner(i + 1, j + 1);
+            corner(i, j + 1);
+        }
+    }
+}
+
 // ---- W5: the weather's light -------------------------------------------------------------------------------------------------------------------------------------------
 
 WeatherLook weather_look(const State& st) {
@@ -985,7 +1130,18 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
             look.sky_horizon[k] = horizon[k];
             look.sky_zenith[k] = lerp(zenith[k], horizon[k], 0.8f * cloud);
         }
-        look.sky_zenith[3] = std::max(look.sky_zenith[3], info.sky_band ? cloud * 0.8f : 0.0f);
+    }
+    if (scene.own_sky_hidden) {
+        // W10: the program's clouds close over the sky (an overcast sky is all cloud), greyer and darker with the weather
+        Clouds& clouds = scene.clouds;
+        clouds.cover = clampf(clouds.cover + 1.2f * cloud, 0.0f, 1.0f);
+        greyer(clouds.lit, 0.8f * cloud);
+        greyer(clouds.shade, 0.8f * cloud);
+        for (int k = 0; k < 3; ++k) {   // rain clouds are darker than fair-weather ones, their undersides most
+            clouds.lit[k] *= 1.0f - 0.45f * cloud;
+            clouds.shade[k] *= 1.0f - 0.6f * cloud;
+        }
+        clouds.glow *= 1.0f - 0.8f * cloud;
     }
     return scene;
 }

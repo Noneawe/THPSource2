@@ -98,6 +98,8 @@ they are tracked now.
 | `w6/ground.sh LEVEL PREFIX [FRAME] [HOUR]` | W6: one level's ground in the game's own picture, rain with the wet ground off (W5), rain with it and snow -> `build/w2/<PREFIX>_sheet.png` (2 x 2) |
 | `w7/seam.py FOLDER` | W7: the weather sound's loops (WAVs from `OT_AMBIENCE_DUMP`) at their seam, last and first 15 ms, as `FOLDER/seams.png`, with each loop's step across the seam against its own steps |
 | `w4/litscore.py DUMPDIR TAG` | the score behind the candidates (bright share, dark share, warm tint) and what the strict rule calls lit in one run's textures (`pc-L3` = New York, PC set) |
+| `w10/all_hours.sh PREFIX [FRAME] [LEVELS..]` | W10: `w2/hours.sh` over the 13 levels one after another (Default and the four stops each) -> `build/w2/<PREFIX>_L<n>_sheet.png`, about 11 minutes |
+| `w10/paint.py PREFIX [STOP]` | W10: each level's world colour in those frames (lower 45 %, the skater's columns out) and the paint gain toward the open levels' mean (`LevelInfo.paint`); with a stop, how alike that hour looks |
 
 ## Stats S1: the memory probe (plan `stats.md`)
 

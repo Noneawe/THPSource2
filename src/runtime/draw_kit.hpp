@@ -196,6 +196,10 @@ private:
     std::vector<OtHalVertex> sky_vertices_;
     bool backdrop_pending_ = false;        // W3 follow-up: this scene's sky gradient is drawn after the clear
     OtHalAtmosphere backdrop_look_{};      // the look it is worked out from (the camera and the two colours)
+    // W10: at a chosen hour a level whose sky class is only its sky models has them left out of what the video gets; the program's clouds are drawn with the sky pass instead
+    bool own_sky_hidden_ = false;
+    atmosphere::Clouds clouds_{};
+    std::vector<OtHalVertex> cloud_vertices_;
     // W5: rain and snow, drawn once a scene just before the first draw of the 2D layer (after the world, before the HUD), depth-tested against the world; the cover map of the level is read
     // from the game's memory once (when the environment list changes)
     bool precipitation_pending_ = false;

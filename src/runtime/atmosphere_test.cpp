@@ -56,8 +56,10 @@ int main() {
         noon_state.on = true;
         noon_state.hour = 12.5f;
         const auto noon_scene = atmo::evaluate(noon_state, level, 0x00564152, 0x0063435b, 0.5f);
-        for (int k = 0; k < 4; ++k) {
-            CHECK(std::fabs(noon_scene.look.grade[OT_HAL_ATMOSPHERE_WORLD][k] - 1.0f) < 1e-5f);
+        const atmo::LevelInfo info = atmo::level_info(level);
+        for (int k = 0; k < 4; ++k) {   // W10: noon is the identity on the level's paint (its textures brought to the levels' mean)
+            const float paint = k < 3 ? (info.indoor ? 0.5f * (info.paint[k] - 1.0f) + 1.0f : info.paint[k]) : 1.0f;
+            CHECK(std::fabs(noon_scene.look.grade[OT_HAL_ATMOSPHERE_WORLD][k] - paint) < 1e-5f);
         }
         CHECK(std::fabs(noon_scene.look.tone[OT_HAL_ATMOSPHERE_WORLD][0] - 1.0f) < 1e-5f && noon_scene.look.tone[OT_HAL_ATMOSPHERE_WORLD][1] == 0.0f);
     }
@@ -69,7 +71,8 @@ int main() {
     night.hour = 23.5f;
     const auto venice_noon = atmo::evaluate(noon, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
     const auto venice_night = atmo::evaluate(night, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
-    CHECK(venice_noon.clear == 0x00c3d6dcu);   // Venice's art is a day: midday is its own picture
+    CHECK(venice_noon.clear == atmo::evaluate(noon, 3, 0x00000919, 0x00000919, 0.5f).clear);   // W10: midday's sky is the same on every open level (Venice's art or New York's)
+    CHECK((venice_noon.clear & 0xff) > ((venice_noon.clear >> 16) & 0xff));   // and it is blue
     CHECK(venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] < 0.5f);
     CHECK(venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][2] > venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0]);
     CHECK(venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][3] > 1.2f);
@@ -89,19 +92,20 @@ int main() {
 
     // New York is a night: noon brightens it, and brings the day's sky and fog
     const auto ny_noon = atmo::evaluate(noon, 3, 0x00000919, 0x00000919, 0.5f);
-    CHECK(std::fabs(ny_noon.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] - 1.0f) < 1e-5f);   // its paint is neutral: the night is in its sky, fog and textures
+    CHECK(std::fabs(ny_noon.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] - atmo::level_info(3).paint[0]) < 1e-5f && atmo::level_info(3).paint[0] > 1.0f);   // W10: its dark textures are lifted to the levels' mean
     CHECK(((ny_noon.clear >> 16) & 0xff) > 0x30 && (ny_noon.clear & 0xff) > 0xa0);
     CHECK(ny_noon.look.fog[3] == 0.0f);   // the level's own haze is the night's: never more fog than the level has, and noon has none
 
-    // a level whose art already shows the hour is not darkened twice: New York at night is its own picture (within a colour step), a few hours either way takes part of the curve
+    // W10: a chosen hour is the same night on every level, whatever hour its art shows: New York at Night takes the whole curve (with its paint brought to the levels' mean),
+    // and the night's own sky and fog colours and haze, as Venice Beach does
     const auto ny_night = atmo::evaluate(night, 3, 0x00000919, 0x00000919, 0.5f);
-    CHECK(ny_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 0.97f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] > 0.95f && ny_night.look.grade[OT_HAL_ATMOSPHERE_SKY][2] < 1.03f);
-    CHECK(((ny_night.clear >> 16) & 0xff) <= 2 && ((ny_night.clear >> 8) & 0xff) >= 7 && ((ny_night.clear >> 8) & 0xff) <= 9 && (ny_night.clear & 0xff) >= 0x17 && (ny_night.clear & 0xff) <= 0x1b && ny_night.look.fog[3] < 0.02f);   // within two steps of its own sky
-    atmo::State ny_evening;
-    ny_evening.on = true;
-    ny_evening.hour = 20.5f;   // three hours before New York's 23
-    const auto ny_dusk = atmo::evaluate(ny_evening, 3, 0x00000919, 0x00000919, 0.5f);
-    CHECK(ny_dusk.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] < 0.95f && ny_dusk.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0]);
+    const atmo::LevelInfo ny_info = atmo::level_info(3);
+    const atmo::LevelInfo venice_info = atmo::level_info(4);
+    for (int c = 0; c < 3; ++c) {
+        CHECK(std::fabs(ny_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][c] / ny_info.paint[c] - venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][c] / venice_info.paint[c]) < 1e-5f);
+    }
+    CHECK(ny_night.clear == venice_night.clear && ny_night.look.fog[3] == venice_night.look.fog[3] && ny_night.look.fog[3] > 0.4f);
+    CHECK(ny_night.own_sky_hidden && venice_night.own_sky_hidden);
 
     // the hour wraps: 23.5 and 2.0 are the same night, 0 is between
     atmo::State small_hours;
@@ -271,8 +275,8 @@ int main() {
         clock.hour = 12.5f;
         const atmo::Scene noon = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);   // New York at Midday: its art is night, so its lights (a car's) are off
         CHECK(noon.look.lit[0] == 0.0f && noon.look.lit[1] == 1.0f && noon.look.lit[2] == 0.0f && noon.look.lit[3] == 0.0f);
-        const atmo::Scene venice = atmo::evaluate(clock, 4, 0xc3d6dc, 0xc3d6dc, 1.0f);   // Venice Beach at Midday: its own hour, nothing dims
-        CHECK(venice.look.lit[1] == 0.0f);
+        const atmo::Scene venice = atmo::evaluate(clock, 4, 0xc3d6dc, 0xc3d6dc, 1.0f);   // W10: Venice Beach at Midday dims lit textures as every level does by day
+        CHECK(venice.look.lit[1] == 1.0f);
 
         // a pixel's place in the world: the inverse of the view matrix and the camera, as W1 checked them. A view turned a quarter about Y, looking at a point and projecting it back
         const float position[3] = {100.0f, -215.0f, -400.0f};
@@ -309,7 +313,8 @@ int main() {
         CHECK(grid.empty());
         clock.hour = 18.5f;
         atmo::Scene ny = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);
-        CHECK(ny.look.sky_horizon[3] == 1.0f && ny.look.sky_zenith[3] > 0.6f);
+        CHECK(ny.look.sky_horizon[3] == 0.0f && ny.look.sky_zenith[3] == 0.0f);   // W10: no band recolour: the sky models are left out
+        CHECK(ny.own_sky_hidden && ny.clouds.cover > 0.2f && ny.clouds.cover < 0.5f);
         const std::uint32_t clear = ny.clear;
         CHECK(std::fabs(ny.look.sky_horizon[0] - static_cast<float>((clear >> 16) & 0xff) / 255.0f) < 1e-6f);   // the horizon is the clear colour
         float c[3];
@@ -329,8 +334,36 @@ int main() {
         CHECK((bottom.color & 0x00ffffffu) == (ny.clear & 0x00ffffffu) && (top.color & 0x00ffffffu) != (ny.clear & 0x00ffffffu) && (top.color >> 24) == 0xffu);
         const atmo::Scene phl = atmo::evaluate(clock, 6, 0x7080a0, 0x7477aa, 1.0f);
         CHECK(phl.look.sky_horizon[3] == 0.0f && phl.look.sky_zenith[3] == 0.0f && phl.look.sky_horizon[0] > 0.0f);   // the gradient, not the recolour
+        CHECK(!phl.own_sky_hidden && phl.clouds.cover == 0.0f);   // its distant scenery is in the sky class: it keeps its sky models
         const atmo::Scene hangar = atmo::evaluate(clock, 0, 0x04080a, 0x80000000u, 1.0f);
-        CHECK(hangar.look.sky_horizon[0] == 0.0f && hangar.look.sky_horizon[3] == 0.0f);   // indoors: no sky behind
+        CHECK(hangar.look.sky_horizon[0] == 0.0f && hangar.look.sky_horizon[3] == 0.0f && !hangar.own_sky_hidden);   // indoors: no sky behind
+        CHECK(!own.own_sky_hidden);   // Default keeps the level's own sky models
+        // W10: the program's clouds: a list over the sky part of the picture, none below the horizon; the weather closes them over the sky; none with no cover
+        {
+            atmo::SkyView up_view{};   // looking along +Z, level: the top half of the picture is sky
+            std::vector<OtHalVertex> layer;
+            atmo::build_clouds(ny.clouds, up_view, 12.0, 0.0f, layer);
+            CHECK(!layer.empty());
+            float lowest = 0.0f;
+            for (const OtHalVertex& v : layer) {
+                if ((v.color >> 24) != 0) {
+                    lowest = std::max(lowest, v.y);
+                }
+            }
+            CHECK(lowest <= 240.0f + 480.0f / 32.0f);   // a corner with any cloud is at or above the horizon (one row of the grid)
+            atmo::State rain = clock;
+            rain.weather = atmo::kRain;
+            rain.intensity = 1.0f;
+            const atmo::Scene wet = atmo::evaluate(rain, 3, 0x000919, 0x000919, 1.0f);
+            CHECK(wet.clouds.cover > 0.95f && wet.clouds.glow < ny.clouds.glow);
+            std::vector<OtHalVertex> again;
+            atmo::build_clouds(ny.clouds, up_view, 12.0, 0.0f, again);
+            CHECK(again.size() == layer.size() && std::memcmp(again.data(), layer.data(), layer.size() * sizeof(OtHalVertex)) == 0);   // the same sky every run
+            atmo::Clouds none{};
+            std::vector<OtHalVertex> empty;
+            atmo::build_clouds(none, up_view, 12.0, 0.0f, empty);
+            CHECK(empty.empty());
+        }
         clock.hour = 12.5f;
         const atmo::Scene noon = atmo::evaluate(clock, 3, 0x000919, 0x000919, 1.0f);
         CHECK(noon.look.sky_zenith[3] == 0.0f);

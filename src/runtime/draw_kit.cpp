@@ -204,6 +204,7 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     sky_pending_ = false;
     backdrop_pending_ = false;
     precipitation_pending_ = false;
+    own_sky_hidden_ = false;
     shadow_fade_ = 1.0f;
     const atmosphere::State& state = atmosphere::state();
     if (!state.on || g_output.atmosphere == nullptr || global_word(m_, kSkaterCamera) == 0) {
@@ -339,6 +340,8 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         sky_pending_ = sky_view_.focal > 0.0f;
         backdrop_look_ = scene.look;
         backdrop_pending_ = scene.look.projection[0] > 0.0f;
+        own_sky_hidden_ = scene.own_sky_hidden && backdrop_pending_;   // only where the program's sky is drawn behind
+        clouds_ = scene.clouds;
     }
 }
 
@@ -421,16 +424,29 @@ void DrawKit::sky_pass() {
     sky_vertices_.clear();
     const auto now = static_cast<double>(std::time(nullptr));
     atmosphere::build_sky(atmosphere::state(), static_cast<int>(global_word(m_, kCurrentLevel)), sky_view_, sky_seconds_, now, sky_vertices_);
-    if (sky_vertices_.empty()) {
-        return;
+    if (!sky_vertices_.empty()) {
+        OtHalDrawState state{};
+        state.texture = OT_HAL_INVALID_HANDLE;
+        state.flags = OT_HAL_DRAW_BLEND;
+        state.src_factor = OT_HAL_FACTOR_ONE;
+        state.dst_factor = OT_HAL_FACTOR_ONE;
+        state.blend_op = OT_HAL_BLEND_OP_ADD;
+        g_output.video->draw(&state, OT_HAL_TRIANGLES, sky_vertices_.data(), static_cast<std::uint32_t>(sky_vertices_.size()));
     }
-    OtHalDrawState state{};
-    state.texture = OT_HAL_INVALID_HANDLE;
-    state.flags = OT_HAL_DRAW_BLEND;
-    state.src_factor = OT_HAL_FACTOR_ONE;
-    state.dst_factor = OT_HAL_FACTOR_ONE;
-    state.blend_op = OT_HAL_BLEND_OP_ADD;
-    g_output.video->draw(&state, OT_HAL_TRIANGLES, sky_vertices_.data(), static_cast<std::uint32_t>(sky_vertices_.size()));
+    // W10: the program's clouds over it (they hide the sun, the moon and the stars), only where the level's own sky models are left out
+    if (own_sky_hidden_) {
+        cloud_vertices_.clear();
+        atmosphere::build_clouds(clouds_, sky_view_, sky_seconds_, atmosphere::state().wind, cloud_vertices_);
+        if (!cloud_vertices_.empty()) {
+            OtHalDrawState state{};
+            state.texture = OT_HAL_INVALID_HANDLE;
+            state.flags = OT_HAL_DRAW_BLEND;
+            state.src_factor = OT_HAL_FACTOR_SRC_ALPHA;
+            state.dst_factor = OT_HAL_FACTOR_INV_SRC_ALPHA;
+            state.blend_op = OT_HAL_BLEND_OP_ADD;
+            g_output.video->draw(&state, OT_HAL_TRIANGLES, cloud_vertices_.data(), static_cast<std::uint32_t>(cloud_vertices_.size()));
+        }
+    }
 }
 
 // 0x004d3b40 (from the disassembly; the hardware renderer's path): a scene that is not running begins: the count moves, the fog tables are made for the fog colour, the
@@ -605,6 +621,10 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
         }
         if (precipitation_pending_ && flat_draw) {
             precipitation_pass();
+        }
+        if (atmosphere_class == OT_HAL_ATMOSPHERE_SKY && own_sky_hidden_) {
+            ++g_counters.draws;   // W10: the level's sky model is left out; the program's sky stands in (the recorded stream keeps it)
+            return;
         }
         if (!texture_is_hal) {
             state.texture = hal_texture(state.texture);   // the game's surface word to the HAL's handle (the movie's texture already is one)
