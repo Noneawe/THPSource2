@@ -273,8 +273,7 @@ Box box_for(const Precipitation& what) {
     if (what.kind == kSnow) {
         return {1600.0f, 900.0f, 1300.0f, static_cast<int>(2500.0f + 6000.0f * i)};
     }
-    const float storm = what.storm ? 1.35f : 1.0f;
-    return {1800.0f, 1100.0f, 1500.0f, static_cast<int>((3500.0f + 9000.0f * i) * storm)};
+    return {1800.0f, 1100.0f, 1500.0f, static_cast<int>(3500.0f + 9000.0f * i)};
 }
 
 namespace {
@@ -283,12 +282,12 @@ void build_rain(const Precipitation& what, const Camera& cam, const Cover* cover
     const Box box = box_for(what);
     const float width = box.half_width * 2.0f;
     const float top_y = cam.position[1] - box.top;
-    const float speed = what.storm ? 1150.0f : 900.0f;
-    const float slant = clampf(what.wind, -1.0f, 1.0f) * (what.storm ? 0.6f : 0.45f);   // x moved per unit fallen
+    const float speed = 900.0f;
+    const float slant = clampf(what.wind, -1.0f, 1.0f) * 0.45f;   // x moved per unit fallen
     const float scale = cam.height / 480.0f;
     const float i = clampf(what.intensity, 0.0f, 1.0f);
     const float bright = 0.28f + 0.72f * clampf(what.ambient, 0.0f, 1.0f);
-    const float head_alpha = clampf((0.40f + 0.30f * i) * (what.storm ? 1.15f : 1.0f), 0.0f, 0.85f);
+    const float head_alpha = clampf(0.40f + 0.30f * i, 0.0f, 0.85f);
     const float t = static_cast<float>(what.seconds);
     // the direction a drop moves, and its streak's length (the streak is the distance it falls in about a thirtieth of a second, so it looks the same at any frame rate)
     const float vlen = std::sqrt(1.0f + slant * slant);
@@ -309,7 +308,7 @@ void build_rain(const Precipitation& what, const Camera& cam, const Cover* cover
         const float wx = column_x + slant * fallen;
         const float wy = top_y + fallen;
         const float wz = column_z;
-        const float length = (90.0f + 60.0f * draw_of(n, 4)) * (what.storm ? 1.3f : 1.0f);
+        const float length = 90.0f + 60.0f * draw_of(n, 4);
         // the first surface below the top of the box stops the drop; under a roof nothing falls
         const float floor_y = cover != nullptr ? cover->surface_below(wx, top_y, wz) : Cover::kNone;
         const float far_x = wx - cam.position[0];

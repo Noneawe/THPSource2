@@ -326,32 +326,26 @@ void poll_hotkeys(const OtHalInputState& state) {
 }
 
 // ---- the atmosphere's live keys (weather.md W2; only with OT_ATMOSPHERE) ----------------------------------------------------------
-// [ and ] step the hour back and forward by half an hour (held: every 0.2 s), \ cycles the weather. They call the setters the mod menu will, and print the new state.
+// [ and ] step the hour back and forward by half an hour (held: every 0.2 s). The weather is the launcher's, fixed for the run. They call the setters the mod menu will, and print the new state.
 void atmosphere_keys(const OtHalInputState& state) {
     namespace atmo = opentony::runtime::atmosphere;
     if (!atmo::state().on || !state.focused) {
         return;
     }
-    constexpr std::uint8_t kLeftBracket = 0x1a, kRightBracket = 0x1b, kBackslash = 0x2b;
-    static ULONGLONG last[3] = {};
-    static bool down[3] = {};
-    const std::uint8_t keys[3] = {kLeftBracket, kRightBracket, kBackslash};
+    constexpr std::uint8_t kLeftBracket = 0x1a, kRightBracket = 0x1b;
+    static ULONGLONG last[2] = {};
+    static bool down[2] = {};
+    const std::uint8_t keys[2] = {kLeftBracket, kRightBracket};
     const ULONGLONG now = GetTickCount64();
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 2; ++k) {
         const bool pressed = (state.keys[keys[k]] & OT_HAL_KEY_DOWN) != 0;
-        const bool fire = pressed && (!down[k] || (k < 2 && now - last[k] >= 200));
+        const bool fire = pressed && (!down[k] || now - last[k] >= 200);
         down[k] = pressed;
         if (!fire) {
             continue;
         }
         last[k] = now;
-        if (k == 0) {
-            atmo::step_hour(-0.5f);
-        } else if (k == 1) {
-            atmo::step_hour(0.5f);
-        } else {
-            atmo::cycle_weather();
-        }
+        atmo::step_hour(k == 0 ? -0.5f : 0.5f);
         std::printf("atmosphere: hour %.1f, %s\n", static_cast<double>(atmo::state().hour), atmo::weather_name(atmo::state().weather));
         std::fflush(stdout);
     }

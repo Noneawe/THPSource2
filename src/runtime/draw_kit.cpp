@@ -268,7 +268,6 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
             }
         }
         precipitation_.kind = weather_now.precipitation == 2 ? weather::kSnow : weather::kRain;
-        precipitation_.storm = weather_now.storm;
         precipitation_.intensity = state.intensity;
         precipitation_.wind = state.wind;
         precipitation_.ambient = atmosphere::daylight(state, static_cast<int>(level_number));

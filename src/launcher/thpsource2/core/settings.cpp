@@ -90,7 +90,7 @@ const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
 const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night"};
-const std::array<const char*, 5> kWeatherNames = {"Default", "Misty", "Rain", "Snow", "Sunny"};
+const std::array<const char*, 4> kWeatherNames = {"Clear", "Overcast", "Rainy", "Snowy"};
 float time_of_day_hour(int time_of_day) {
     static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
     return time_of_day >= 0 && time_of_day < 5 ? kHours[time_of_day] : -1.0f;
@@ -668,9 +668,9 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
         std::string atmosphere;
         if (s.quick_start && (s.time_of_day > 0 || s.weather > 0)) {
             const float hour = time_of_day_hour(s.time_of_day);
-            static constexpr const char* kWeatherKeys[] = {"clear", "mist", "rain", "snow", "sunny"};
+            static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "rain", "snow"};
             atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
-                         kWeatherKeys[std::clamp(s.weather, 0, 4)];
+                         kWeatherKeys[std::clamp(s.weather, 0, 3)];
             if (s.weather > 0) {
                 // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
                 const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };

@@ -116,7 +116,7 @@ State& state() {
 }
 
 const char* weather_name(int weather) {
-    static const char* const names[kWeatherCount] = {"clear", "overcast", "mist", "rain", "storm", "snow", "sunny"};
+    static const char* const names[kWeatherCount] = {"clear", "overcast", "rain", "snow"};
     return weather >= 0 && weather < kWeatherCount ? names[weather] : "clear";
 }
 
@@ -208,8 +208,6 @@ void set_weather(int weather) {
     s.weather = weather >= 0 && weather < kWeatherCount ? weather : kClear;
     ++s.revision;
 }
-
-void cycle_weather() { set_weather((state().weather + 1) % kWeatherCount); }
 
 LevelInfo level_info(int level) {
     //                          own    indoor  replace  sky band (the no-fog draws are only sky models: W1's table, distant scenery in Philadelphia and Chopper Drop)
@@ -868,17 +866,6 @@ WeatherLook weather_look(const State& st) {
         w.haze = 0.12f;
         w.nearer = 2.0f;
         break;
-    case kSunny:
-        w.sun = 1.0f;
-        break;
-    case kMist:
-        w.cloud = 0.60f;
-        w.darken = 0.04f;
-        w.desat = 0.30f;
-        w.haze = 0.45f + 0.50f * i;
-        w.nearer = 5.0f + 10.0f * i;
-        w.lighten = 0.08f;
-        break;
     case kRain:
         w.cloud = 0.80f;
         w.darken = 0.16f + 0.10f * i;
@@ -886,15 +873,6 @@ WeatherLook weather_look(const State& st) {
         w.haze = 0.30f + 0.25f * i;
         w.nearer = 3.0f + 2.0f * i;
         w.precipitation = 1;
-        break;
-    case kStorm:
-        w.cloud = 1.0f;
-        w.darken = 0.30f + 0.12f * i;
-        w.desat = 0.50f;
-        w.haze = 0.40f + 0.25f * i;
-        w.nearer = 4.0f + 2.0f * i;
-        w.precipitation = 1;
-        w.storm = true;
         break;
     case kSnow:
         w.cloud = 0.90f;
@@ -922,33 +900,10 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
     Scene scene = evaluate_clock(st, level, clear_colour, fog_colour, fog_scale);
     const WeatherLook w = weather_look(st);
     const LevelInfo info = level_info(level);
-    if ((w.cloud <= 0.0f && w.sun <= 0.0f) || info.indoor) {
+    if (w.cloud <= 0.0f || info.indoor) {
         return scene;
     }
     OtHalAtmosphere& look = scene.look;
-    if (w.sun > 0.0f) {
-        // Sunny: a clear, warm day over whatever the clock gives: warmer and brighter light, deeper colours, bluer sky models, thinner haze. (A level's own overcast art, Philadelphia's, is
-        // cleared by it too.)
-        const float warm[3] = {1.08f, 1.04f, 0.94f};
-        for (int c = 0; c < 3; ++c) {
-            look.grade[OT_HAL_ATMOSPHERE_WORLD][c] *= warm[c];
-            look.grade[OT_HAL_ATMOSPHERE_SKATER][c] *= std::sqrt(warm[c]);
-            look.grade[OT_HAL_ATMOSPHERE_SKY][c] *= 1.04f;
-        }
-        look.tone[OT_HAL_ATMOSPHERE_WORLD][0] *= 1.15f;
-        look.tone[OT_HAL_ATMOSPHERE_SKATER][0] *= 1.08f;
-        look.tone[OT_HAL_ATMOSPHERE_SKY][0] *= 1.3f;
-        float clear[3];
-        unpack(scene.clear, clear);
-        const float grey = 0.299f * clear[0] + 0.587f * clear[1] + 0.114f * clear[2];
-        for (int c = 0; c < 3; ++c) {
-            clear[c] = clampf(lerp(grey, clear[c], 1.25f), 0.0f, 1.0f);
-        }
-        scene.clear = pack(clear);
-        look.fog[3] *= 0.5f;
-        look.distance *= 0.8f;   // and what haze is left starts further out
-        return scene;
-    }
     const float cloud = w.cloud;
     const float dim = 1.0f - w.darken;
     const float lift = 1.0f + w.lighten;

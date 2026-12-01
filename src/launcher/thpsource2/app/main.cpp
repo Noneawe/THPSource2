@@ -3050,9 +3050,9 @@ private:
         // Experimental (the weather plan, W2): drawn by the game's own program over the level, only for the buttons below; PLAY, Career and the rest never get it
         section("Experimental");
         combo_row("Time of day", "The level lit for another time of day: its light, sky and haze. Default is the game as it is. A level whose art is already that time (New York at night, Venice Beach at sunset) changes less. Keys [ and ] move the hour while playing.", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size());
-        combo_row("Weather", "Misty greys the light and sky and brings the fog in; Rain and Snow do that too and fall in the level, stopping at roofs and bridges; Sunny is a clear, warm, saturated day. Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it: you would hear it more than see it.", settings.weather, kWeatherNames.data(), kWeatherNames.size());
-        if (settings.weather >= 1 && settings.weather <= 3) {   // misty, rain, snow: how much, and (for what falls) which way
-            slider_row("Intensity", "How hard it rains or snows, how thick the mist is.", settings.weather_intensity, 0, 10);
+        combo_row("Weather", "Overcast greys and darkens the light and sky and brings the haze in; Rainy and Snowy do that too and fall in the level, stopping at roofs and bridges. Each works at any time of day. Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it: you would hear it more than see it.", settings.weather, kWeatherNames.data(), kWeatherNames.size());
+        if (settings.weather >= 2 && settings.weather <= 3) {   // rainy, snowy: how much, and which way
+            slider_row("Intensity", "How hard it rains or snows.", settings.weather_intensity, 0, 10);
             slider_row("Wind", "The slant of the rain and the drift of the snow, along the level's x axis. 0 falls straight down.", settings.weather_wind, -10, 10);
         }
         note_if(true, "Experimental: the Quick Start buttons only.");

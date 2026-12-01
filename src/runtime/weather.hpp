@@ -65,11 +65,10 @@ enum Kind : int { kNoPrecipitation = 0, kRain, kSnow };
 // What falls and how, read from the atmosphere's state once a scene
 struct Precipitation {
     int kind = kNoPrecipitation;
-    float intensity = 0.6f;   // 0..1: how many drops and how large
+    float intensity = 0.2f;   // 0..1: how many drops and how large
     float wind = 0.0f;        // -1..1: slant (rain) and drift (snow), along the world's x
     float ambient = 1.0f;     // 0..1: how bright the day is (the colour of the drops follows it)
     double seconds = 0.0;     // the game's own time: a pause holds it
-    bool storm = false;       // a storm's rain is heavier, longer and faster
 };
 
 // The camera of the scene, as the game projects it

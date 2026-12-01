@@ -10,14 +10,15 @@
 
 namespace opentony::runtime::atmosphere {
 
-enum Weather : int { kClear = 0, kOvercast, kMist, kRain, kStorm, kSnow, kSunny, kWeatherCount };
+// The four the launcher offers; none of them contradicts the hour (a weather only greys and darkens the clock's light, it never makes its own sun)
+enum Weather : int { kClear = 0, kOvercast, kRain, kSnow, kWeatherCount };
 
 // The state every milestone shares (the mod menu will drive it): one struct, changeable any frame. Nothing derived is cached across a change.
 struct State {
     bool on = false;          // OT_ATMOSPHERE was given: the draws of a level carry the atmosphere's class and light
     float hour = -1.0f;       // 0..24; negative: the level's own hour (the picture as the art shows it, graded by nothing)
-    int weather = kClear;     // W5: overcast and mist change the light, rain and storm drop rain, snow drops snow
-    float intensity = 0.6f;   // 0..1: how hard it rains or snows, how thick the mist is (W5)
+    int weather = kClear;     // W5: overcast changes the light, rain and snow do too and fall
+    float intensity = 0.2f;   // 0..1: how hard it rains or snows (W5)
     float wind = 0.0f;        // (W5)
     bool moon_full = false;   // W3: the moon is always full; otherwise it has the real date's phase (OT_ATMOSPHERE moon=full|real)
     bool rare = true;         // W3: a shooting star at night (OT_ATMOSPHERE rare=off is the plain sky)
@@ -29,11 +30,10 @@ struct State {
 // OT_ATMOSPHERE=hour=19.5,weather=rain,intensity=0.6,wind=0.2 (hour=own: the level's own). False when the text names nothing it understands; the state is then left off.
 bool parse(const char* text, State& out);
 
-// The setters the live keys and the mod menu call. They clamp, and bump the revision.
+// The setters the live hour keys and the mod menu call. They clamp, and bump the revision.
 void set_hour(float hour);          // wraps into 0..24; a negative value is "the level's own"
 void step_hour(float delta);        // from the level's own hour, steps from the clock's noon
 void set_weather(int weather);
-void cycle_weather();
 
 [[nodiscard]] const char* weather_name(int weather);
 
@@ -65,10 +65,8 @@ struct WeatherLook {
     float desat = 0.0f;
     float haze = 0.0f;
     float lighten = 0.0f;
-    float sun = 0.0f;      // 0..1: a clear, warm, saturated day (Sunny): the haze thins and the colours deepen
     float nearer = 1.0f;   // how many times nearer than the far plane the haze is at full strength
     int precipitation = 0;
-    bool storm = false;
 };
 [[nodiscard]] WeatherLook weather_look(const State& state);
 // How bright the day is in a level at the state's hour (the level's own when none), 0..1: the colour of the drops follows it

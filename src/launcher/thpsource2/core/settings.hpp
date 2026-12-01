@@ -124,8 +124,8 @@ struct Settings {
     bool max_stats = false;        // quick start only: every skater's stats at 10
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
     int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night
-    int weather = 0;               // kWeatherNames: 0 Default (clear, the game's own), 1 Misty, 2 Rain, 3 Snow, 4 Sunny
-    int weather_intensity = 6;     // 0..10 (tenths): how hard it rains or snows, how thick the mist is
+    int weather = 0;               // kWeatherNames: 0 Clear (the game's own), 1 Overcast, 2 Rainy, 3 Snowy
+    int weather_intensity = 2;     // 0..10 (tenths): how hard it rains or snows
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set
@@ -216,7 +216,7 @@ extern const std::array<const char*, 3> kAmbientOcclusionOptions;
 extern const std::array<const char*, 3> kSwitchOptions;   // Off, On, Leave to the game's menu, in the order of Settings::autokick's values 0, 1, 2
 extern const std::array<const char*, 13> kLevelNames;
 extern const std::array<const char*, 5> kTimeOfDayNames;
-extern const std::array<const char*, 5> kWeatherNames;
+extern const std::array<const char*, 4> kWeatherNames;
 float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), or -1 for "the level's own"
 bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters (placeholder models until the player makes one)
 // The Quick Start's Goals Speed Run takes a level with ten goals of its own: Hangar, School II, New York City, Venice Beach, Philadelphia (not the three
