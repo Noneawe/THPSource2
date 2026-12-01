@@ -3404,6 +3404,8 @@ private:
             nav_now.edge = edge;
         }
     }
+    // Whether a jump may land there: not on the desktop's initials box (a text box the focus call would start typing in; Console mode's are letter buttons)
+    bool jumpable(int side, int index) const { return !(side == 0 && index == 0 && !console); }
     // Before an item a jump may land on
     void nav_target(int side, int index) {
         if (jump_side == side && jump_index == index) {
@@ -3427,7 +3429,7 @@ private:
                 float best = FLT_MAX;
                 for (int k = 0; k < kNavSpots; ++k) {
                     const float y = nav_now.y[static_cast<std::size_t>(other)][static_cast<std::size_t>(k)];
-                    if (y >= 0.0f && std::fabs(y - pending_y) < best) {
+                    if (y >= 0.0f && jumpable(other, k) && std::fabs(y - pending_y) < best) {
                         best = std::fabs(y - pending_y);
                         jump_side = other;
                         jump_index = k;
@@ -3436,8 +3438,38 @@ private:
             }
             pending_side = -1;
         }
+        const auto pressed = [](ImGuiKey a, ImGuiKey b, ImGuiKey c) { return ImGui::IsKeyPressed(a, true) || ImGui::IsKeyPressed(b, true) || ImGui::IsKeyPressed(c, true); };
+        // up and down stay in the column: the next row above or below by height (the speed run's pair is one row). Up from the top row is the menu's own move
+        // (to the header); down from the bottom row stays put. The focus set here replaces the menu's own move of this frame (SetKeyboardFocusHere submits anew)
+        const bool up = pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow);
+        const bool down = pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow);
+        if ((up || down) && nav_now.side >= 0) {
+            const auto& column = nav_now.y[static_cast<std::size_t>(nav_now.side)];
+            const float here = column[static_cast<std::size_t>(nav_now.index)];
+            int next = -1;
+            for (int k = 0; k < kNavSpots; ++k) {
+                const float y = column[static_cast<std::size_t>(k)];
+                if (y < 0.0f || (down ? y <= here + 1.0f : y >= here - 1.0f)) {
+                    continue;
+                }
+                const float best = next < 0 ? 0.0f : column[static_cast<std::size_t>(next)];
+                if (next < 0 || (down ? y < best : y > best)) {
+                    next = k;
+                }
+            }
+            if (next >= 0 && !jumpable(nav_now.side, next)) {
+                // the desktop's initials box: the focus call would start typing in it; the menu's own move reaches it
+            } else if (next >= 0) {
+                jump_side = nav_now.side;
+                jump_index = next;
+            } else if (down) {
+                jump_side = nav_now.side;   // the bottom: stay on it
+                jump_index = nav_now.index;
+            }
+            pending_side = -1;
+            return;
+        }
         if (pending_side < 0 && nav_now.side >= 0 && nav_now.edge) {
-            const auto pressed = [](ImGuiKey a, ImGuiKey b, ImGuiKey c) { return ImGui::IsKeyPressed(a, true) || ImGui::IsKeyPressed(b, true) || ImGui::IsKeyPressed(c, true); };
             const bool left = pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow);
             const bool right = pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow);
             if ((left && nav_now.side == 1) || (right && nav_now.side == 0)) {

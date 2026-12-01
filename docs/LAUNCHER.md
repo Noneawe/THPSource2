@@ -154,7 +154,9 @@ last four) with "New best!" on those that are now their level's best. The whole 
 round x at its top right puts it away; starting again clears it. The home page has no footer unless there is a status to show (Console mode's hint bar is always there).
 **Controller moves on the home page** (`home_nav_fallback`): left from any way to start and right from the end of a form row (Shuffle, Edit Tricks, or the control
 when it is the row's only one) go to the other column: the menu's own move first, and when it finds nothing that way within two frames (a row with nothing level beside
-it), the item on the other side nearest in height. Up from Career reaches the header. The Edit Tricks page (the Tricks row's button) is a page of its own with a back
+it), the item on the other side nearest in height. Up and down stay in their column, row to row by height (the speed run's pair is one row; down from the
+bottom row stays put; on the desktop the initials box is reached by the menu's own move, as the focus call would start typing in it). Up from the top row (Career,
+or the Last run card above it; Initials) reaches the header. The Edit Tricks page (the Tricks row's button) is a page of its own with a back
 arrow and Done. The header's buttons are, from the right: the cog (hidden on the settings), the TV (Console mode; its power menu there), High Scores and Stats (the same
 size and look) and Trophies (coming soon); High Scores and Stats are hidden on their own pages. The icon and title at the top left go back to the home page from any other
 page (a big round back arrow at the far left shows it, the logo and title shifting over, and the group highlights on hover); so do the footer's Done or Back and Esc.
