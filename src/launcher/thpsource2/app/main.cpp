@@ -392,14 +392,20 @@ public:
 
 private:
     enum class Screen { Setup, Main };
-    // what the main screen shows under the header: the settings' tabs, or the Quick Start page, which takes the whole area and has three tabs of its own: the
-    // Session, its Tricks (the trick sets' editor) and the High Scores (the header's gold button opens that one)
-    enum class View { Settings, QuickStart, Scores, Stats };   // Scores: the High Scores page, apart from Quick Start so the footer keeps Quick Start where it is; Stats: the Stats page (the header's button beside it)
-    enum class QuickTab { Session, Tricks };
-    View view = View::Settings;
-    QuickTab quick_tab = QuickTab::Session;
-    int quick_tab_request = -1;   // the Quick Start tab to select (a QuickTab), once
+    // what the main screen shows under the header. Home is the Quick Start page, the launcher's main menu: the player and the level on the left, the ways to
+    // start (Career first) on the right. The others are pages with a way back to it: the settings' tabs (the header's cog), the High Scores and the Stats (the
+    // header's buttons) and the trick sets' editor (the Tricks row's Edit Tricks)
+    enum class View { Home, Settings, Scores, Stats, Tricks };
+    View view = View::Home;
     bool speed_run_open = false;   // the Goals Speed Run was clicked: its two ways to start show under the buttons
+    // the home page's Last run card: the runs the session that just ended wrote (records or not), shown until dismissed or the next start
+    bool last_card = false;
+    std::vector<opentony::scores::Record> last_card_runs;
+    std::vector<opentony::scores::Record> last_card_bests;   // which of them are now the best on their level
+    std::string last_card_played;                            // "played 3 min 12 s", from the run's sessions.txt line
+    // the form helpers' widths, narrowed for the home page's left column (0: the settings pages' own)
+    float form_label = 0.0f;
+    float form_control = 0.0f;
     // after the game returns with a new high score: the header's High Scores button pulses and a callout names the score beside it, then slides away (draw_score_flash)
     bool score_flash = false;
     Uint64 score_flash_at = 0;
@@ -838,6 +844,7 @@ private:
         board_before_play = opentony::scores::load(where.scores()).records.size();   // the runs after these are this session's (the High Scores page marks them)
         score_flash = false;
         speed_run_open = false;
+        last_card = false;
         Settings launch = settings;   // the quick start is for this launch only: it is neither saved nor set by PLAY
         launch.quick_start = quick >= 0;
         if (quick >= 0) {   // the Shuffle boxes pick again for every Quick Start button (a restart in the game keeps the run's picks: the launcher is not asked)
@@ -925,6 +932,7 @@ private:
             load_scores();   // the runs this session added are marked on the High Scores page
             load_stats();    // and the Stats page's last session is this one
             note_banner();
+            note_last_card(last_run);   // the home page's Last run card
             // the game's own Options menu may have changed the bindings in the settings file
             if (tables) {
                 binding_problems.clear();
@@ -963,8 +971,8 @@ private:
     // Every page is a form: a label on the left, its control on the right, and what the option does in a tooltip on either.
 
     float px(float value) const { return value * scale; }
-    float label_width() const { return px(250.0f); }
-    float control_width() const { return px(330.0f); }
+    float label_width() const { return form_label > 0.0f ? form_label : px(250.0f); }
+    float control_width() const { return form_control > 0.0f ? form_control : px(330.0f); }
 
     // What the item just drawn does: a tooltip while the pointer is on it
     static void tooltip(const char* text) {
@@ -1145,13 +1153,109 @@ private:
         ImGui::PopFont();
     }
 
+    // Escape on a page goes back to the home page, unless a list, a box, a popup or a binding's capture has it
+    bool back_pressed() const {
+        return ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) && !capture.active;
+    }
+
+    // back to the home page (Quick Start) from any other page
+    void go_home() {
+        view = View::Home;
+    }
+
+    // A gear drawn in `ink` round `c` (the font has no glyph): a ring and eight teeth
+    static void draw_gear(ImDrawList* draw, ImVec2 c, float h, ImU32 ink) {
+        const float ring = h * 0.20f, thick = h * 0.085f, inner = ring - thick * 0.5f, outer = h * 0.31f, half = 0.24f;
+        draw->AddCircle(c, ring, ink, 32, thick * 1.05f);
+        for (int k = 0; k < 8; ++k) {
+            const float a = static_cast<float>(k) * 3.14159265f / 4.0f;
+            const float w0 = half * (ring / inner), w1 = half * 0.72f * (ring / outer);
+            const auto at = [c](float radius, float angle) { return ImVec2(c.x + radius * std::cos(angle), c.y + radius * std::sin(angle)); };
+            draw->AddQuadFilled(at(inner, a - w0), at(outer, a - w1), at(outer, a + w1), at(inner, a + w0), ink);
+        }
+    }
+
+    // The header's buttons at the right, laid out from the right edge: Trophies (coming soon), Stats, High Scores, and the cog that opens the settings. A
+    // page's own button is hidden on it (the back arrow at the left leaves it).
+    void header_buttons(float top, float size) {
+        const float height = ImGui::GetFrameHeight() * 1.4f;
+        const float gap = px(12.0f);
+        const float trophies_w = px(112.0f), stats_w = px(100.0f), scores_w = px(170.0f), cog_w = height;
+        const bool show_stats = view != View::Stats, show_scores = view != View::Scores, show_cog = view != View::Settings;
+        ImGui::SameLine();
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        float total = trophies_w;
+        total += show_stats ? gap + stats_w : 0.0f;
+        total += show_scores ? gap + scores_w : 0.0f;
+        total += show_cog ? gap + cog_w : 0.0f;
+        float x = std::max(ImGui::GetCursorPosX(), right - total);   // placed, not SameLine's: that is the version text's line
+        const float y = top + (size - height) * 0.5f;
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
+        ImGui::SetCursorPos(ImVec2(x, y));
+        ImGui::BeginDisabled();   // not made yet: greyed with a "Coming soon" tooltip
+        ImGui::Button("Trophies", ImVec2(trophies_w, height));
+        ImGui::EndDisabled();
+        tooltip("Coming soon.");
+        x += trophies_w + gap;
+        if (show_stats) {
+            ImGui::SetCursorPos(ImVec2(x, y));
+            const bool stats_pressed = ImGui::Button("Stats", ImVec2(stats_w, height));
+            tooltip("What you have done in the game: time skating, tricks, bails, and your last session.");
+            if (stats_pressed) {
+                open_stats();
+            }
+            x += stats_w + gap;
+        }
+        if (show_scores) {   // gold, apart from Career's orange and the quick starts' green; it flashes after a run that was recorded
+            ImGui::SetCursorPos(ImVec2(x, y));
+            const ImVec2 button_min = ImGui::GetCursorScreenPos();
+            const bool flashing = score_flash;
+            float pulse = 0.0f;
+            if (flashing) {
+                pulse = 0.5f + 0.5f * std::sin(static_cast<float>(SDL_GetTicks() - score_flash_at) * 0.0085f);
+            }
+            const auto lift = [pulse](const ImVec4& c) { return ImVec4(c.x + (1.0f - c.x) * 0.45f * pulse, c.y + (1.0f - c.y) * 0.45f * pulse, c.z + (1.0f - c.z) * 0.30f * pulse, 1.0f); };
+            ImGui::PushStyleColor(ImGuiCol_Button, lift(kGold));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, lift(kGoldHover));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, kGoldActive);
+            ImGui::PushStyleColor(ImGuiCol_Text, kGoldText);
+            const bool pressed = ImGui::Button("High Scores", ImVec2(scores_w, height));
+            ImGui::PopStyleColor(4);
+            tooltip("Your best runs on each level: scores, speed runs, competitions and combos.");
+            if (flashing) {
+                ImGui::PopFont();
+                draw_score_flash(button_min, ImVec2(button_min.x + scores_w, button_min.y + height));
+                ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
+            }
+            if (pressed) {
+                if (flashing) {   // the board the new score is on
+                    board_kind = banner_kind;
+                    board_cash = banner_cash;
+                }
+                open_scores();
+            }
+            x += scores_w + gap;
+        }
+        ImGui::PopFont();
+        if (show_cog) {
+            ImGui::SetCursorPos(ImVec2(x, y));
+            const bool pressed = ImGui::Button("##settings", ImVec2(cog_w, height));
+            const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+            draw_gear(ImGui::GetWindowDrawList(), ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f), height, ImGui::GetColorU32(ImGuiCol_Text));
+            tooltip("Settings: display, graphics, audio, controls, gameplay and system.");
+            if (pressed) {
+                view = View::Settings;
+            }
+        }
+    }
+
     void header() {
         const float size = ImGui::GetFontSize() * 2.4f;
         const float top = ImGui::GetCursorPosY();
         const ImVec2 origin = ImGui::GetCursorScreenPos();
-        // the icon and the title go back to the settings from any other page; they look it on hover. Where there is no page to go back from, they open the project's
-        // page on GitHub instead
-        const bool home = screen == Screen::Main && view != View::Settings;
+        // the icon and the title go back to the home page (Quick Start) from any other page; they look it on hover. Where there is no page to go back from, they
+        // open the project's page on GitHub instead
+        const bool home = screen == Screen::Main && view != View::Home;
         const bool over_title = ImGui::IsMouseHoveringRect(header_home_min, header_home_max) && ImGui::IsWindowHovered() &&
                                 !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         const bool home_hot = home && over_title;
@@ -1205,9 +1309,9 @@ private:
         header_home_min = origin;
         header_home_max = ImVec2(ImGui::GetItemRectMax().x, origin.y + size);
         if (home_hot) {
-            ImGui::SetTooltip("Back to the settings.");
+            ImGui::SetTooltip("Back to Quick Start.");
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                view = View::Settings;
+                go_home();
             }
         } else if (link_hot) {
             ImGui::SetTooltip("Open THPSource2 on GitHub:\n%s", kRepoUrl);
@@ -1215,71 +1319,8 @@ private:
                 SDL_OpenURL(kRepoUrl);
             }
         }
-        if (screen == Screen::Main) {   // Trophies, left of Stats: not made yet, greyed with a "Coming soon" tooltip
-            const float width = px(120.0f);
-            const float height = ImGui::GetFrameHeight() * 1.4f;
-            ImGui::SameLine();
-            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-            const float y = top + (size - height) * 0.5f;
-            const float scores_room = view == View::Scores ? 0.0f : px(180.0f) + px(12.0f);
-            const float stats_room = view == View::Stats ? 0.0f : width + px(12.0f);
-            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetCursorPosX(), right - scores_room - stats_room - width), y));
-            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
-            ImGui::BeginDisabled();
-            ImGui::Button("Trophies", ImVec2(width, height));
-            ImGui::EndDisabled();
-            ImGui::PopFont();
-            tooltip("Coming soon.");
-        }
-        if (screen == Screen::Main && view != View::Stats) {   // the Stats button, left of the High Scores one (hidden on its own page: the back arrow leaves it)
-            const float width = px(120.0f);
-            const float height = ImGui::GetFrameHeight() * 1.4f;
-            ImGui::SameLine();
-            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-            const float y = top + (size - height) * 0.5f;
-            const float scores_room = view == View::Scores ? 0.0f : px(180.0f) + px(12.0f);   // left of High Scores; at the right edge on its page (that button hidden there)
-            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetCursorPosX(), right - scores_room - width), y));
-            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
-            const bool stats_pressed = ImGui::Button("Stats", ImVec2(width, height));
-            ImGui::PopFont();
-            tooltip("What you have done in the game: time skating, tricks, bails, and your last session.");
-            if (stats_pressed) {
-                open_stats();
-            }
-        }
-        if (screen == Screen::Main && view != View::Scores) {   // the score board, apart from the settings' tabs: a gold button that opens the High Scores page (hidden on that page: the back arrow leaves it)
-            const float width = px(180.0f);
-            const float height = ImGui::GetFrameHeight() * 1.4f;
-            ImGui::SameLine();
-            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-            const float y = top + (size - height) * 0.5f;
-            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetCursorPosX(), right - width), y));   // placed, not SameLine's: that is the version text's line
-            const ImVec2 button_min = ImGui::GetCursorScreenPos();
-            const bool flashing = score_flash;
-            float pulse = 0.0f;
-            if (flashing) {
-                pulse = 0.5f + 0.5f * std::sin(static_cast<float>(SDL_GetTicks() - score_flash_at) * 0.0085f);
-            }
-            const auto lift = [pulse](const ImVec4& c) { return ImVec4(c.x + (1.0f - c.x) * 0.45f * pulse, c.y + (1.0f - c.y) * 0.45f * pulse, c.z + (1.0f - c.z) * 0.30f * pulse, 1.0f); };
-            ImGui::PushStyleColor(ImGuiCol_Button, lift(kGold));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, lift(kGoldHover));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, kGoldActive);
-            ImGui::PushStyleColor(ImGuiCol_Text, kGoldText);
-            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
-            const bool pressed = ImGui::Button("High Scores", ImVec2(width, height));
-            ImGui::PopFont();
-            ImGui::PopStyleColor(4);
-            tooltip("Your best runs on each level: scores, speed runs, competitions and combos.");
-            if (flashing) {
-                draw_score_flash(button_min, ImVec2(button_min.x + width, button_min.y + height));
-            }
-            if (pressed) {
-                if (flashing) {   // the board the new score is on
-                    board_kind = banner_kind;
-                    board_cash = banner_cash;
-                }
-                open_scores();
-            }
+        if (screen == Screen::Main) {
+            header_buttons(top, size);
         }
         ImGui::SetCursorPosY(top + size + ImGui::GetStyle().ItemSpacing.y);
     }
@@ -1707,12 +1748,15 @@ private:
         } else if (page == "stats") {   // --page stats: the Stats page
             page.clear();
             open_stats();
-        } else if (page == "quickstart") {
+        } else if (page == "quickstart" || page == "home") {   // --page quickstart: the home page (the launcher opens on it anyway)
             page.clear();
-            open_quick(QuickTab::Session);
-        } else if (page == "speedrun") {   // --page speedrun: the Session tab with the Goals Speed Run's two ways to start open
+            go_home();
+        } else if (page == "settings") {   // --page settings: the settings' first tab
             page.clear();
-            open_quick(QuickTab::Session);
+            view = View::Settings;
+        } else if (page == "speedrun") {   // --page speedrun: the home page with the Goals Speed Run's two ways to start open
+            page.clear();
+            go_home();
             speed_run_open = true;
         } else if (page == "tricks" || page == "specials") {   // --page tricks, --page specials: the Tricks tab on its first page or its Specials
             trick_page_request = page == "specials" ? static_cast<int>(TrickPage::Special) : 0;
@@ -1742,6 +1786,11 @@ private:
             board_before_play = board.records.empty() ? 0 : board.records.size() - 1;
             page.clear();
             open_scores();
+        } else if (page == "lastrun") {   // --page lastrun: the home page's Last run card, the file's last run taken as the session's (the screenshot mode of the tests)
+            load_scores();
+            board_before_play = board.records.empty() ? 0 : board.records.size() - 1;
+            note_last_card("2026-01-01 12:00:00 | OK | played 3 min 12 s | folder runs\\x");
+            page.clear();
         }
         for (const auto& [old_name, name] : kAliases) {
             if (page == old_name) {
@@ -1749,6 +1798,12 @@ private:
                     controls_page = page;
                 }
                 page = name;
+            }
+        }
+        // a settings tab named by --page (above, or as given) opens the settings on it
+        for (const char* tab_key : {"display", "graphics", "audio", "controls", "gameplay", "system"}) {
+            if (page == tab_key) {
+                view = View::Settings;
             }
         }
         // under the page, the footer's rule, a gap, and its buttons
@@ -1767,8 +1822,8 @@ private:
             scores_page();
             ImGui::EndChild();
             // Escape goes back, unless a list or a box has it
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-                view = View::Settings;
+            if (back_pressed()) {
+                go_home();
             }
             footer_bar();
             return;
@@ -1778,39 +1833,33 @@ private:
             ImGui::BeginChild("##statspage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
             stats_page();
             ImGui::EndChild();
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-                view = View::Settings;
+            if (back_pressed()) {
+                go_home();
             }
             footer_bar();
             return;
         }
-        if (view == View::QuickStart) {
-            page_title("Quick Start",
-                       quick_tab == QuickTab::Tricks ? "One set of tricks for every skater in a Quick Start, chosen on the Session tab. PLAY and your career keep each "
-                                                       "skater's own tricks."
-                                                     : "Starts straight in the level, with every level and skater open. Your save file is not touched. Quit from the "
-                                                       "pause menu returns here.");
-            if (ImGui::BeginTabBar("##quick")) {
-                const auto tab = [this, &page_area](const char* name, QuickTab which, void (App::*draw)()) {
-                    const ImGuiTabItemFlags flags = quick_tab_request == static_cast<int>(which) ? ImGuiTabItemFlags_SetSelected : 0;
-                    if (ImGui::BeginTabItem(name, nullptr, flags)) {
-                        quick_tab = which;
-                        page_area("##quickpage", draw);
-                        ImGui::EndTabItem();
-                    }
-                };
-                tab("Session", QuickTab::Session, &App::quick_start_page);
-                tab("Tricks", QuickTab::Tricks, &App::tricks_page);
-                quick_tab_request = -1;
-                ImGui::EndTabBar();
-            }
-            // Escape goes back, unless a list or a box has it
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-                view = View::Settings;
+        if (view == View::Tricks) {   // the Tricks row's Edit Tricks: the trick sets' editor, a page of its own
+            page_title("Edit Tricks", "One set of tricks for every skater in a Quick Start, chosen on the Quick Start page. Career keeps each skater's own tricks.");
+            page_area("##trickspage", &App::tricks_page);
+            if (back_pressed()) {
+                go_home();
             }
             footer_bar();
             return;
         }
+        if (view == View::Home) {   // the Quick Start page: the launcher's main menu. Its footer is there only for a status to show
+            const bool footer_shown = !status.empty();
+            ImGui::BeginChild("##home", ImVec2(0, footer_shown ? -below : 0.0f), ImGuiChildFlags_None,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+            home_page();
+            ImGui::EndChild();
+            if (footer_shown) {
+                footer_bar();
+            }
+            return;
+        }
+        // the settings (the header's cog): the tabs, Escape back to the home page
         if (ImGui::BeginTabBar("##sections")) {
             const auto tab = [this, &page_area](const char* name, const char* key, void (App::*draw)()) {
                 const ImGuiTabItemFlags flags = page == key ? ImGuiTabItemFlags_SetSelected : 0;
@@ -1827,6 +1876,9 @@ private:
             tab("System", "system", &App::system_tab);
             page.clear();
             ImGui::EndTabBar();
+        }
+        if (back_pressed()) {
+            go_home();
         }
         footer_bar();
     }
@@ -2432,7 +2484,6 @@ private:
                   kSwitchOptions.size());
         static const char* const kCameras[] = {"Default (close)", "Alternate (far)"};
         combo_row("Starting camera", "The camera each level starts with. The camera button still switches between the two.", settings.default_camera, kCameras, 2);
-        initials_row();
 
         section("Game");
         check_row("Pause when unfocused", "Opens the pause menu when you switch to another window during a level.", settings.pause_on_focus_loss);
@@ -2630,7 +2681,7 @@ private:
         {
             const char* tip = "Every high score entry starts with these three letters; a letter changed on the entry screen applies to that score only. Leave empty to "
                               "use the game's.";
-            row("High score initials", tip);
+            row("Initials", tip);
             char letters[4] = {0, 0, 0, 0};
             std::memcpy(letters, settings.initials.c_str(), (std::min)(settings.initials.size(), std::size_t{3}));
             ImGui::SetNextItemWidth(px(80.0f));
@@ -2775,12 +2826,6 @@ private:
     }
 
     // The Quick Start page on one of its tabs
-    void open_quick(QuickTab tab) {
-        view = View::QuickStart;
-        quick_tab = tab;
-        quick_tab_request = static_cast<int>(tab);
-    }
-
     // The High Scores page (the header's button; docs/LAUNCHER.md, "Scores"): the top runs of every level or of one, on the board last
     // shown (scores, speed runs, competitions). It always opens on All.
     void open_scores() {
@@ -3125,11 +3170,40 @@ private:
         ImGui::PopID();
     }
 
-    void quick_start_page() {
-        section("Level and skater");
-        row("Level", nullptr);
-        shuffle_combo("level", settings.quick_level, kLevelNames.data(), kLevelNames.size(), settings.shuffle_level, nullptr);
-        shuffle_box("level", settings.shuffle_level, "A different level at every Quick Start (a Goals Speed Run picks one with goals). Restart in the game keeps it.");
+    // ------------------------------------------------------------ the home page (Quick Start): the launcher's main menu
+
+    // The home page: who and where on the left (the player, the level, the time and weather), the ways to start on the right, Career first. On a narrow window
+    // the two are one column, the ways to start under the form.
+    void home_page() {
+        if (!board_loaded) {   // the mode buttons' "Best" lines
+            load_scores();
+        }
+        const float avail = ImGui::GetContentRegionAvail().x;
+        if (avail >= px(760.0f)) {
+            const float spacing = px(28.0f);
+            const float left = std::floor((avail - spacing) * 0.56f);
+            ImGui::BeginChild("##setup", ImVec2(left, 0), ImGuiChildFlags_NavFlattened);
+            home_setup(left);
+            ImGui::EndChild();
+            ImGui::SameLine(0.0f, spacing);
+            ImGui::BeginChild("##modes", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            home_modes();
+            ImGui::EndChild();
+        } else {
+            ImGui::BeginChild("##homeall", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            home_setup(avail);
+            ImGui::Spacing();
+            home_modes();
+            ImGui::EndChild();
+        }
+    }
+
+    // The home page's form: the player (initials, skater, style, tricks), the level, and the experimental time of day and weather
+    void home_setup(float width) {
+        form_label = px(112.0f);
+        form_control = std::clamp(width - form_label - ImGui::GetStyle().ScrollbarSize - px(10.0f), px(220.0f), px(460.0f));
+        section("Player");
+        initials_row();
         row("Skater", nullptr);
         {
             // the custom skaters are not offered (placeholder models until the player makes one)
@@ -3175,8 +3249,12 @@ private:
             combo("##style", settings.quick_look, kLooks, static_cast<std::size_t>(styles));
         }
         trick_set_row();
-        // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; PLAY, Career and the rest never get it
-        section("Experimental");
+        section("Level");
+        row("Level", nullptr);
+        shuffle_combo("level", settings.quick_level, kLevelNames.data(), kLevelNames.size(), settings.shuffle_level, nullptr);
+        shuffle_box("level", settings.shuffle_level, "A different level at every Quick Start (a Goals Speed Run picks one with goals). Restart in the game keeps it.");
+        // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; Career and the rest never get it
+        section("Time and weather (experimental)");
         static constexpr const char* kTimeTip = "The level lit for another time of day: its light, sky and haze. Default is the game as it is. Keys [ and ] move the hour while playing.";
         row("Time of day", kTimeTip);
         shuffle_combo("time", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.shuffle_time_of_day, kTimeTip);
@@ -3185,11 +3263,20 @@ private:
         row("Weather", kWeatherTip);
         shuffle_combo("weather", settings.weather, kWeatherNames.data(), kWeatherNames.size(), settings.shuffle_weather, kWeatherTip);
         shuffle_box("weather", settings.shuffle_weather, "Any weather, Default too, picked again at every Quick Start. Restart in the game keeps it.");
-        // the fine controls sit behind Advanced: shown only when there is a weather (or a time of day, for its sound) to tune; with Shuffle every weather's rows are there
+        // the fine controls fold away under Advanced weather: shown only when there is a weather (or a time of day, for its sound) to tune; with Shuffle every
+        // weather's rows are there. Open or folded is remembered ([Atmosphere] Advanced)
         const bool any_weather = settings.weather > 0 || settings.shuffle_weather;
         const bool any_time = settings.time_of_day > 0 || settings.shuffle_time_of_day;
         if (any_weather || any_time) {
-            check_row("Advanced", "The weather's finer settings: how hard it falls, the wind, the ground and the sound.", settings.weather_advanced);
+            ImGui::Spacing();
+            ImGui::SetNextItemOpen(settings.weather_advanced, ImGuiCond_Always);
+            const ImGuiStyle& style = ImGui::GetStyle();   // a fold, not a choice: the frames' grey, not the accent
+            ImGui::PushStyleColor(ImGuiCol_Header, style.Colors[ImGuiCol_FrameBg]);
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, style.Colors[ImGuiCol_FrameBgHovered]);
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, style.Colors[ImGuiCol_FrameBgActive]);
+            settings.weather_advanced = ImGui::CollapsingHeader("Advanced weather");
+            ImGui::PopStyleColor(3);
+            tooltip("The weather's finer settings: how hard it falls, the wind, the ground and the sound.");
             if (settings.weather_advanced) {
                 const bool rain = settings.weather == 2 || settings.shuffle_weather;
                 const bool snow = settings.weather == 3 || settings.shuffle_weather;
@@ -3204,83 +3291,240 @@ private:
                     slider_row("Snow cover", "How much snow lies on the open ground: patches at first, more as the run goes on; never on steep faces, and the paint shows through a little. 0 is off.", settings.snow_cover, 0, 10);
                 }
                 // W7: the weather's sound (rain, wind, crickets), made by the program
-                slider_row("Weather sound", "Rain, rain on the roof when you are under one, and wind, under the game's own effects volume. 0 is off.", settings.weather_sound, 0, 10);
+                slider_row("Sound", "Rain, rain on the roof when you are under one, and wind, under the game's own effects volume. 0 is off.", settings.weather_sound, 0, 10);
                 if (settings.weather == 0 || settings.shuffle_weather) {
-                    check_row("Crickets at night", "A couple of crickets on a clear night in an outdoor level.", settings.crickets);
+                    check_row("Crickets", "A couple of crickets on a clear night in an outdoor level.", settings.crickets);
                 }
             }
         }
-        section("Start");
+        form_label = 0.0f;
+        form_control = 0.0f;
+    }
+
+    // The chosen level's best on a board, as a mode button's corner shows it ("" none, or the level shuffled)
+    std::string best_on_level(opentony::scores::Board kind) const {
+        namespace sc = opentony::scores;
+        if (settings.shuffle_level) {
+            return {};
+        }
+        const std::vector<sc::Record> top = sc::best(board.records, settings.quick_level, kind, 1);
+        if (top.empty()) {
+            return {};
+        }
+        const sc::Record& r = top.front();
+        std::string value;
+        if (kind == sc::Board::Competitions) {
+            const bool medal = !r.medal.empty() && r.medal != "none";
+            value = (medal ? std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(r.medal[0])))) + r.medal.substr(1) + " " : std::string()) +
+                    sc::judged_text(r.judged);
+        } else {
+            value = run_value(r);
+        }
+        std::string letters = r.initials;
+        while (!letters.empty() && letters.back() == ' ') {
+            letters.pop_back();
+        }
+        return letters.empty() ? value : value + "  " + letters;
+    }
+
+    // A way to start, as the home page draws it: a big button with its name, a line of what it is under it, and the level's best at the right
+    bool mode_button(const char* id, const char* title, const char* what, const std::string& best, const ImVec4& colour, const ImVec4& hover, const ImVec4& active,
+                     ImVec2 size, float title_scale = 1.3f) {
+        ImGui::PushStyleColor(ImGuiCol_Button, colour);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, active);
+        const bool pressed = ImGui::Button(id, size);
+        ImGui::PopStyleColor(3);
+        const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float pad = px(16.0f);
+        const float title_size = ImGui::GetStyle().FontSizeBase * title_scale;
+        const float what_size = ImGui::GetStyle().FontSizeBase * 0.92f;
+        const float gap = px(2.0f);
+        const float y = lo.y + (hi.y - lo.y - (title_size + gap + what_size)) * 0.5f;
+        ImGui::PushFont(g_heading_font, title_size);
+        draw->AddText(ImVec2(lo.x + pad, y), ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)), title);
+        ImGui::PopFont();
+        ImGui::PushFont(nullptr, what_size);
+        draw->AddText(ImVec2(lo.x + pad, y + title_size + gap), ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.78f)), what);
+        if (!best.empty()) {
+            const std::string text = "Best " + best;
+            const ImVec2 extent = ImGui::CalcTextSize(text.c_str());
+            draw->AddText(ImVec2(hi.x - pad - extent.x, y + (title_size - what_size) * 0.5f), ImGui::GetColorU32(ImVec4(1.0f, 0.93f, 0.70f, 0.95f)), text.c_str());
+        }
+        ImGui::PopFont();
+        return pressed;
+    }
+
+    // The home page's right column: the Last run card after a game, Career, then the four quick starts
+    void home_modes() {
+        namespace sc = opentony::scores;
+        const float width = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize;
+        if (last_card) {
+            last_run_card(width);
+        }
         const bool blocked = tables && bindings_dirty() && !conflicts().empty();
-        indent_to_control();
+        const bool running = task.kind == Task::Kind::Play && task.running;
+        // a short window gets lower buttons and no line under Quick Start (it is the section's tooltip then), so Competition still shows
+        const bool compact = ImGui::GetContentRegionAvail().y < px(520.0f);
+        const float height = ImGui::GetFrameHeight() * (compact ? 1.95f : 2.3f);
+        ImGui::Spacing();
         ImGui::BeginDisabled(task.running || blocked || !check.usable());
-        const ImVec2 size((control_width() - ImGui::GetStyle().ItemSpacing.x) * 0.5f, ImGui::GetFrameHeight() * 1.6f);
-        ImGui::PushStyleColor(ImGuiCol_Button, kGo);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kGoHover);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, kGoActive);
-        if (ImGui::Button("Free Skate", size)) {
+        if (mode_button("##career", running ? "Running" : "Career", "The game's own menus, with your save", {}, kAccent, kAccentHover, kAccentActive,
+                        ImVec2(width, height * 1.12f), 1.5f)) {
+            start_play();
+        }
+        tooltip("The game as it starts, at its title screen: your career and save, and every mode of its own menus.");
+        static constexpr const char* kQuickWhat = "Straight into the level, with every level and skater open. Your save is not touched; Quit in the pause menu comes back here.";
+        section("Quick Start");
+        if (compact) {
+            tooltip(kQuickWhat);
+        } else {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextColored(kDim, "%s", kQuickWhat);
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+        }
+        const ImVec2 size(width, height);
+        if (mode_button("##free", "Free Skate", "No timer and no goals", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size)) {
             start_play(0);
         }
-        tooltip("No timer and no goals: skate the level for as long as you like.");
-        ImGui::SameLine();
-        if (ImGui::Button("Single Session", size)) {
+        tooltip("No timer and no goals: skate the level for as long as you like. Its best combo goes to High Scores (Combos).");
+        if (mode_button("##single", "Single Session", "Two minutes for a high score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size)) {
             start_play(1);
         }
         tooltip("A two-minute run for a high score.");
-        indent_to_control();
         // the speed run needs a level with goals of its own (core/settings.hpp speed_run_level); a competition takes any level
         const bool goals = settings.shuffle_level || speed_run_level(settings.quick_level);   // shuffled: the run picks a level with goals
         if (!goals) {
             speed_run_open = false;
         }
-        // the Goals Speed Run opens its two ways to start (every goal, or every goal and the cash) under the buttons; the one clicked there starts the run
+        // the Goals Speed Run opens its two ways to start (every goal, or every goal and the cash) under it; the one clicked there starts the run
+        std::string speed_best = best_on_level(sc::Board::SpeedRuns);
+        if (const std::string cash = best_on_level(sc::Board::SpeedRunsCash); !cash.empty()) {
+            speed_best = (speed_best.empty() ? std::string() : speed_best + "   ") + "100% " + cash;
+        }
         ImGui::BeginDisabled(!goals);
-        if (speed_run_open) {
-            ImGui::PushStyleColor(ImGuiCol_Button, kGoActive);
-        }
-        if (ImGui::Button("Goals Speed Run", size)) {
+        if (mode_button("##speed", "Goals Speed Run", speed_run_open ? "Where does the clock stop?" : "Every goal, against the clock", speed_best,
+                        speed_run_open ? kGoActive : kGo, kGoHover, kGoActive, size)) {
             speed_run_open = !speed_run_open;
-        }
-        if (speed_run_open) {
-            ImGui::PopStyleColor();
         }
         ImGui::EndDisabled();
         tooltip(goals ? "A career run with no goals done and no time limit: the clock counts up and stops when you have the goals. Click to choose which: every "
                         "goal, or every goal and the cash. The fastest times go to High Scores."
                       : "This level has no goals of its own to finish (the competitions and the bonus levels): choose Hangar, School II, New York City, "
                         "Venice Beach or Philadelphia.");
-        ImGui::SameLine();
-        if (ImGui::Button("Competition", size)) {
-            start_play(3);
-        }
-        tooltip("Three one-minute heats on this level, judged as hard as The Bullring, with the level's goals and cash hidden. The judges' total and "
-                "your medal go to High Scores (Competitions).");
         if (speed_run_open) {
-            indent_to_control();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(kDim, "The clock stops at:");
-            indent_to_control();
-            if (ImGui::Button("All goals", size)) {
+            const ImVec2 half((width - ImGui::GetStyle().ItemSpacing.x) * 0.5f, ImGui::GetFrameHeight() * 1.6f);
+            ImGui::PushStyleColor(ImGuiCol_Button, kGo);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kGoHover);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, kGoActive);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (ImGui::Button("All goals", half)) {
                 settings.speed_run_cash = false;
                 start_play(2);
             }
             tooltip("Every goal but the level's 100% goal. The 100% goal and the cash are not needed. Its own High Scores board (Speed Runs, All goals).");
             ImGui::SameLine();
-            if (ImGui::Button("Goals and cash", size)) {
+            if (ImGui::Button("Goals and cash", half)) {
                 settings.speed_run_cash = true;
                 start_play(2);
             }
             tooltip("100%: every goal and every cash icon. Its own High Scores board (Speed Runs, 100%).");
+            ImGui::PopStyleColor(4);
         }
-        ImGui::PopStyleColor(3);
+        if (mode_button("##competition", "Competition", "Three judged one-minute heats", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size)) {
+            start_play(3);
+        }
+        tooltip("Three one-minute heats on this level, judged as hard as The Bullring, with the level's goals and cash hidden. The judges' total and "
+                "your medal go to High Scores (Competitions).");
         ImGui::EndDisabled();
         if (blocked) {
-            tooltip("Fix the binding conflicts first.");
+            ImGui::TextColored(kBad, "%s", "Fix the binding conflicts (Settings > Controls) to start.");
         }
-        if (!shuffled_last.empty() && (settings.shuffle_skater || settings.shuffle_time_of_day || settings.shuffle_weather)) {
-            indent_to_control();
+        if (!shuffled_last.empty() && (settings.shuffle_level || settings.shuffle_skater || settings.shuffle_time_of_day || settings.shuffle_weather)) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
             ImGui::TextColored(kDim, "Last shuffle: %s", shuffled_last.c_str());
+            ImGui::PopTextWrapPos();
         }
+    }
+
+    // After the game returns: the runs the session wrote (records or not) and how long it was played, for the Last run card
+    void note_last_card(const std::string& line) {
+        namespace sc = opentony::scores;
+        last_card_runs = sc::session_runs(board.records, board_before_play);
+        last_card_bests = sc::new_bests(board.records, board_before_play);
+        last_card_played.clear();
+        if (const std::size_t at = line.find("| played "); at != std::string::npos) {
+            const std::size_t from = at + 2;
+            const std::size_t end = line.find(" |", from);
+            last_card_played = line.substr(from, end == std::string::npos ? std::string::npos : end - from);
+        }
+        last_card = !last_card_runs.empty() || !last_card_played.empty();
+    }
+
+    // What a run was, in the card's words
+    static const char* run_kind(opentony::scores::Mode mode) {
+        namespace sc = opentony::scores;
+        switch (mode) {
+        case sc::Mode::Career: return "Career run";
+        case sc::Mode::SpeedRun: return "Speed run";
+        case sc::Mode::SpeedRunCash: return "Speed run (100%)";
+        case sc::Mode::Competition: return "Competition";
+        case sc::Mode::Combo: return "Best combo";
+        default: return "Single session";
+        }
+    }
+
+    // The Last run card: the session's runs, the new bests marked, a way to the board they are on, and a way to put it away
+    void last_run_card(float width) {
+        namespace sc = opentony::scores;
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(kGold.x, kGold.y, kGold.z, 0.10f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kGold.x, kGold.y, kGold.z, 0.45f));
+        ImGui::BeginChild("##lastrun", ImVec2(width, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding |
+                                                             ImGuiChildFlags_NavFlattened);
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.1f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Last run");
+        ImGui::PopFont();
+        if (!last_card_played.empty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(kDim, "%s", last_card_played.c_str());
+        }
+        const float close = ImGui::GetFrameHeight();
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - close));
+        if (ImGui::Button("x##dismiss", ImVec2(close, close))) {
+            last_card = false;
+        }
+        tooltip("Put the card away.");
+        if (last_card_runs.empty()) {
+            ImGui::TextColored(kDim, "%s", "Nothing was recorded: a free skate with no combo, a cheat on, or two players.");
+        }
+        const std::size_t first = last_card_runs.size() > 4 ? last_card_runs.size() - 4 : 0;   // the last four
+        for (std::size_t k = first; k < last_card_runs.size(); ++k) {
+            const sc::Record& r = last_card_runs[k];
+            const bool fresh = std::any_of(last_card_bests.begin(), last_card_bests.end(), [&r](const sc::Record& b) { return b.order == r.order; });
+            ImGui::Text("%s, %s:", run_kind(r.mode), r.level_name.c_str());
+            ImGui::SameLine();
+            ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase);
+            ImGui::TextUnformatted(run_value(r).c_str());
+            ImGui::PopFont();
+            if (fresh) {
+                ImGui::SameLine();
+                ImGui::TextColored(kGold, "%s", "New best!");
+            }
+        }
+        if (!last_card_runs.empty()) {
+            if (ImGui::SmallButton("See High Scores")) {
+                const sc::Record& last = last_card_runs.back();
+                board_kind = board_index(last.mode);
+                board_cash = last.mode == sc::Mode::SpeedRunCash;
+                open_scores();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor(2);
     }
 
     // ------------------------------------------------------------ trick sets (core/trick_sets.hpp)
@@ -3288,7 +3532,7 @@ private:
     // The Quick Start page's Tricks row: the set every skater gets, or each skater's own, and the editor
     void trick_set_row() {
         static constexpr const char* kTip = "The tricks on every button combination and the specials, for whichever skater you choose. The game's own Edit Tricks "
-                                            "is a career screen a quick start never reaches; PLAY and your career keep each skater's own tricks.";
+                                            "is a career screen a quick start never reaches; Career keeps each skater's own tricks.";
         static constexpr const char* kOwn = "Each skater's own";
         const TrickCatalog* catalog = tricks_catalog();
         row("Tricks", kTip);
@@ -3329,7 +3573,7 @@ private:
             new_trick_set(trick_start_skater, "My tricks");
         }
         trick_name_error.clear();
-        open_quick(QuickTab::Tricks);
+        view = View::Tricks;
     }
 
     void new_trick_set(int skater, const std::string& base) {
@@ -4052,14 +4296,15 @@ private:
         ImGui::EndPopup();
     }
 
+    // Under every page: the status line at the left; the settings' Presets (and Save as, Delete) on their page; a way back to the home page at the right on
+    // every other page. The ways to start the game are on the home page.
     void footer_bar() {
         ImGui::Separator();
         ImGui::Spacing();
-        const bool blocked = tables && bindings_dirty() && !conflicts().empty();
-        const float play_height = ImGui::GetFrameHeight() * 1.6f;
+        const float button_height = ImGui::GetFrameHeight() * 1.6f;
         const float top = ImGui::GetCursorPosY();
-        ImGui::SetCursorPosY(top + (play_height - ImGui::GetFrameHeight()) * 0.5f);
-        if (view == View::Settings) {   // the Presets (and Save as, Delete) are the settings': not on the High Scores or Quick Start pages
+        ImGui::SetCursorPosY(top + (button_height - ImGui::GetFrameHeight()) * 0.5f);
+        if (view == View::Settings) {
             ImGui::BeginDisabled(task.running);
             presets_bar();
             ImGui::EndDisabled();
@@ -4071,47 +4316,21 @@ private:
             tooltip(status.c_str());
             ImGui::SameLine();
         }
-        // PLAY and Quick Start take the right of the line, narrower when the window is (the Presets keep their place at the left)
-        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        if (view == View::Home) {
+            ImGui::NewLine();
+            return;
+        }
         const float left = ImGui::GetCursorPosX();
         const float right = left + ImGui::GetContentRegionAvail().x;
-        const float play_width = std::clamp((right - left - spacing) * 0.5f, px(150.0f), px(220.0f));
-        const float x = std::max(left, right - play_width * 2.0f - spacing);
+        const float width = std::clamp(right - left, px(150.0f), px(220.0f));
+        ImGui::SetCursorPos(ImVec2(std::max(left, right - width), top));   // placed, not SameLine's: the status text may have moved the line
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-        // Quick Start, PLAY's size, in green at its left: it opens its page (on the Session tab), and again goes back to the settings
-        ImGui::SetCursorPos(ImVec2(x, top));
-        // on the Quick Start page the same place says where it goes: back, in the neutral colour of a button that does not start the game
-        const bool on_page = view == View::QuickStart;
-        if (!on_page) {
-            ImGui::PushStyleColor(ImGuiCol_Button, kGo);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kGoHover);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, kGoActive);
+        const bool done = view == View::Settings || view == View::Tricks;   // pages that change something say Done; the boards say Back
+        if (ImGui::Button(done ? "Done" : "Back", ImVec2(width, button_height))) {
+            go_home();
         }
-        if (ImGui::Button(on_page ? "Back to settings" : "Quick Start", ImVec2(play_width, play_height))) {
-            if (on_page) {
-                view = View::Settings;
-            } else {
-                open_quick(QuickTab::Session);
-            }
-        }
-        if (!on_page) {
-            ImGui::PopStyleColor(3);
-        }
-        tooltip(on_page ? "Esc also goes back." : "Straight into a level as any skater, without touching your save.");
-        ImGui::SetCursorPos(ImVec2(x + play_width + spacing, top));   // placed, not SameLine's: the status text may have moved the line
-        ImGui::BeginDisabled(task.running || blocked || !check.usable());
-        ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHover);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, kAccentActive);
-        if (ImGui::Button(task.kind == Task::Kind::Play && task.running ? "RUNNING" : "PLAY", ImVec2(play_width, play_height))) {
-            start_play();
-        }
-        ImGui::PopStyleColor(3);
-        ImGui::EndDisabled();
         ImGui::PopFont();
-        if (blocked) {
-            tooltip("Fix the binding conflicts first.");
-        }
+        tooltip("Back to Quick Start. Esc also goes back.");
     }
 
     void task_popup() {
