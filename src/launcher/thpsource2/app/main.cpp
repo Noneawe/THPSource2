@@ -79,6 +79,9 @@ const ImVec4 kAccentActive = ImVec4(0.78f, 0.33f, 0.06f, 1.0f);
 const ImVec4 kGo = ImVec4(0.18f, 0.52f, 0.25f, 1.0f);   // the Quick Start button and its page's start buttons
 const ImVec4 kGoHover = ImVec4(0.23f, 0.62f, 0.31f, 1.0f);
 const ImVec4 kGoActive = ImVec4(0.14f, 0.43f, 0.20f, 1.0f);
+const ImVec4 kSplit = ImVec4(0.84f, 0.45f, 0.13f, 1.0f);   // the home page's Together section: Split Screen in a warm orange, set apart from the quick starts' green
+const ImVec4 kSplitHover = ImVec4(0.92f, 0.53f, 0.19f, 1.0f);
+const ImVec4 kSplitActive = ImVec4(0.72f, 0.37f, 0.10f, 1.0f);
 const ImVec4 kCareer = ImVec4(0.18f, 0.42f, 0.62f, 1.0f);   // the home page's Career button: steel blue, beside the quick starts' green
 const ImVec4 kCareerHover = ImVec4(0.23f, 0.50f, 0.72f, 1.0f);
 const ImVec4 kCareerActive = ImVec4(0.14f, 0.34f, 0.52f, 1.0f);
@@ -165,6 +168,7 @@ struct Capture {
     std::size_t slot = 0;
     std::string message;
     int hotkey = -1;                // >= 0: the capture is for that hotkey of the Hotkeys tab (a key with its modifiers, or a combination of controller buttons)
+    bool player_two = false;        // the key is for player two's second key set (Controls > Player 2), not the game's [KEYBOARD]
     std::uint32_t pad_mask = 0;     // a combination being pressed: every button seen
     std::uint32_t pad_held = 0;     // and those still down; the combination is taken when the last one comes up
 };
@@ -390,6 +394,16 @@ public:
         if (capture.hotkey >= 0) {
             return hotkey_capture_event(event);
         }
+        if (!capture.pad && capture.player_two && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+            const std::uint8_t code = key_code_from_scancode(event.key.scancode);
+            if (code == 0) {
+                capture.message = std::string(SDL_GetScancodeName(event.key.scancode)) + " can't be used. Try another key.";
+                return true;
+            }
+            assign_player_two_key(capture.action, capture.slot, code);
+            capture.active = false;
+            return true;
+        }
         if (!capture.pad && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
             const std::uint8_t code = key_code_from_scancode(event.key.scancode);
             if (code == 0 || !tables || !key_bindable(*tables, code)) {
@@ -570,7 +584,7 @@ private:
     // what the main screen shows under the header. Home is the Quick Start page, the launcher's main menu: the player and the level on the left, the ways to
     // start (Career first) on the right. The others are pages with a way back to it: the settings' tabs (the header's cog), the High Scores and the Stats (the
     // header's buttons) and the trick sets' editor (the Tricks row's Edit Tricks)
-    enum class View { Home, Settings, Scores, Stats, Tricks };
+    enum class View { Home, Settings, Scores, Stats, Tricks, Split };
     View view = View::Home;
     bool styled = false;          // rescale has made the style once
     bool pad_input = false;       // the last input was the controller's (not a key or the mouse): the hint bar shows its buttons, Console mode hides the pointer
@@ -578,7 +592,8 @@ private:
     SDL_GamepadType pad_type = SDL_GAMEPAD_TYPE_STANDARD;   // the last controller used: its buttons' labels (Xbox letters, PlayStation shapes, Nintendo letters)
     int initials_edit = -1;       // Console mode's initials: the letter being changed (0..2), -1 none
     int initials_edit_frame = -1; // the frame the change began (its own press does not end it)
-    int last_mode = -1;           // the way to start last used: -1 Career, 0..3 the quick starts (Console mode focuses it on the home page)
+    int last_mode = -1;           // the way to start last used: -1 Career, 0..3 the quick starts, kLastModeSplit the Split Screen (Console mode focuses it on the home page)
+    static constexpr int kLastModeSplit = 4;
     bool focus_home = false;      // focus last_mode's button at the next home page
     static constexpr int kSettingsTabs = 7;   // Display, Graphics, Audio, Controls, Gameplay, System, Advanced
     int settings_tab = 0;         // the settings' tab shown, and one to show (the bumpers), once
@@ -587,7 +602,7 @@ private:
     // the home page's two columns for the controller and the arrow keys: where each row's control and each way to start sit, which has the focus, and a jump
     // across when the menu's own move finds nothing that way (home_nav_fallback). Side 0 is the left column's rows (0 initials, 1 skater, 2 style, 3 tricks,
     // 4 level, 5 time, 6 weather), side 1 the right's (0 Career, 1..4 the quick starts, 5 and 6 the speed run's pair, 7 the Last run card)
-    static constexpr int kNavSpots = 8;
+    static constexpr int kNavSpots = 9;   // side 1's 8: the Together section's Split Screen tile
     struct HomeNav {
         int side = -1;
         int index = -1;
@@ -1037,7 +1052,8 @@ private:
     }
 
     // quick: -1 the game as usual (the PLAY button), 0 straight into a free skate, 1 a single session, 2 a goals speed run, 3 a competition (the Quick Start page's buttons)
-    void start_play(int quick = -1) {
+    // quick: -1 Career, 0..3 a Quick Start button; split: the Split Screen page's Start (a quick play of its own: quick is -1)
+    void start_play(int quick = -1, bool split = false) {
         if (!save(true) || !begin_task(Task::Kind::Play)) {
             return;
         }
@@ -1051,9 +1067,14 @@ private:
         score_dot = false;
         speed_run_open = false;
         last_card = false;
-        last_mode = quick;
+        last_mode = split ? kLastModeSplit : quick;
         Settings launch = settings;   // the quick start is for this launch only: it is neither saved nor set by PLAY
         launch.quick_start = quick >= 0;
+        launch.split_start = split;
+        if (split && launch.split_shuffle_level) {   // the page's Shuffle box: any level, picked again at every Start (Retry in the game keeps it)
+            launch.split_level = static_cast<int>((std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS())) % kLevelNames.size());
+            shuffled_last = std::string("Split Screen level: ") + kLevelNames[static_cast<std::size_t>(launch.split_level)];
+        }
         if (quick >= 0) {   // the Shuffle boxes pick again for every Quick Start button (a restart in the game keeps the run's picks: the launcher is not asked)
             shuffle_quick_start(launch, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS()));
             shuffled_last = shuffle_summary(launch);
@@ -1065,8 +1086,17 @@ private:
             launch.resolution_y = 0;
         }
         launch.quick_tricks.clear();   // the trick set's block, for a quick start only (OT_QUICK_TRICKS)
+        launch.split_tricks.clear();
         if (const TrickSet* set = trick_set_named(settings.quick_trick_set); quick >= 0 && set != nullptr && tricks_catalog() != nullptr) {
             launch.quick_tricks = trick_block_hex(trick_catalog->block(*set));
+        }
+        if (split && tricks_catalog() != nullptr) {   // a Split Screen: player one's set through the quick start's variable, player two's in OT_SPLIT_SCREEN
+            if (const TrickSet* one = trick_set_named(settings.split_players[0].trick_set); one != nullptr) {
+                launch.quick_tricks = trick_block_hex(trick_catalog->block(*one));
+            }
+            if (const TrickSet* two = trick_set_named(settings.split_players[1].trick_set); two != nullptr) {
+                launch.split_tricks = trick_block_hex(trick_catalog->block(*two));
+            }
         }
         const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
         std::error_code pack_ec;
@@ -2022,6 +2052,12 @@ private:
             trick_page_request = page == "specials" ? static_cast<int>(TrickPage::Special) : 0;
             page.clear();
             open_trick_editor();
+        } else if (page == "split") {   // --page split: the Split Screen page (the home page's Together tile)
+            page.clear();
+            view = View::Split;
+        } else if (page == "player2") {   // --page player2: Controls > Player 2
+            page = "controls";
+            controls_page = "player2";
         } else if (page == "reset") {   // --page reset: the System tab with the "Reset all settings?" question open
             page = "system";
             reset_dialog_request = true;
@@ -2100,6 +2136,15 @@ private:
         if (view == View::Tricks) {   // the Tricks row's Edit Tricks: the trick sets' editor, a page of its own
             page_title("Edit Tricks", "One set of tricks for every skater in a Quick Start, chosen on the Quick Start page. Career keeps each skater's own tricks.");
             page_area("##trickspage", &App::tricks_page);
+            if (back_pressed()) {
+                go_home();
+            }
+            footer_bar();
+            return;
+        }
+        if (view == View::Split) {   // the Together section's Split Screen: a page of its own, like Edit Tricks
+            page_title("Split Screen", "Two players on one screen, each with their own keyboard or controller: the game's own two-player modes, straight into the level.");
+            page_area("##splitpage", &App::split_page);
             if (back_pressed()) {
                 go_home();
             }
@@ -2418,6 +2463,7 @@ private:
             };
             sub("Controller", "gamepad", &App::gamepad_tab);
             sub("Keyboard", "keyboard", &App::keyboard_tab);
+            sub("Player 2", "player2", &App::player_two_tab);
             sub("Hotkeys", "hotkeys", &App::hotkeys_tab);
             controls_page.clear();
         });
@@ -2464,6 +2510,9 @@ private:
         }
         note_if(settings.movement_stick == MovementStick::Right, "The left stick looks around");
         combo_row("Vibration", "Game setting leaves it to the in-game options.", settings.vibration, kSwitchOptions.data(), kSwitchOptions.size());
+        combo_row("Player 1 in Split Screen", "What player one plays with in a Split Screen (the home page's Together section). Everywhere else the game takes the keyboard and "
+                                              "the first controller, as it always has. Player two's device is on the Player 2 page.",
+                  settings.player_one_device, kPlayerOneDevices.data(), kPlayerOneDevices.size());
         check_row("DirectInput support (slow)", "For an older controller that does not show up otherwise. On some PCs it makes the launcher and the game take about "
                                        "20 seconds longer to start. Takes effect the next time the launcher starts.", settings.directinput_pads);
 
@@ -4826,6 +4875,20 @@ private:
         nav_spot(1, 4, true);
         tooltip("Three one-minute heats on this level, judged as hard as The Bullring, with the level's goals and cash hidden. The judges' total and "
                 "your medal go to High Scores (Competitions).");
+        // Together: the ways to play with someone else, set apart from the quick starts by a heading and a colour of their own; each opens a page
+        ImGui::Spacing();
+        section("Together");
+        nav_target(1, 8);
+        if (focus && last_mode == kLastModeSplit) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        if (mode_button("##split", "Split Screen", "Two players, one screen: the game's own two-player modes", "", {}, kSplit, kSplitHover, kSplitActive, size)) {
+            view = View::Split;
+        }
+        chevron();
+        nav_spot(1, 8, true);
+        tooltip("Free Skate, Trick Attack, Graffiti, Tag or Horse for two, each player on a keyboard or a controller. Opens its page: the mode, its rules, the level and "
+                "both skaters.");
         ImGui::EndDisabled();
         if (blocked) {
             ImGui::TextColored(kBad, "%s", "Fix the binding conflicts (Settings > Controls) to start.");
@@ -4947,6 +5010,250 @@ private:
     // ------------------------------------------------------------ trick sets (core/trick_sets.hpp)
 
     // The Quick Start page's Tricks row: the set every skater gets, or each skater's own, and the editor
+    // A chevron at the right of the button just drawn: it opens a page (the Together section's tiles)
+    void chevron() {
+        const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+        const float d = px(7.0f), x = hi.x - px(24.0f), y = (lo.y + hi.y) * 0.5f;
+        const ImVec2 points[] = {ImVec2(x - d * 0.5f, y - d), ImVec2(x + d * 0.5f, y), ImVec2(x - d * 0.5f, y + d)};
+        ImGui::GetWindowDrawList()->AddPolyline(points, 3, ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.9f)), px(2.5f));
+    }
+
+    // A trick set chosen for one player of the Split Screen page (empty: the skater's own)
+    void split_trick_combo(const char* id, std::string& chosen_name) {
+        static constexpr const char* kOwn = "The skater's own";
+        const TrickSet* chosen = trick_set_named(chosen_name);
+        ImGui::BeginDisabled(tricks_catalog() == nullptr);
+        if (ImGui::BeginCombo(id, chosen != nullptr ? chosen->name.c_str() : kOwn)) {
+            if (ImGui::Selectable(kOwn, chosen == nullptr)) {
+                chosen_name.clear();
+            }
+            for (const TrickSet& set : trick_sets) {
+                if (ImGui::Selectable(set.name.c_str(), chosen == &set)) {
+                    chosen_name = set.name;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+    }
+
+    std::string device_text(int player) const {
+        return player == 0 ? kPlayerOneDevices[static_cast<std::size_t>(std::clamp(settings.player_one_device, 0, 3))]
+                           : kPlayerTwoDevices[static_cast<std::size_t>(std::clamp(settings.player_two_device, 0, 2))];
+    }
+
+    // The Split Screen page (the home page's Together tile): the game's own two-player modes with their rules, the level, the layout and both players, then Start.
+    // Everything is the page's own ([SplitScreen]); the home page's form does not drive it. Start goes straight into the level as a quick play.
+    void split_page() {
+        static constexpr const char* kModeTips[kSplitModeCount] = {
+            "Both skate the level together, no clock and no score to beat.",
+            "The most points in the time limit wins.",
+            "Tag the level's objects with your colour by doing tricks on them; a bigger trick takes one back. The most objects at the end wins.",
+            "One player is it, and stays it until they tag the other. The player who was it for less time wins.",
+            "Take turns: one sets a score in 10 seconds, the other must beat it or earn a letter. Whoever spells the word first loses. One full screen, turn by turn."};
+        const int mode = std::clamp(settings.split_mode, 0, static_cast<int>(kSplitModeCount) - 1);
+        const bool horse = mode == kSplitHorse;
+        section("Game");
+        combo_row("Mode", "The game's own two-player modes.", settings.split_mode, kSplitModeNames.data(), kSplitModeNames.size());
+        indent_to_control();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + control_width());
+        ImGui::TextColored(kDim, "%s", kModeTips[mode]);
+        ImGui::PopTextWrapPos();
+        if (split_mode_timed(mode)) {
+            combo_row("Time limit", "The game asks for it in the level; here it is chosen before. Over Two Minutes the end menu has no Watch replay (the game's own rule).",
+                      settings.split_time, kSplitTimeNames.data(), kSplitTimeNames.size());
+        }
+        if (horse) {
+            static constexpr const char* kWordTip = "The word the letters spell: 1 to 10 letters A to Z. The game asks for it in the level; here it is chosen before.";
+            row("Word", kWordTip);
+            char word[16];
+            std::snprintf(word, sizeof word, "%s", settings.split_word.c_str());
+            if (ImGui::InputText("##word", word, 11, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank)) {
+                settings.split_word = word;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                settings.split_word = normalize_horse_word(settings.split_word);
+            }
+            tooltip(kWordTip);
+        }
+        row("Level", nullptr);
+        shuffle_combo("splitlevel", settings.split_level, kLevelNames.data(), kLevelNames.size(), settings.split_shuffle_level, nullptr);
+        shuffle_box("splitlevel", settings.split_shuffle_level, "A different level at every Start. Retry in the game keeps it.");
+        row("Layout", "Top / bottom fills a wide screen; side by side keeps each view 4:3 in the middle of a wide one.");
+        ImGui::BeginDisabled(horse);
+        segmented("##layout", settings.split_layout, kSplitLayoutNames.data(), kSplitLayoutNames.size());
+        ImGui::EndDisabled();
+        note_if(horse, "Horse takes turns on one full screen");
+        for (int p = 0; p < 2; ++p) {
+            SplitPlayer& player = settings.split_players[static_cast<std::size_t>(p)];
+            ImGui::PushID(p);
+            section(p == 0 ? "Player 1" : "Player 2");
+            row("Skater", nullptr);
+            if (ImGui::BeginCombo("##skater", kSkaterNames[static_cast<std::size_t>(player.skater)])) {
+                for (std::size_t k = 0; k < kSkaterNames.size(); ++k) {
+                    if (!skater_is_custom(static_cast<int>(k)) && ImGui::Selectable(kSkaterNames[k], player.skater == static_cast<int>(k))) {
+                        player.skater = static_cast<int>(k);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            const int styles = skater_style_count(player.skater);
+            player.look = std::min(player.look, styles - 1);
+            if (styles >= 2) {
+                static constexpr const char* kLooks[] = {"Style A", "Style B", "Style C", "Style D"};
+                row("Style", nullptr);
+                combo("##style", player.look, kLooks, static_cast<std::size_t>(styles));
+            }
+            static constexpr const char* kTricksTip = "A trick set of Edit Tricks (the home page's Tricks row), or the skater's own tricks. A set belongs to a skater's "
+                                                      "record, so with the same skater for both players, player one's set is the one both get.";
+            row("Tricks", kTricksTip);
+            split_trick_combo("##tricks", player.trick_set);
+            tooltip(kTricksTip);
+            static constexpr const char* kHandicapTip = "Added to every one of the skater's stats (the game's own handicap, -5 to 5). In a two-player game the stats are "
+                                                        "each skater's own, not a Quick Start's all at 10.";
+            slider_row("Handicap", kHandicapTip, player.handicap, -5, 5, "%+d");
+            row("Plays with", "Set on Settings > Controls: player one's on the Controller page, player two's on the Player 2 page.");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(device_text(p).c_str());
+            ImGui::SameLine();
+            if (button("Change...", "Settings > Controls")) {
+                controls_page = p == 0 ? "gamepad" : "player2";
+                page = "controls";
+                view = View::Settings;
+            }
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+        const std::string clash = split_device_clash(settings);
+        if (!clash.empty()) {
+            ImGui::TextColored(kBad, "%s", clash.c_str());
+        }
+        if (settings.player_two_device == kPlayerTwoKeyboard && settings.player_one_device != 2 && settings.player_one_device != 3) {
+            dim_wrapped("Both players on one keyboard: player two has the second key set (Settings > Controls > Player 2), player one every other key. Some keyboards "
+                        "cannot report more than a few keys held at once.");
+        }
+        if (settings.split_players[0].skater == settings.split_players[1].skater && settings.split_players[0].trick_set != settings.split_players[1].trick_set) {
+            dim_wrapped("The same skater for both: they share player one's tricks.");
+        }
+        ImGui::Spacing();
+        const bool blocked = tables && bindings_dirty() && !conflicts().empty();
+        ImGui::BeginDisabled(task.running || blocked || !check.usable() || !clash.empty());
+        ImGui::PushStyleColor(ImGuiCol_Button, kSplit);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kSplitHover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, kSplitActive);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.3f);
+        if (ImGui::Button(task.kind == Task::Kind::Play && task.running ? "Running###splitstart" : "Start###splitstart",
+                          ImVec2(label_width() + control_width(), ImGui::GetFrameHeight() * 1.8f))) {
+            start_play(-1, true);
+        }
+        ImGui::PopFont();
+        ImGui::PopStyleColor(4);
+        ImGui::EndDisabled();
+        tooltip("Straight into the level. Your save is not touched. At the end of a round, Retry plays again with the same settings and Quit comes back here.");
+        if (blocked) {
+            ImGui::TextColored(kBad, "%s", "Fix the binding conflicts (Settings > Controls) to start.");
+        }
+    }
+
+    // Player two's second key set: a key in it leaves any other action of the set (the game's own keys are not changed: a key in both sets is player two's in a
+    // Split Screen). Each action keeps its keys from the first slot on.
+    void assign_player_two_key(std::size_t action, std::size_t slot, std::uint8_t code) {
+        KeySet& keys = settings.player_two_keys;
+        for (auto& chord : keys) {
+            for (auto& key : chord) {
+                if (key == code) {
+                    key = 0;
+                }
+            }
+        }
+        if (action < keys.size() && slot < 3) {
+            keys[action][slot] = code;
+        }
+        for (auto& chord : keys) {
+            std::array<std::uint8_t, 3> packed{};
+            std::size_t n = 0;
+            for (const std::uint8_t key : chord) {
+                if (key != 0) {
+                    packed[n++] = key;
+                }
+            }
+            chord = packed;
+        }
+    }
+
+    // Controls > Player 2: player two's device in a Split Screen and the second key set
+    void player_two_tab() {
+        section("Player 2 in Split Screen");
+        dim_wrapped("What player two plays with in a Split Screen (the home page's Together section). Player one's device is on the Controller page.");
+        ImGui::Spacing();
+        combo_row("Device", "A controller is one player's only. With the keyboard, player two has the keys below and player one every other key.",
+                  settings.player_two_device, kPlayerTwoDevices.data(), kPlayerTwoDevices.size());
+        if (const std::string clash = split_device_clash(settings); !clash.empty()) {
+            indent_to_control();
+            ImGui::TextColored(kBad, "%s", "Player one has this controller too (Controller page)");
+        }
+        {
+            int count = 0;
+            SDL_JoystickID* pads = SDL_GetGamepads(&count);
+            row("Connected", nullptr);
+            if (count == 0) {
+                ImGui::TextColored(kDim, "No controller connected");
+            } else {
+                std::string names;
+                for (int k = 0; k < count && k < 2; ++k) {
+                    const char* name = SDL_GetGamepadNameForID(pads[k]);
+                    names += (k == 0 ? "" : "    ") + std::string("Controller ") + std::to_string(k + 1) + ": " + (name != nullptr ? name : "connected");
+                }
+                ImGui::TextColored(kGood, "%s", names.c_str());
+            }
+            SDL_free(pads);
+        }
+        section("Second key set");
+        dim_wrapped("Player two's keys when on the keyboard. Click a key to change it, right-click to clear it. A key here is player two's in a Split Screen even when "
+                    "Controls > Keyboard gives it to player one too. Some keyboards cannot report more than a few keys held at once: if a move does not come, try keys "
+                    "further apart.");
+        ImGui::Spacing();
+        const char* tip = "Click to change, right-click to clear. An action can have up to three keys.";
+        if (ImGui::BeginTable("##p2keys", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, label_width() - px(10.0f));
+            ImGui::TableSetupColumn("Primary");
+            ImGui::TableSetupColumn("Secondary");
+            ImGui::TableSetupColumn("Third");
+            ImGui::TableHeadersRow();
+            for (std::size_t a = 0; a < kActionCount; ++a) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(kActions[a].label);
+                for (std::size_t slot = 0; slot < 3; ++slot) {
+                    ImGui::TableNextColumn();
+                    const std::uint8_t code = settings.player_two_keys[a][slot];
+                    if (slot != 0 && settings.player_two_keys[a][slot - 1] == 0) {
+                        continue;
+                    }
+                    char hex[8];
+                    std::snprintf(hex, sizeof hex, "%02X", static_cast<unsigned>(code));
+                    const std::string name = code == 0 ? std::string("+") : tables ? key_label(tables->key_names[code]) : std::string("Key ") + hex;
+                    const std::string label = name + "##p2k" + std::to_string(a) + "_" + std::to_string(slot);
+                    if (button(label.c_str(), tip, -FLT_MIN)) {
+                        capture = Capture{true, false, a, slot, ""};
+                        capture.player_two = true;
+                    }
+                    if (code != 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                        settings.player_two_keys[a][slot] = 0;
+                        assign_player_two_key(kActionCount, 0, 0);   // (packs the slots)
+                    }
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        if (button("Reset keys", "Player two's keys back to the arrows and the keypad. Player one's keys and the hotkeys are not changed.")) {
+            settings.player_two_keys = default_player_two_keys();
+        }
+    }
+
     void trick_set_row() {
         static constexpr const char* kTip = "The tricks on every button combination and the specials, for whichever skater you choose. The game's own Edit Tricks "
                                             "is a career screen a quick start never reaches; Career keeps each skater's own tricks.";
@@ -5403,6 +5710,14 @@ private:
         fresh.day_length = settings.day_length;
         fresh.quick_trick_set = settings.quick_trick_set;
         fresh.speed_run_cash = settings.speed_run_cash;
+        // the Split Screen page's choices are kept like the Quick Start's; the devices and player two's keys are controls, and go back to their defaults
+        fresh.split_mode = settings.split_mode;
+        fresh.split_level = settings.split_level;
+        fresh.split_shuffle_level = settings.split_shuffle_level;
+        fresh.split_layout = settings.split_layout;
+        fresh.split_time = settings.split_time;
+        fresh.split_word = settings.split_word;
+        fresh.split_players = settings.split_players;
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo
         fresh.skipped_update = settings.skipped_update;
         fresh.stats_imperial = settings.stats_imperial;   // how the Stats page reads, not how the game plays
@@ -6074,7 +6389,7 @@ private:
         const float width = std::clamp(right - left, px(150.0f), px(220.0f));
         ImGui::SetCursorPos(ImVec2(std::max(left, right - width), top));   // placed, not SameLine's: the status text may have moved the line
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-        const bool done = view == View::Settings || view == View::Tricks;   // pages that change something say Done; the boards say Back
+        const bool done = view == View::Settings || view == View::Tricks || view == View::Split;   // pages that change something say Done; the boards say Back
         if (ImGui::Button(done ? "Done" : "Back", ImVec2(width, button_height)) && !stats_back()) {
             go_home();
         }
@@ -6161,6 +6476,9 @@ private:
             } else if (capture.pad) {
                 ImGui::Text("Press a button for %s", kActions[capture.action].label);
                 ImGui::TextColored(kDim, "Esc to cancel");
+            } else if (capture.player_two) {
+                ImGui::Text("Press a key for player two's %s", kActions[capture.action].label);
+                ImGui::TextColored(kDim, "Click Cancel to stop.");
             } else {
                 ImGui::Text("Press a key for %s", kActions[capture.action].label);
                 ImGui::TextColored(kDim, "Any key can be bound, Esc too. Click Cancel to stop.");

@@ -261,6 +261,14 @@ void FrontScreens::init() {
             cmenu_disable(menu, str(cell));
         }
     }
+    if (host_options().split_screen) {
+        // the launcher's Split Screen: Main Menu would lead to the shell with the career's screens behind it; and the time the launcher chose stands for the time select
+        // the game did not show, which takes Watch replay off over Two Minutes (FrontScreens::update case 0x33)
+        cmenu_disable(menu, str(kMainMenu));
+        if (host_options().split_time > 0x1c3e) {
+            cmenu_entry_off(menu, str(kWatchReplay));
+        }
+    }
 
     menu = make(front::kMenuReplayFull, 0x14f);
     add(menu, kPlayReplay);

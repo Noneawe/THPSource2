@@ -2312,12 +2312,106 @@ void test_update_release() {
 
 }  // namespace
 
+// The Split Screen (docs/LAUNCHER.md "Split Screen"): its settings round-trip, the defaults (Free Skate, top / bottom, Two Minutes, HORSE, player two on Controller 2
+// with the right-hand keys), the environment of a Split Screen launch and of every other launch (all three variables empty), the device clash and the key set's text
+void test_split_screen() {
+    const auto env_of = [](const Settings& s, const char* name) {
+        for (const auto& [key, text] : launch_environment(s, "")) {
+            if (key == name) {
+                return text;
+            }
+        }
+        return std::string("<absent>");
+    };
+    const Settings d = default_settings();
+    CHECK(d.split_mode == 0 && d.split_layout == 1 && d.split_time == 1 && d.split_word == "HORSE" && d.player_one_device == 0 && d.player_two_device == 0);
+    CHECK(d.split_players[0].skater == 0 && d.split_players[1].skater == 1 && d.split_players[0].handicap == 0);
+    CHECK(kSplitModeValues[0] == 4 && kSplitModeValues[1] == 5 && kSplitModeValues[2] == 8 && kSplitModeValues[3] == 9 && kSplitModeValues[kSplitHorse] == 7);
+    CHECK(!split_mode_timed(0) && split_mode_timed(1) && split_mode_timed(2) && split_mode_timed(3) && !split_mode_timed(kSplitHorse));
+    // every launch that is not a Split Screen sets the three empty, so nothing leaks into the next run
+    for (const char* name : {"OT_SPLIT_SCREEN", "OT_P1_INPUT", "OT_P2_INPUT"}) {
+        CHECK(env_of(d, name).empty());
+        Settings quick = d;
+        quick.quick_start = true;
+        CHECK(env_of(quick, name).empty());
+    }
+    // a Split Screen launch: Free Skate by default, top / bottom, the level and player one through the quick start's variables, no Quick Start mode, stats or weather
+    Settings s = d;
+    s.split_start = true;
+    s.split_level = 6;
+    s.split_players[0] = SplitPlayer{3, 1, "", 2};
+    s.split_players[1] = SplitPlayer{5, 0, "", -5};
+    s.quick_mode = 1;   // a Quick Start's own choices do not reach it
+    s.time_of_day = 2;
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=4,layout=stack,p2=5:0,hcap=2:-5");
+    CHECK(env_of(s, "OT_QUICK_START") == "6,3" && env_of(s, "OT_QUICK_LOOK") == "1" && env_of(s, "OT_QUICK_MODE").empty() && env_of(s, "OT_MAX_STATS").empty());
+    CHECK(env_of(s, "OT_ATMOSPHERE").empty());
+    CHECK(env_of(s, "OT_P1_INPUT") == "keyboard+pad1" && env_of(s, "OT_P2_INPUT") == "pad2");
+    // the rules: a time for Trick Attack, Graffiti and Tag; the word for Horse; side by side; player two's trick set
+    s.split_mode = 2;
+    s.split_time = 3;
+    s.split_layout = 0;
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=8,layout=side,p2=5:0,hcap=2:-5,time=10");
+    s.split_mode = kSplitHorse;
+    s.split_word = "Skate";
+    s.split_tricks = std::string(106, 'f');
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=7,layout=side,p2=5:0,hcap=2:-5,word=SKATE,tricks=" + std::string(106, 'f'));
+    // the devices: player one on the keyboard only, player two on the second key set
+    s.player_one_device = 1;
+    s.player_two_device = kPlayerTwoKeyboard;
+    CHECK(env_of(s, "OT_P1_INPUT") == "keyboard");
+    CHECK(env_of(s, "OT_P2_INPUT") == "keys:50,48,4b,4d,47,4f,49,51,4a,4e,c8,d0,cb,cd");
+    CHECK(split_device_clash(s).empty());
+    s.player_one_device = 3;   // Controller 2
+    s.player_two_device = 0;   // Controller 2
+    CHECK(!split_device_clash(s).empty());
+    s.player_two_device = 1;
+    CHECK(split_device_clash(s).empty() && env_of(s, "OT_P1_INPUT") == "pad2" && env_of(s, "OT_P2_INPUT") == "pad1");
+    s.player_one_device = 0;   // Keyboard and Controller 1
+    CHECK(!split_device_clash(s).empty());
+    // the key set's text and its reverse; a broken text keeps the fallback
+    KeySet keys = default_player_two_keys();
+    keys[0] = {0x39, 0x1c, 0};
+    CHECK(key_set_from_text(key_set_text(keys), KeySet{}) == keys);
+    CHECK(key_set_text(keys).rfind("39+1c,48,", 0) == 0);
+    CHECK(key_set_from_text("50,48", keys) == keys && key_set_from_text("zz,48,4b,4d,47,4f,49,51,4a,4e,c8,d0,cb,cd", keys) == keys);
+    CHECK(normalize_horse_word("sk8") == "HORSE" && normalize_horse_word("pig") == "PIG" && normalize_horse_word("") == "HORSE" && normalize_horse_word("abcdefghijk") == "HORSE");
+    // round trip through the file
+    Settings r = d;
+    r.split_mode = 3;
+    r.split_level = 9;
+    r.split_shuffle_level = true;
+    r.split_layout = 0;
+    r.split_time = 2;
+    r.split_word = "PIG";
+    r.split_players[0] = SplitPlayer{2, 1, "Mine", -3};
+    r.split_players[1] = SplitPlayer{19, 3, "", 4};
+    r.player_one_device = 2;
+    r.player_two_device = 2;
+    r.player_two_keys = keys;
+    r.split_start = true;   // never stored
+    IniFile ini;
+    write_settings(ini, r);
+    const Settings back = read_settings(ini);
+    CHECK(back.split_mode == 3 && back.split_level == 9 && back.split_shuffle_level && back.split_layout == 0 && back.split_time == 2 && back.split_word == "PIG");
+    CHECK(back.split_players[0].skater == 2 && back.split_players[0].look == 1 && back.split_players[0].trick_set == "Mine" && back.split_players[0].handicap == -3);
+    CHECK(back.split_players[1].skater == 19 && back.split_players[1].look == 3 && back.split_players[1].handicap == 4);
+    CHECK(back.player_one_device == 2 && back.player_two_device == 2 && back.player_two_keys == keys && !back.split_start);
+    // out of range values fall back: a custom skater, a handicap past 5, a mode past the list
+    ini.set_int("SplitScreen", "P2Skater", 14);
+    ini.set_int("SplitScreen", "P1Handicap", 9);
+    ini.set_int("SplitScreen", "Mode", 7);
+    const Settings clamped = read_settings(ini);
+    CHECK(clamped.split_players[1].skater == 1 && clamped.split_players[0].handicap == 5 && clamped.split_mode == 4);
+}
+
 int main(int argc, char** argv) {
     const fs::path scratch = fs::temp_directory_path() / ("thpsource2_core_test_" + std::to_string(std::rand()));
     fs::remove_all(scratch);
     fs::create_directories(scratch);
     test_ini();
     test_settings();
+    test_split_screen();
     test_update_check();
     test_update_release();
     test_sha256();

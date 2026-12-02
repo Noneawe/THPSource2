@@ -111,6 +111,7 @@ add_library(opentony_standalone SHARED
     standalone_scores.cpp                   # the score file (docs/LAUNCHER.md, "Scores"): every finished run appended to OT_SCORES_FILE
     standalone_stats.cpp                    # the stats file (docs/LAUNCHER.md, "Stats"): every visit to a level appended to OT_STATS_FILE
     standalone_challenge.cpp                # the quick start's Goals Speed Run and Competition Session (docs/LAUNCHER.md, "Quick start")
+    standalone_split.cpp                    # the launcher's Split Screen (docs/LAUNCHER.md, "Split Screen"): two players' launch and devices
     standalone_freelook.cpp                # the free look's switches (runtime/free_look.hpp)
     standalone_audio.cpp
     standalone_ambience.cpp                 # W7 of the weather plan: the weather's sound (runtime/weather_sound.*) on the HAL

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -27,6 +28,16 @@ struct HostOptions {
     // menu, once confirmed, sets quit_to_launcher, and the host ends the program at its next poll (the launcher comes back, as with the Quit hotkey).
     bool quick_play = false;
     bool quit_to_launcher = false;
+    // The launcher's Split Screen (OT_SPLIT_SCREEN; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The game's split screen is
+    // switched off by CoreKit::display, which writes layout 0 to the viewport word every frame; with split_screen it keeps the word LaunchGame set (never one it did not:
+    // Horse's one view has a single skater, and a second view of a null player faults). LaunchGame sets split_layout (1 side by side, 2 top / bottom) where retail sets 1.
+    // The rules the game asks for in the level are answered before it: split_time (ticks, 0: the game asks) goes to 0x005685fc with the time select's flag 0x00568618 set,
+    // and split_word (Horse, 1..10 letters, empty: the game asks) to the word entry's words with 0x0056a8c0 set. The results screen of Trick Attack, Graffiti and Tag goes
+    // to the end-of-run menu (Retry plays again, Quit goes back to the launcher) instead of the shell, and the end menu's Main Menu is greyed.
+    bool split_screen = false;
+    int split_layout = 1;
+    std::uint32_t split_time = 0;
+    std::string split_word;
     // The goals screen (the career's level checklist, GoalScreens::goals_run) is up and waiting for the player. A Goals Speed Run waits there for Play instead of passing
     // the screen by itself (standalone_options.cpp); its clock starts once the screen is gone. In a quick start the screen's Back goes to the launcher, not to the shell.
     bool goals_screen_up = false;

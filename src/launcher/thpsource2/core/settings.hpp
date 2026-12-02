@@ -60,6 +60,37 @@ inline constexpr int kHudMarginMax = 10;
 // with the square root of the height (1440 lines 87%, 2160 lines 70%), no smaller than 70%.
 int auto_hud_size(int picture_height);
 
+// Split Screen (the home page's Together section opens its page; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The page's
+// choices are [SplitScreen] in THPSource2.ini; player two's device and second key set are [Player2] (Controls > Player 2), player one's device [Gamepad] Player1Device.
+constexpr std::size_t kSplitModeCount = 5;
+extern const std::array<const char*, kSplitModeCount> kSplitModeNames;   // Free Skate, Trick Attack, Graffiti, Tag, Horse: the page's order
+extern const std::array<int, kSplitModeCount> kSplitModeValues;          // the game's numbers for them (the shell's front mode): 4, 5, 8, 9, 7
+constexpr int kSplitHorse = 4;                                           // Horse: turns on one full screen, its own word
+bool split_mode_timed(int mode);                                         // the game asks for a time limit: Trick Attack, Graffiti, Tag
+extern const std::array<const char*, 4> kSplitTimeNames;                 // the game's time select: One Minute, Two Minutes, Five Minutes, Ten Minutes
+extern const std::array<int, 4> kSplitTimeMinutes;
+extern const std::array<const char*, 2> kSplitLayoutNames;               // Side by side, Top / bottom
+extern const std::array<const char*, 4> kPlayerOneDevices;               // Keyboard and Controller 1 (retail's), Keyboard, Controller 1, Controller 2
+extern const std::array<const char*, 3> kPlayerTwoDevices;               // Controller 2, Controller 1, Keyboard (second key set)
+constexpr int kPlayerTwoKeyboard = 2;
+// The controller (0 the first, 1 the second, -1 none) a player's device row gives them
+int player_one_pad(int device);
+int player_two_pad(int device);
+// Player two's second key set: up to three DirectInput key codes for each action of bindings.hpp's kActions (0 = none). The default is the right-hand half of the game's own
+// keys (the arrows, the keypad's tricks), so player one keeps the left half (W A S D, Space, C, V, B, P, O)
+using KeySet = std::array<std::array<std::uint8_t, 3>, 14>;
+KeySet default_player_two_keys();
+std::string key_set_text(const KeySet& keys);               // "50,48,...,cd": each action's codes in hex joined by '+', actions separated by ','
+KeySet key_set_from_text(std::string_view text, const KeySet& fallback);   // the reverse; a text that is not 14 fields gives the fallback
+// Horse's word as the game takes it: 1 to 10 letters A to Z, upper-cased; anything else is HORSE
+std::string normalize_horse_word(std::string_view text);
+struct SplitPlayer {
+    int skater = 0;
+    int look = 0;
+    std::string trick_set;    // a set of Config\TrickSets.ini, empty: the skater's own tricks
+    int handicap = 0;         // -5..5, added to every stat
+};
+
 struct Settings {
     // [Window] (PARTYMOD). ResolutionX/Y 0 = automatic: the largest whole multiple of 640 x 480 for a window, the desktop's size for fullscreen.
     int resolution_x = 0;
@@ -140,6 +171,20 @@ struct Settings {
     bool crickets = true;          // W7: crickets on a clear night in an open level
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set
+    // [SplitScreen]: the Split Screen page. split_start is never stored: its Start sets it for one launch (with split_tricks, player two's set as the game takes it)
+    int split_mode = 0;            // kSplitModeNames
+    int split_level = 0;
+    bool split_shuffle_level = false;
+    int split_layout = 1;          // 0 side by side, 1 top / bottom (the default: it fills a wide screen)
+    int split_time = 1;            // kSplitTimeNames: Two Minutes, the game's own first choice
+    std::string split_word = "HORSE";
+    std::array<SplitPlayer, 2> split_players = {SplitPlayer{0, 0, "", 0}, SplitPlayer{1, 0, "", 0}};
+    bool split_start = false;
+    std::string split_tricks;
+    // the devices of a Split Screen ([Gamepad] Player1Device; [Player2] Device, Keys)
+    int player_one_device = 0;     // kPlayerOneDevices
+    int player_two_device = 0;     // kPlayerTwoDevices
+    KeySet player_two_keys = default_player_two_keys();
     bool speed_run_cash = false;   // the Goals Speed Run ends at all ten goals, the 100% one (every cash icon) too; off: at the other nine
     bool show_fps = false;
     bool hide_hud = false;         // the in-level HUD is not drawn (screenshots and video)
@@ -241,6 +286,8 @@ bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters 
 // competitions, not Chopper Drop and Skatepark Heaven, which have none, nor Downhill Jam, Skate Park and Warehouse, whose rows are Hangar's copied and whose
 // items the game never shows). The game's DLL has the same list (standalone_challenge.cpp speed_run_level).
 bool speed_run_level(int level);
+// Why a Split Screen cannot start with these devices ("" when it can): one controller given to both players
+std::string split_device_clash(const Settings& settings);
 int skater_style_count(int skater);     // styles the row has in retail's table (THawk2.exe): 2 (A, B), Tony 3 (C opens with "All skaters available"), Spider-Man 4
 extern const std::array<const char*, 20> kSkaterNames;   // the game's skater rows, as the skater select lists them
 

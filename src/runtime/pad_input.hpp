@@ -34,8 +34,8 @@ constexpr std::uint32_t kPadTypes = 0x0054ace4;           // the PC layer's sour
 constexpr std::uint32_t kPadRegisters = 0x0056afb9;       // +0x20 per pad: the type byte at +0, the four stick samples at +4..+7
 constexpr std::uint32_t kPadRegisterStride = 0x20;
 constexpr std::uint32_t kMotorLimit = 0x0056a89c;         // non-zero: no rumble at all
-constexpr std::uint32_t kPlayerCount = 0x0056a88c;        // non-zero in the two-player games
-constexpr std::uint32_t kGameMode = 0x00533f3c;           // 1: the head-to-head mode
+constexpr std::uint32_t kMirrorCheat = 0x0056a88c;        // the Mirror cheat (cheat 0x10) is on: restore / remap swap the left and right records (split screen SS1)
+constexpr std::uint32_t kNumberOfPlayers = 0x00533f3c;    // GNumberOfPlayers: the swap runs only with one player
 constexpr std::uint32_t kModeSelector = 0x00533f38;       // 7: pad 0 drives both ports
 constexpr std::uint32_t kDemoTimer = 0x00466b60;          // ResetMainDemoTimer
 

@@ -2,6 +2,7 @@
 #include "standalone_options.hpp"
 #include "standalone_scores.hpp"
 #include "standalone_stats.hpp"
+#include "standalone_split.hpp"
 
 #include "kit_bridge.hpp"
 
@@ -237,6 +238,9 @@ void read_options() {
         }
     }
     runtime::host_options().quick_play = o.quick_level >= 0;
+    if (o.quick_level >= 0) {
+        (void)split_options();   // OT_SPLIT_SCREEN: the launcher's Split Screen, a two-player quick play (standalone_split.cpp); sets host_options() itself
+    }
     o.max_stats = flag("OT_MAX_STATS");
     if (const char* tricks = std::getenv("OT_QUICK_TRICKS"); tricks != nullptr && o.quick_level >= 0) {
         o.has_quick_tricks = parse_trick_block(tricks, o.quick_tricks);
@@ -668,9 +672,14 @@ void options_each_poll() {
         }
     }
     challenge_each_poll();   // the speed run's clock, the competition's heats (standalone_challenge.cpp): nothing in the other modes
-    if (o.quick_level >= 0 && !player_starts_run() && (g_quick.summary_active || !g_quick.summary_armed)) {
-        retail<std::uint8_t>(kKeyboardState + kSummaryScanCode) = 0;   // DirectInput's real state replaces the pulsed key at every poll
+    if (o.quick_level >= 0 && !player_starts_run() && g_quick.summary_active) {
+        // while the rules screen's PLAY is pulsed, the pulse is the key's only state (DirectInput's real state would replace it at every poll). Not after it: that cleared the
+        // player's own Enter (and Q) at every poll for the rest of the run, so "PRESS ENTER TO CONTINUE" and the menus never saw the keyboard's Enter
+        retail<std::uint8_t>(kKeyboardState + kSummaryScanCode) = 0;
         retail<std::uint8_t>(kKeyboardState + kConfirmScanCode) = 0;
+        if (retail<std::uint32_t>(kControlMode) == 0) {
+            g_quick.summary_active = false;   // the level has the controls: the pulse is over (its count only runs in the menus' control mode, so it never reached 20)
+        }
     }
     if (o.fog_scale > 0.0f) {
         retail<float>(kVideoFogYonScale) = o.fog_scale;   // the Options menu's fog slider and its file stop at 500 %
@@ -733,14 +742,18 @@ bool options_before_call(std::uint32_t address, std::vector<std::uint32_t>& args
     }
     if (q.level_select == 1 && address == kLevelSelectScreen && args.size() >= 2) {
         retail<std::uint32_t>(kFrontMode) = quick_front_mode();
-        retail<std::uint8_t>(kFrontTwoPlayers) = 0;
+        retail<std::uint8_t>(kFrontTwoPlayers) = split_options().active ? split_two_player_byte() : 0;
         if (o.max_stats) {
             write_max_stats();
         }
         shuffle_first_song();
         options_choose_skater(o.quick_skater, o.quick_look);
-        if (o.has_quick_tricks) {
+        if (o.has_quick_tricks && !split_options().active) {
             write_quick_tricks(o.quick_tricks);   // after the choice, so nothing the select does can set the record's tricks again
+        }
+        if (split_options().active) {   // the Split Screen: player two's slot, the mode, the handicaps, each player's tricks to their own skater (standalone_split.cpp)
+            split_level_select([](std::uint32_t character, std::uint32_t player) { call_native_or_seam(kSelectCharacter, {character, player}); },
+                               o.has_quick_tricks ? o.quick_tricks : nullptr);
         }
         challenge_prepare_level();
         *arena::host<volatile std::uint32_t>(live(args[1])) = static_cast<std::uint32_t>(o.quick_level);
@@ -767,11 +780,14 @@ void options_after_call(std::uint32_t address,const std::vector<std::uint32_t>& 
         // answer 0x26 goes straight to the level select, which takes the mode from here (retail's free skate sets it on the way); setting it only at the level select
         // came after the screen had read it, so every quick start was a single session
         retail<std::uint32_t>(kFrontMode) = quick_front_mode();
-        retail<std::uint8_t>(kFrontTwoPlayers) = 0;
+        retail<std::uint8_t>(kFrontTwoPlayers) = split_options().active ? split_two_player_byte() : 0;
     }
 }
 
 std::uint32_t quick_front_mode() {
+    if (split_options().active) {
+        return split_options().mode;   // the Split Screen's two-player mode: 4 Free Skate, 5 Trick Attack, 7 Horse, 8 Graffiti, 9 Tag
+    }
     switch (game_options().quick_mode) {
     case QuickMode::Single: return kModeSingleSession;
     case QuickMode::SpeedRun:
@@ -784,23 +800,26 @@ std::uint32_t quick_front_mode() {
 // game's units of about four frames (PARTYMOD's PCINPUT_ActuatorOn, src/input.c: duration * 66 ms).
 void options_rumble(std::uint32_t port, std::uint32_t duration, std::uint32_t motor, std::uint32_t strength) {
     const OtHalInputBackend* input = platform_input();
-    if (input == nullptr || input->rumble == nullptr || (port & 0xff) != 0) {
+    const int pad = split_rumble_pad(port);   // port 0 to the first pad; a Split Screen's to the controller of the port's player (standalone_split.cpp)
+    if (input == nullptr || input->rumble == nullptr || pad < 0) {
         return;
     }
     const std::uint32_t milliseconds = (std::min)((duration & 0xffff) * 66u, 2000u);
     if ((motor & 0xff) == 0) {
-        input->rumble(0, 0, 0x7fff, milliseconds);
+        input->rumble(static_cast<std::uint32_t>(pad), 0, 0x7fff, milliseconds);
     } else {
         const std::uint32_t level = (std::min)(strength & 0xffffu, 255u);
         const auto low = static_cast<std::uint16_t>(0x3000u + level * (0xffffu - 0x3000u) / 255u);
-        input->rumble(0, low, static_cast<std::uint16_t>(low / 2), milliseconds);
+        input->rumble(static_cast<std::uint32_t>(pad), low, static_cast<std::uint16_t>(low / 2), milliseconds);
     }
 }
 
 void options_rumble_stop() {
     const OtHalInputBackend* input = platform_input();
     if (input != nullptr && input->rumble != nullptr) {
-        input->rumble(0, 0, 0, 0);
+        for (std::uint32_t pad = 0; pad < (split_options().active ? OT_HAL_MAX_GAMEPADS : 1u); ++pad) {
+            input->rumble(pad, 0, 0, 0);
+        }
     }
 }
 
