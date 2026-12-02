@@ -87,6 +87,7 @@ void SDLCALL feed_voice(void *userdata, SDL_AudioStream *stream, int additional,
         uint32_t frames = static_cast<uint32_t>((remaining + 7) / 8);
         frames = frames < kChunkFrames ? frames : kChunkFrames;
         uint32_t rendered = 0;
+        bool end_of_sound = false;
         {
             Held held;
             Voice &voice = g_voices[slot];
@@ -102,17 +103,21 @@ void SDLCALL feed_voice(void *userdata, SDL_AudioStream *stream, int additional,
                 voice.left, voice.right, buffer, frames);
             if (rendered < frames && !voice.loop) {
                 voice.finished = 1; // a one-shot reached its end
+                end_of_sound = true;
             }
             g_stats.frames_rendered += rendered;
         }
-        if (rendered == 0) {
-            return;
+        if (rendered != 0) {
+            OT_SDL(SDL_PutAudioStreamData)(stream, buffer, static_cast<int>(rendered * 8u));
         }
-        OT_SDL(SDL_PutAudioStreamData)(stream, buffer, static_cast<int>(rendered * 8u));
-        remaining -= static_cast<int>(rendered * 8u);
+        if (end_of_sound) {
+            // no more input will come: the stream's resampler gives out the samples it still holds
+            OT_SDL(SDL_FlushAudioStream)(stream);
+        }
         if (rendered < frames) {
             return;
         }
+        remaining -= static_cast<int>(rendered * 8u);
     }
 }
 
@@ -420,9 +425,20 @@ int OT_HAL_CALL audio_voice_playing(OtHalHandle handle) {
     if (g_lock == 0) {
         return 0;
     }
-    Held held;
-    const Voice *voice = voice_of(handle);
-    return voice != 0 && !voice->finished;
+    SDL_AudioStream *stream;
+    {
+        Held held;
+        const Voice *voice = voice_of(handle);
+        if (voice == 0) {
+            return 0;
+        }
+        if (!voice->finished) {
+            return 1;
+        }
+        stream = voice->stream;
+    }
+    // a one-shot's last samples are queued before the device has played them: it plays until the stream is empty (a stop here would cut its end off)
+    return OT_SDL(SDL_GetAudioStreamQueued)(stream) > 0;
 }
 
 uint32_t OT_HAL_CALL audio_voice_position(OtHalHandle handle) {
