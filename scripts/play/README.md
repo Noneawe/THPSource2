@@ -102,6 +102,13 @@ they are tracked now.
 | `w10/paint.py PREFIX [STOP]` | W10: each level's world colour in those frames (lower 45 %, the skater's columns out) and the paint gain toward the open levels' mean (`LevelInfo.paint`); with a stop, how alike that hour looks |
 | `daynight/pass.sh LEVEL PREFIX` | Day to Night: a 30-second day headless (free skate, 30 fps: frame 900 is night), frames 120, 900 and 1800 over the fixed hours 7, 15 and 23.5 -> `build/w2/<PREFIX>_sheet.png` (about 2 minutes) |
 
+## Split screen SS1: the two-player probe (plan `Splitscreen.md`)
+
+| Script | Does |
+|---|---|
+| `ss1/ss1_probe.hpp` + `ss1/probe.patch` | the probe, **not in the tree**: copy the header to `src/hooks/kits/`, `git apply scripts/play/ss1/probe.patch` (the layout reset at `0x00468520`, the quick start's level select, port 1 after the bindings), `ninja -C build/hooks/kits opentony_standalone` (and `kits64`). `OT_SS1=LAYOUT[,P2SKATER]` makes the quick start a two-player game whose draw keeps that layout (use 0 for Horse: it has one skater), `OT_SS1_MODE=5\|7\|8\|9`, `OT_SS1_TWOP=0` (modes 5, 8, 9: the two-player byte diverts to the network form), `OT_SS1_P2=POLL:MASK:HOLD,...` (port 1's mask in hex), `OT_SS1_TRACE=A:B` (both skaters and `Rnd` every poll); `ss1:` lines whenever a game word changes. `git checkout` the four files and delete the header after |
+| `ss1/shot.py TAG LEVEL POLLS FRAMES [poll:key:hold ...] [VAR=..]` | a two-player quick start headless (32-bit, SDL GL under Wine + Xvfb) with the probe built in: `build/ss1/TAG/frame_NNNNN.png` and `output.txt`. `perf/run.py TAG 0 3000 - OT_SS1=1,1` times a split level (64-bit build with the probe) |
+
 ## Stats S1: the memory probe (plan `stats.md`)
 
 | Script | Does |
