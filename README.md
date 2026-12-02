@@ -155,6 +155,9 @@ After merging upstream's `main`, build `src/linux` before pushing: upstream adds
 - **[OpenTony](https://github.com/tritao/OpenTony)** by João Matos (tritao). THPSource2 is based on it and continues its work.
 - **PARTYMOD for THPS2** by PARTYMANX: the launcher's settings come from it.
 - **thps2-tools** by JayFoxRox, the **THPS2 Cumulative Patch** and **thps2-demo-decomp**: research and cross-checks.
+- **[@sxdot](https://github.com/sxdot)** ([sxdot/THPSource2](https://github.com/sxdot/THPSource2), another Linux port): the SDL audio fix that lets a sound
+  effect play to its end instead of being cut off when its voice is retired (`src/hal/sdl/sdl_audio.cpp`, from sxdot's commit
+  [058e512](https://github.com/sxdot/THPSource2/commit/058e512)).
 - **SDL3**, **Dear ImGui**, **FFmpeg**, **zlib** and **llvm-mingw**.
 
 The full credits are in [docs/DEVELOPING.md](docs/DEVELOPING.md#credits-in-full), and the licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
