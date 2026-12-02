@@ -122,3 +122,11 @@ they are tracked now.
 |---|---|
 | `s4/probe_times.py PROBE_LOG` | the air, grind, manual, wall and lip times (and the longest of each) of the first level loop in an S1 probe log (`build/m12/replay/s1single/output.txt`), by S4's rules from the probe's change lines: compare with the collector's `visit` line for the same replay |
 | `s5/probe_tricks.py PROBE_LOG [STATS_TSV]` | the landed lines of the first level loop in an S1 probe log by S5's rules (tricks by name, switch, gaps, lines, landings, longest line, best combo and its text); with a stats file, its first visit beside it and the differences named |
+
+## Stats S7 to S10: the Stats page's screenshots (plan `stats.md`)
+
+| Script | Does |
+|---|---|
+| `s7/shot.sh TSV\|none PAGE OUT.png [W,H]` | the 64-bit launcher (`build/hooks/kits64/THPSource2.exe`: `cmake --build build/hooks/kits64 --target THPSource2`) draws `--page PAGE` (`stats`, `stats-levels`, ...) against that stats file under Wine and Xvfb, in a scratch install `build/s7/inst` whose `Data/Game` links to the test install's |
+| `s7/makeup.py OUT one\|many` | a made-up `stats.tsv`: one visit, or 60 visits over six levels and four skaters (an Air Junkie, a Nemesis on Marseille) |
+| `s7/bmp2png.py IN.bmp OUT.png` | a `--screenshot` BMP as a PNG (no PIL in the venv) |

@@ -569,9 +569,9 @@ The launcher writes only what the game's reader accepts. That reader is `PadInpu
 
 - `ctest --test-dir build/native -R launcher_core` runs the core test (the trick catalog's checks with `build/assets/all-pkr/files/data/TRICKS.BIN`, or `OPENTONY_TRICKS_BIN`). Set `OPENTONY_THAWK2_EXE=<THawk2.exe>` and
   `OPENTONY_DISC_IMAGE=game/THPS2.img` to add the checks on the real exe and disc.
-- `THPSource2.exe [--size W,H] [--hover X,Y] --page home|settings|display|graphics|audio|controls|gameplay|advanced|quickstart|speedrun|banner|session|lastrun|scores|combos|stats|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
+- `THPSource2.exe [--size W,H] [--hover X,Y] --page home|settings|display|graphics|audio|controls|gameplay|advanced|quickstart|speedrun|banner|session|lastrun|scores|combos|stats|stats-levels|...|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
   picture and quits (`home` and `quickstart` the home page; `settings` the settings on Display; `banner` the High Scores button's new-best dot; `lastrun` the home page's Last run card with the file's last run taken as the session's; `console` the home page in Console mode's sizes in the window as it is (never full
-  screen, not remembered) and `consolepad` as a controller (Xbox) was used last, both with `:<page>` for another page (`consolepad:settings`); `gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `combos` the High Scores page on its Combos board; `stats` the Stats page).
+  screen, not remembered) and `consolepad` as a controller (Xbox) was used last, both with `:<page>` for another page (`consolepad:settings`); `gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `combos` the High Scores page on its Combos board; `stats` the Stats page; `stats-overview`, `stats-levels`, `stats-skaters`, `stats-tricks`, `stats-records`, `stats-history` its sub-pages).
 - `THPSource2.exe --play` starts the game at once with the saved settings. It also works as a desktop shortcut that skips the
   launcher's page.
 
@@ -616,6 +616,17 @@ file has any; a missing or empty file says "No stats yet: go skate."; **four big
 (the visits of the newest `session` value: time, visits, tricks, bails, the levels played, and a "New record" line for each record whose best of all visits is one of its own); **Lifetime**, a two-column table of
 every total in the order of the plan (time, visits, sessions, days played, then the counters it knows (motion, tricks and bails, trick lines and the share that ended in a bail, landings, switch, gaps and different gaps found, cash), then any other counter by its key, so a later milestone's counter shows with no launcher change). The words and formats are pure functions in `stats.hpp` (`duration_text` "12 h 34 min", `distance_text` at 291 units a metre, `speed_text` (km/h), `moment_text` ("3.4 s", a record's time), `counter_text` (a key's number as words: `_ms` milliseconds), `key_label`, `lifetime_rows`, `last_session`), tested
 in `test_stats`. `THPSource2.exe --page stats --screenshot x.bmp` draws it.
+
+**Sub-pages and the Overview** (S7). A row at the top, made with `segmented()` as the High Scores boards are: **Overview, Levels, Skaters, Tricks, Records, History** (remembered while the launcher runs;
+`--page stats-overview`, `stats-levels`, `stats-skaters`, `stats-tricks`, `stats-records`, `stats-history`; `stats` is the Overview), the Metric / Imperial switch at the row's right. Levels to History say
+"Coming soon" until S8 to S10 fill them. The Overview, from the top: the four big numbers; the **archetype** and the **style mix**, one stacked bar of the time skated (air, grind, manual, wall, lip, and ground = the
+seconds minus the rest, over the visits that have the `_ms` counters; each part's share and time in a legend, the part under the pointer in a tooltip); **four cards**: Home Turf (the level with the most time),
+Nemesis (most bails a minute among the levels with 10 minutes or more), Signature Trick (most landed) and Main Skater (most time, its share as "Loyalty"), each saying what it needs when there is no honest answer
+yet; the **Last session** card; **"Did you know?"**, a fun fact, a different one each time the page opens (a click shows the next); and **Lifetime**, the full table, folded away. The rules are pure functions in
+`stats.hpp`, tested in `test_stats`: `style_mix`, `archetype` (a style leads when its share is at least 1.5 times its typical one, air 25 %, grind 7 %, manual 4 %, wall 1.5 %, and 1.25 times ahead of the next
+style's lean: Air Junkie, Rail Rat, Manual Merchant, Wall Crawler, else All-Rounder; five minutes of motion first), `home_turf`, `nemesis`, `signature_trick`, `main_skater` (ties to the level or skater played
+first), `fun_facts` (only the facts whose numbers exist: the Hangar end to end at about 86 m, running-track laps, air time in songs or feature films, a bail every N seconds, a trick every N seconds, the grinds end to
+end against a bus, a pool, a football pitch, the Eiffel Tower or the Golden Gate Bridge, the share of Perfect landings and of tricks done switch, different gaps found). `scripts/play/s7/shot.sh` takes the pictures.
 
 ## Diagnostics
 

@@ -728,4 +728,309 @@ inline SessionSummary last_session(const std::vector<Visit>& visits) {
     return out;
 }
 
+// ------------------------------------------------------------ the Overview sub-page (S7)
+
+// What the skating time went on: the `_ms` counters, and ground = the seconds minus the rest. Only visits that have the motion counters (S4 on) count, so a file
+// written before S4 shows no mix.
+enum class Style { air, grind, manual, wall, lip, ground };
+inline constexpr int kStyleCount = 6;
+inline constexpr const char* kStyleKeys[kStyleCount] = {"air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms", ""};
+inline constexpr const char* kStyleNames[kStyleCount] = {"Air", "Grind", "Manual", "Wall", "Lip", "Ground"};
+
+struct StyleMix {
+    std::int64_t total = 0;                    // the seconds skated of the visits with motion counters, in ms
+    std::int64_t millis[kStyleCount] = {};     // by Style
+    bool any() const { return total > 0; }
+    // a share in tenths of a percent (0..1000)
+    std::int64_t permille(Style s) const { return total > 0 ? (millis[static_cast<int>(s)] * 1000 + total / 2) / total : 0; }
+};
+
+inline StyleMix style_mix(const std::vector<Visit>& visits) {
+    StyleMix mix;
+    for (const Visit& v : visits) {
+        bool motion = false;
+        for (int k = 0; k < kStyleCount - 1; ++k) {
+            motion = motion || v.counters.count(kStyleKeys[k]) != 0;
+        }
+        if (!motion) {
+            continue;
+        }
+        mix.total += v.millis;
+        std::int64_t rest = 0;
+        for (int k = 0; k < kStyleCount - 1; ++k) {
+            const std::int64_t ms = std::max<std::int64_t>(v.counter(kStyleKeys[k]), 0);
+            mix.millis[k] += ms;
+            rest += ms;
+        }
+        mix.millis[static_cast<int>(Style::ground)] += std::max<std::int64_t>(v.millis - rest, 0);
+    }
+    // the parts never add to more than the whole (a hand edit, or a visit's rounding)
+    std::int64_t parts = 0;
+    for (const std::int64_t ms : mix.millis) {
+        parts += ms;
+    }
+    mix.total = std::max(mix.total, parts);
+    return mix;
+}
+
+// The archetype: the style the player leans to, measured against a typical share of each (the person's own file of 2026-12-02, 20 minutes of every kind of
+// play: air 26 %, grind 7 %, manual 3.7 %, wall 0.2 %). A style leads when its share is at least 1.5 times its typical one and 1.25 times ahead of the next
+// style's lean; else "All-Rounder". Ground and lip name none (ground is the rest of the time; lip tricks were never reached). Five minutes of motion first.
+inline constexpr std::int64_t kArchetypeMinMillis = 5 * 60 * 1000;
+struct ArchetypeRule {
+    Style style;
+    const char* title;
+    std::int64_t typical_permille;   // tenths of a percent
+};
+inline constexpr ArchetypeRule kArchetypes[] = {
+    {Style::air, "Air Junkie", 250}, {Style::grind, "Rail Rat", 70}, {Style::manual, "Manual Merchant", 40}, {Style::wall, "Wall Crawler", 15}};
+
+struct Archetype {
+    bool known = false;     // false: not enough skating yet (`need` says what)
+    std::string title;      // "Air Junkie", ..., "All-Rounder"
+    std::string why;        // "38 % of your time in the air (typical: 25 %)"
+    std::string need;
+};
+
+inline std::string percent_text(std::int64_t permille) {
+    permille = std::max<std::int64_t>(permille, 0);
+    if (permille < 100 && permille % 10 != 0) {   // below 10 %, a tenth
+        return std::to_string(permille / 10) + "." + std::to_string(permille % 10) + " %";
+    }
+    return std::to_string((permille + 5) / 10) + " %";
+}
+
+inline Archetype archetype(const StyleMix& mix) {
+    Archetype out;
+    if (mix.total < kArchetypeMinMillis) {
+        out.need = "5 minutes of skating (" + duration_text(mix.total) + " so far)";
+        return out;
+    }
+    out.known = true;
+    // the lean of each style: share / typical, compared as fractions (share_a * typical_b against share_b * typical_a)
+    int best = -1, second = -1;
+    const auto leans_more = [&mix](int a, int b) {
+        return mix.permille(kArchetypes[a].style) * kArchetypes[b].typical_permille > mix.permille(kArchetypes[b].style) * kArchetypes[a].typical_permille;
+    };
+    const int n = static_cast<int>(std::size(kArchetypes));
+    for (int k = 0; k < n; ++k) {
+        if (best < 0 || leans_more(k, best)) {
+            second = best;
+            best = k;
+        } else if (second < 0 || leans_more(k, second)) {
+            second = k;
+        }
+    }
+    const ArchetypeRule& rule = kArchetypes[best];
+    const std::int64_t share = mix.permille(rule.style);
+    const bool strong = share * 2 >= rule.typical_permille * 3;   // 1.5 x typical
+    // 1.25 x ahead of the next lean: share_b / typ_b * 1.25 <= share_a / typ_a
+    const bool ahead = second < 0 || share * kArchetypes[second].typical_permille * 4 >= mix.permille(kArchetypes[second].style) * rule.typical_permille * 5;
+    static const char* const kWhere[] = {"in the air", "grinding", "in manuals", "on walls"};
+    if (strong && ahead) {
+        out.title = rule.title;
+        out.why = percent_text(share) + " of your time " + kWhere[best] + " (typical: " + percent_text(rule.typical_permille) + ")";
+    } else {
+        out.title = "All-Rounder";
+        out.why = "No style leads: " + percent_text(mix.permille(Style::air)) + " air, " + percent_text(mix.permille(Style::grind)) + " grind, " +
+                  percent_text(mix.permille(Style::manual)) + " manual";
+    }
+    return out;
+}
+
+// One of the Overview's cards: a level, a skater or a trick, the number that chose it, or what it needs
+struct Pick {
+    bool any = false;
+    int id = -1;               // the level or skater number
+    std::string name;
+    std::int64_t millis = 0;   // time on it (levels, skaters)
+    std::int64_t value = 0;    // bails (Nemesis), times landed (Signature Trick), share in permille (Main Skater's Loyalty)
+    std::string need;          // when not `any`: what it needs
+};
+
+// The level with the most time skated; a tie goes to the level visited first
+inline Pick home_turf(const std::vector<Visit>& visits) {
+    std::map<int, std::int64_t> time;
+    std::vector<int> order;
+    std::map<int, std::string> names;
+    for (const Visit& v : visits) {
+        if (time.count(v.level) == 0) {
+            order.push_back(v.level);
+            names[v.level] = v.level_name.empty() ? opentony::scores::level_name(v.level) : v.level_name;
+        }
+        time[v.level] += v.millis;
+    }
+    Pick out;
+    for (const int level : order) {
+        if (time[level] > 0 && (!out.any || time[level] > out.millis)) {
+            out = Pick{true, level, names[level], time[level], 0, {}};
+        }
+    }
+    if (!out.any) {
+        out.need = "a visit to a level";
+    }
+    return out;
+}
+
+// The level with the most bails a minute among those with at least 10 minutes; a tie goes to the level visited first. None when no such level has a bail.
+inline constexpr std::int64_t kNemesisMinMillis = 10 * 60 * 1000;
+inline Pick nemesis(const std::vector<Visit>& visits) {
+    std::map<int, std::pair<std::int64_t, std::int64_t>> sums;   // level -> time, bails
+    std::vector<int> order;
+    std::map<int, std::string> names;
+    for (const Visit& v : visits) {
+        if (sums.count(v.level) == 0) {
+            order.push_back(v.level);
+            names[v.level] = v.level_name.empty() ? opentony::scores::level_name(v.level) : v.level_name;
+        }
+        sums[v.level].first += v.millis;
+        sums[v.level].second += std::max<std::int64_t>(v.counter("bails"), 0);
+    }
+    Pick out;
+    bool long_enough = false;
+    for (const int level : order) {
+        const auto [ms, bails] = sums[level];
+        if (ms < kNemesisMinMillis) {
+            continue;
+        }
+        long_enough = true;
+        // bails / ms > out.value / out.millis
+        if (bails > 0 && (!out.any || bails * out.millis > out.value * ms)) {
+            out = Pick{true, level, names[level], ms, bails, {}};
+        }
+    }
+    if (!out.any) {
+        out.need = long_enough ? "a bail on a level you have skated 10 minutes" : "10 minutes on a level";
+    }
+    return out;
+}
+
+// Bails a minute, to a tenth: "1.4"
+inline std::string per_minute_text(std::int64_t count, std::int64_t millis) {
+    if (millis <= 0) {
+        return "0";
+    }
+    const std::int64_t tenths = (count * 600000 + millis / 2) / millis;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
+}
+
+// The trick landed most (trick_counts' order: ties by name)
+inline Pick signature_trick(const std::vector<Visit>& visits) {
+    const std::vector<TrickCount> counts = trick_counts(visits);
+    Pick out;
+    if (counts.empty() || counts.front().landed <= 0) {
+        out.need = "a landed trick line";
+        return out;
+    }
+    out.any = true;
+    out.name = counts.front().name;
+    out.value = counts.front().landed;
+    return out;
+}
+
+// The skater with the most time; `value` is the share of all the time skated (permille): the Loyalty. A tie goes to the skater played first. Visits whose
+// skater is unknown count in the whole and never win.
+inline Pick main_skater(const std::vector<Visit>& visits) {
+    std::map<int, std::int64_t> time;
+    std::vector<int> order;
+    std::map<int, std::string> names;
+    std::int64_t total = 0;
+    for (const Visit& v : visits) {
+        total += v.millis;
+        if (v.skater < 0) {
+            continue;
+        }
+        if (time.count(v.skater) == 0) {
+            order.push_back(v.skater);
+            names[v.skater] = v.skater_name.empty() ? opentony::scores::skater_name(v.skater) : v.skater_name;
+        }
+        time[v.skater] += v.millis;
+    }
+    Pick out;
+    for (const int skater : order) {
+        if (time[skater] > 0 && (!out.any || time[skater] > out.millis)) {
+            out = Pick{true, skater, names[skater], time[skater], 0, {}};
+        }
+    }
+    if (out.any) {
+        out.value = total > 0 ? (out.millis * 1000 + total / 2) / total : 0;
+    } else {
+        out.need = "a visit to a level";
+    }
+    return out;
+}
+
+// The fun facts: each worked out from the lifetime totals, and only those whose numbers exist. The page shows one, a different one each time it opens.
+// Lengths at 291 units a metre (distance_text's estimate).
+namespace detail {
+inline constexpr std::int64_t kUnitsPerMetre = 291;
+inline constexpr std::int64_t kHangarMetres = 86;        // the Hangar's world box, end to end (the plan's S1, from SKHAN.PSX): about 86 m
+inline constexpr std::int64_t kSongMillis = 210000;      // a pop song: 3 min 30 s
+inline constexpr std::int64_t kFilmMillis = 7200000;     // a feature film: 2 h
+
+inline std::string times_text(std::int64_t n) { return opentony::scores::thousands(n) + (n == 1 ? " time" : " times"); }
+
+// "every 45 s", "every 2 min" (seconds below two minutes)
+inline std::string every_text(std::int64_t millis) {
+    const std::int64_t seconds = (millis + 500) / 1000;
+    return seconds < 120 ? std::to_string(seconds) + " s" : duration_text(millis);
+}
+}  // namespace detail
+
+inline std::vector<std::string> fun_facts(const std::vector<Visit>& visits, Units u = Units::metric) {
+    namespace sc = opentony::scores;
+    const Totals t = lifetime(visits);
+    std::vector<std::string> out;
+    const std::int64_t dist = t.counter("dist");
+    const std::int64_t hangar = dist / (detail::kHangarMetres * detail::kUnitsPerMetre);
+    if (hangar >= 2) {
+        out.push_back("You have skated the Hangar end to end " + detail::times_text(hangar) + ".");
+    }
+    const std::int64_t laps = dist / (400 * detail::kUnitsPerMetre);
+    if (laps >= 1) {
+        out.push_back("You have skated " + distance_text(dist, u) + ": " + sc::thousands(laps) + (laps == 1 ? " lap" : " laps") + " of a running track.");
+    }
+    const std::int64_t air = t.counter("air_ms");
+    if (air >= detail::kFilmMillis) {
+        const std::int64_t films = air / detail::kFilmMillis;
+        out.push_back("Your air time is " + duration_text(air) + ": " + (films == 1 ? std::string("a feature film") : sc::thousands(films) + " feature films") + ".");
+    } else if (air >= detail::kSongMillis) {
+        const std::int64_t songs = air / detail::kSongMillis;
+        out.push_back("Your air time is " + duration_text(air) + ": " + (songs == 1 ? std::string("a whole song") : sc::thousands(songs) + " songs") +
+                      " spent off the ground.");
+    }
+    const std::int64_t bails = t.counter("bails");
+    if (bails > 0 && t.millis > 0) {
+        out.push_back("You bail once every " + detail::every_text(t.millis / bails) + " of skating.");
+    }
+    const std::int64_t tricks = t.counter("tricks");
+    if (tricks > 0 && t.millis > 0) {
+        out.push_back("You land a trick every " + detail::every_text(t.millis / tricks) + ".");
+    }
+    const std::int64_t grind = t.counter("grind_dist");
+    static const std::pair<const char*, std::int64_t> kLengths[] = {   // metres; the longest the grinds pass
+        {"the Golden Gate Bridge", 2737}, {"the Eiffel Tower is tall", 330}, {"a football pitch", 105}, {"an Olympic pool", 50}, {"a city bus", 12}};
+    for (const auto& [what, metres] : kLengths) {
+        if (grind >= metres * detail::kUnitsPerMetre) {
+            out.push_back("Your grinds laid end to end: " + distance_text(grind, u) + ", longer than " + what + " (" +
+                          distance_text(metres * detail::kUnitsPerMetre, u) + ").");
+            break;
+        }
+    }
+    const std::int64_t landed = t.counter("lines_landed");
+    const std::int64_t perfect = t.counter("perfect");
+    if (perfect > 0 && landed > 0) {
+        out.push_back(percent_text(std::min<std::int64_t>((perfect * 1000 + landed / 2) / landed, 1000)) + " of your landings were Perfect.");
+    }
+    const std::int64_t switched = t.counter("switch");
+    if (switched > 0 && tricks > 0) {
+        out.push_back(percent_text((switched * 1000 + tricks / 2) / tricks) + " of your tricks were done switch.");
+    }
+    const std::size_t gaps = gaps_found(visits).size();
+    if (gaps > 0) {
+        out.push_back("You have found " + sc::thousands(static_cast<std::int64_t>(gaps)) + (gaps == 1 ? " gap." : " different gaps."));
+    }
+    return out;
+}
+
 }  // namespace opentony::stats

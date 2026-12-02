@@ -1405,6 +1405,88 @@ void test_stats(const fs::path& scratch) {
         CHECK(!st::last_session({}).any);
     }
 
+    // the Overview (S7): style mix and archetype, the four cards, the fun facts
+    {
+        const auto motion = [&make](std::int64_t id, int level, int skater, std::int64_t millis, std::int64_t air, std::int64_t grind, std::int64_t manual,
+                                    std::int64_t wall, std::int64_t bails = 0) {
+            st::Visit v = make(id, "2026-12-02 10:00:00", "single", level, skater, millis);
+            v.counters = {{"air_ms", air}, {"grind_ms", grind}, {"manual_ms", manual}, {"wall_ms", wall}, {"lip_ms", 0}, {"bails", bails}};
+            return v;
+        };
+        // a file with no _ms keys (before S4): no mix, the archetype needs time; an empty file: nothing anywhere
+        const st::Visit old = make(1, "2026-11-26 10:00:00", "free", 12, 0, 600000);
+        CHECK(!st::style_mix({old}).any() && !st::archetype(st::style_mix({old})).known);
+        CHECK(!st::style_mix({}).any() && !st::archetype(st::style_mix({})).known && st::archetype(st::style_mix({})).need.find("5 minutes") == 0);
+        CHECK(!st::home_turf({}).any && !st::nemesis({}).any && !st::signature_trick({}).any && !st::main_skater({}).any && st::fun_facts({}).empty());
+        CHECK(st::home_turf({}).need == "a visit to a level" && st::nemesis({}).need == "10 minutes on a level" && st::signature_trick({}).need == "a landed trick line");
+        // the mix: ground is the rest; the old visit is left out of the whole
+        const st::StyleMix mix = st::style_mix({old, motion(2, 1, 0, 400000, 100000, 28000, 16000, 4000)});
+        CHECK(mix.total == 400000 && mix.millis[static_cast<int>(st::Style::ground)] == 252000 && mix.permille(st::Style::air) == 250 &&
+              mix.permille(st::Style::grind) == 70);
+        // parts over the whole (a hand edit): the whole grows, ground is 0
+        const st::StyleMix over = st::style_mix({motion(3, 1, 0, 1000, 900, 900, 0, 0)});
+        CHECK(over.total == 1800 && over.millis[static_cast<int>(st::Style::ground)] == 0);
+        // the archetype: under 5 minutes needs time; the typical mix (the person's file) is an All-Rounder; a clear lean names the style
+        CHECK(!st::archetype(st::style_mix({motion(4, 1, 0, 299999, 200000, 0, 0, 0)})).known);
+        CHECK(st::archetype(mix).title == "All-Rounder" && st::archetype(mix).why.find("No style leads: 25 % air") == 0);
+        const st::Archetype air = st::archetype(st::style_mix({motion(5, 1, 0, 600000, 240000, 42000, 24000, 6000)}));   // air 40 %: 1.6 x typical
+        CHECK(air.known && air.title == "Air Junkie" && air.why == "40 % of your time in the air (typical: 25 %)");
+        CHECK(st::archetype(st::style_mix({motion(6, 1, 0, 600000, 150000, 66000, 24000, 6000)})).title == "Rail Rat");          // grind 11 %
+        CHECK(st::archetype(st::style_mix({motion(7, 1, 0, 600000, 150000, 42000, 36000, 6000)})).title == "Manual Merchant");   // manual 6 %
+        CHECK(st::archetype(st::style_mix({motion(8, 1, 0, 600000, 150000, 42000, 24000, 15000)})).title == "Wall Crawler");     // wall 2.5 %
+        // two styles lean alike (grind 1.6 x, manual 1.5 x: under 1.25 x apart): no single one leads
+        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title == "All-Rounder");
+        // a lean at 1.4 x is not enough
+        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title == "All-Rounder");
+        CHECK(st::percent_text(37) == "3.7 %" && st::percent_text(30) == "3 %" && st::percent_text(264) == "26 %" && st::percent_text(1000) == "100 %");
+
+        // Home Turf: most time, a tie to the level visited first
+        const std::vector<st::Visit> tie = {motion(11, 5, 0, 60000, 0, 0, 0, 0), motion(12, 2, 1, 60000, 0, 0, 0, 0)};
+        CHECK(st::home_turf(tie).any && st::home_turf(tie).id == 5 && st::home_turf(tie).millis == 60000);
+        CHECK(st::home_turf({tie[0], tie[1], motion(13, 2, 1, 1, 0, 0, 0, 0)}).id == 2);
+        // Nemesis: only levels with 10 minutes; most bails a minute; ties to the first visited; no bails, no nemesis
+        const std::vector<st::Visit> levels = {motion(20, 1, 0, 9 * 60000, 0, 0, 0, 0, 90),     // 10 a minute, but 9 minutes: left out
+                                               motion(21, 2, 0, 10 * 60000, 0, 0, 0, 0, 10),    // 1 a minute
+                                               motion(22, 3, 0, 20 * 60000, 0, 0, 0, 0, 30)};   // 1.5 a minute
+        CHECK(st::nemesis(levels).any && st::nemesis(levels).id == 3 && st::nemesis(levels).value == 30 && st::per_minute_text(30, 20 * 60000) == "1.5");
+        CHECK(st::nemesis({levels[1], motion(23, 4, 0, 20 * 60000, 0, 0, 0, 0, 20)}).id == 2);   // 1 a minute both: the first
+        CHECK(!st::nemesis({levels[0]}).any && st::nemesis({levels[0]}).need == "10 minutes on a level");
+        CHECK(!st::nemesis({motion(24, 4, 0, 20 * 60000, 0, 0, 0, 0, 0)}).any && st::nemesis({motion(24, 4, 0, 20 * 60000, 0, 0, 0, 0, 0)}).need.find("a bail") == 0);
+        CHECK(st::nemesis({motion(25, 6, 0, 6 * 60000, 0, 0, 0, 0, 1), motion(26, 6, 0, 4 * 60000, 0, 0, 0, 0, 1)}).id == 6);   // two visits make the 10 minutes
+        // Signature Trick: most landed, merged without case, ties by name
+        st::Visit tv = make(30, "2026-12-02 10:00:00", "free", 1, 0, 1000);
+        tv.tricks = {{"kickflip", 3, 0}, {"Ollie", 4, 0}, {"KICKFLIP", 2, 0}};
+        CHECK(st::signature_trick({tv}).any && st::signature_trick({tv}).name == "kickflip" && st::signature_trick({tv}).value == 5);
+        tv.tricks = {{"ollie", 2, 0}, {"Heelflip", 2, 0}};
+        CHECK(st::signature_trick({tv}).name == "Heelflip");
+        // Main Skater: most time, the share of all, unknown skaters count in the whole and never win, ties to the first played
+        const std::vector<st::Visit> skaters = {motion(40, 1, 3, 30000, 0, 0, 0, 0), motion(41, 1, -1, 50000, 0, 0, 0, 0), motion(42, 1, 7, 20000, 0, 0, 0, 0)};
+        CHECK(st::main_skater(skaters).id == 3 && st::main_skater(skaters).value == 300);
+        CHECK(st::main_skater({skaters[0], motion(43, 1, 7, 30000, 0, 0, 0, 0)}).id == 3 && st::main_skater({skaters[0], motion(43, 1, 7, 30000, 0, 0, 0, 0)}).value == 500);
+        CHECK(!st::main_skater({skaters[1]}).any);
+
+        // the fun facts: worked out from the totals, only those whose numbers exist
+        st::Visit big = make(50, "2026-12-02 10:00:00", "free", 1, 0, 600000);
+        big.counters = {{"dist", 300000}, {"air_ms", 420000}, {"bails", 10}, {"tricks", 100}, {"grind_dist", 40000}, {"lines_landed", 20}, {"perfect", 5},
+                        {"switch", 10}};
+        const std::vector<std::string> facts = st::fun_facts({big});
+        const auto has = [&facts](const std::string& text) { return std::find(facts.begin(), facts.end(), text) != facts.end(); };
+        CHECK(has("You have skated the Hangar end to end 11 times."));            // 300,000 / (86 x 291)
+        CHECK(has("You have skated 1,030 m: 2 laps of a running track."));
+        CHECK(has("Your air time is 7 min: 2 songs spent off the ground."));
+        CHECK(has("You bail once every 60 s of skating.") && has("You land a trick every 6 s."));
+        CHECK(has("Your grinds laid end to end: 137 m, longer than a football pitch (105 m)."));
+        CHECK(has("25 % of your landings were Perfect.") && has("10 % of your tricks were done switch."));
+        CHECK(facts.size() == 8);   // no gap found: no gap fact
+        CHECK(st::fun_facts({old}).empty());   // time alone makes no fact
+        st::Visit small = make(51, "2026-12-02 10:00:00", "free", 1, 0, 600000);
+        small.counters = {{"bails", 1}};
+        CHECK(st::fun_facts({small}).size() == 1 && st::fun_facts({small}).front() == "You bail once every 10 min of skating.");
+        small.counters = {{"air_ms", 2 * 7200000 + 1}};
+        CHECK(st::fun_facts({small}).front() == "Your air time is 4 h 0 min: 2 feature films.");
+        CHECK(st::fun_facts({big}, st::Units::imperial)[1] == "You have skated 3,382 ft: 2 laps of a running track.");
+    }
+
     // the variable: always the file (not a setting), no file given leaves it empty
     const auto value = [](const std::vector<std::pair<std::string, std::string>>& env, const char* name) {
         for (const auto& [key, text] : env) {

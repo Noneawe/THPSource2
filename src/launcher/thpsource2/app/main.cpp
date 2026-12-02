@@ -681,6 +681,8 @@ private:
     // the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv as last read (when the page opens and when the game returns)
     opentony::stats::File stat_file;
     bool stat_loaded = false;
+    int stats_sub = 0;              // its sub-page (kStatsPages): remembered while the launcher runs
+    std::uint64_t stats_fact = 0;   // the Overview's fun fact: a new one each time the page opens
     bool board_loaded = false;
     static constexpr int kAllLevels = -1;   // board_level: the best run of each level, best first
     static constexpr std::size_t kBoardRows = 20;
@@ -1974,7 +1976,17 @@ private:
             page.clear();
             board_kind = 3;
             open_scores();
-        } else if (page == "stats") {   // --page stats: the Stats page
+        } else if (page == "stats" || page.rfind("stats-", 0) == 0) {   // --page stats: the Stats page (its Overview); stats-levels and the like its sub-pages
+            for (int k = 0; k < kStatsPageCount; ++k) {
+                std::string name = kStatsPages[k];
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (page == "stats-" + name) {
+                    stats_sub = k;
+                }
+            }
+            if (page == "stats") {
+                stats_sub = 0;
+            }
             page.clear();
             open_stats();
         } else if (page == "quickstart" || page == "home") {   // --page quickstart: the home page (the launcher opens on it anyway)
@@ -2972,6 +2984,7 @@ private:
 
     void open_stats() {
         load_stats();   // read each time the page opens, and when the game returns
+        stats_fact = stats_fact == 0 ? SDL_GetPerformanceCounter() % 9973 + 1 : stats_fact + 1;
         view = View::Stats;
     }
 
@@ -2983,16 +2996,34 @@ private:
         ImGui::TextColored(kDim, "%s", label);
     }
 
+    // The Stats page's sub-pages (remembered while the launcher runs; --page stats-<name>)
+    static constexpr const char* kStatsPages[] = {"Overview", "Levels", "Skaters", "Tricks", "Records", "History"};
+    static constexpr int kStatsPageCount = static_cast<int>(std::size(kStatsPages));
+
+    // The width segmented() takes for these names
+    float segmented_width(const char* const* names, std::size_t count) const {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        float w = 0.0f;
+        for (std::size_t k = 0; k < count; ++k) {
+            w += ImGui::CalcTextSize(names[k]).x + style.FramePadding.x * 2.0f + (k == 0 ? 0.0f : px(4.0f));
+        }
+        return w;
+    }
+
     void stats_page() {
         namespace st = opentony::stats;
-        namespace sc = opentony::scores;
         ImGui::Spacing();
         const st::Units units = settings.stats_imperial ? st::Units::imperial : st::Units::metric;
-        {   // the units at the left of the row (remembered: [Launcher] StatsUnits, saved as every change is), the file's folder at the right (recording is always on: not a setting)
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        {   // the sub-pages at the left of the row, the units at the right (remembered: [Launcher] StatsUnits, saved as every change is)
+            const float row_left = ImGui::GetCursorPosX();
+            const float row_right = row_left + ImGui::GetContentRegionAvail().x;
+            ImGui::BeginGroup();
+            segmented("##statssub", stats_sub, kStatsPages, kStatsPageCount);
+            ImGui::EndGroup();
             static const char* const kUnits[] = {"Metric", "Imperial"};
             int imperial = settings.stats_imperial ? 1 : 0;
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + px(16.0f), row_right - segmented_width(kUnits, 2)));
             ImGui::BeginGroup();
             if (segmented("##statsunits", imperial, kUnits, 2)) {
                 settings.stats_imperial = imperial == 1;
@@ -3001,22 +3032,65 @@ private:
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s", "Distances and speeds in metres and km/h, or in feet, miles and mph.");
             }
-            const std::string skipped = stat_file.bad_lines > 0 ? std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
-            if (!skipped.empty()) {
-                ImGui::SameLine();
-                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - ImGui::CalcTextSize(skipped.c_str()).x));
-                ImGui::AlignTextToFramePadding();
+            if (stat_file.bad_lines > 0) {
+                const std::string skipped = std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped";
+                ImGui::SetCursorPosX(std::max(row_left, row_right - ImGui::CalcTextSize(skipped.c_str()).x));
                 ImGui::TextColored(kNote, "%s", skipped.c_str());
             }
         }
         ImGui::Spacing();
-        const std::vector<st::Visit>& visits = stat_file.visits;
-        if (visits.empty()) {
+        ImGui::Spacing();
+        if (stat_file.visits.empty()) {
             ImGui::TextColored(kDim, "%s", "No stats yet: go skate.");
             return;
         }
+        static const char* const kComing[] = {
+            "", "Coming soon: a card for every level, a page for each, and which skater you take where.",
+            "Coming soon: a page for every skater.", "Coming soon: your top tricks, how many different ones you land, and the ones you never have.",
+            "Coming soon: the trophy case of your records.", "Coming soon: when you play, your streaks, and every session."};
+        if (stats_sub <= 0 || stats_sub >= kStatsPageCount) {
+            stats_overview(units);
+        } else {
+            ImGui::TextColored(kDim, "%s", kComing[stats_sub]);
+        }
+    }
+
+    // A heading inside the Stats page
+    static void stats_heading(const char* text) {
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopFont();
+    }
+
+    // A card: a framed box with a small dim title; `body` draws what is in it. Height 0 grows to fit.
+    void stats_card(const char* id, const char* title, float height, const std::function<void()>& body) {
+        const ImVec4 frame = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(frame.x, frame.y, frame.z, 0.55f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(12.0f), px(10.0f)));
+        const ImGuiChildFlags flags = ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | (height <= 0.0f ? ImGuiChildFlags_AutoResizeY : 0);
+        if (ImGui::BeginChild(id, ImVec2(-FLT_MIN, height), flags, ImGuiWindowFlags_NoScrollbar)) {
+            ImGui::TextColored(kDim, "%s", title);
+            body();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+    }
+
+    // The colours of the style mix: air, grind, manual, wall, lip, ground
+    static ImVec4 style_colour(int k) {
+        static const ImVec4 kColours[opentony::stats::kStyleCount] = {ImVec4(0.30f, 0.62f, 0.95f, 1.0f), kAccent, ImVec4(0.36f, 0.74f, 0.40f, 1.0f),
+                                                                      ImVec4(0.66f, 0.46f, 0.90f, 1.0f), kGold, ImVec4(0.45f, 0.47f, 0.52f, 1.0f)};
+        return kColours[k];
+    }
+
+    void stats_overview(opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        const std::vector<st::Visit>& visits = stat_file.visits;
         const st::Totals life = st::lifetime(visits);
-        // the top row: four big numbers
+        // the hero row: four big numbers
         if (ImGui::BeginTable("##topnumbers", 4, ImGuiTableFlags_SizingStretchSame)) {
             const auto cell = [this](const char* label, const std::string& value) {
                 ImGui::TableNextColumn();
@@ -3029,51 +3103,168 @@ private:
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        ImGui::Separator();
         ImGui::Spacing();
-        // the last session: what the newest game start added, and any record it holds
-        const st::SessionSummary last = st::last_session(visits);
-        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
-        ImGui::TextUnformatted("Last session");
-        ImGui::PopFont();
-        if (last.any) {
-            std::string line = st::duration_text(last.millis) + " skating, " + std::to_string(last.visits) + (last.visits == 1 ? " visit" : " visits");
-            for (const char* key : {"tricks", "bails"}) {
-                const auto found = last.counters.find(key);
-                line += ", " + sc::thousands(found == last.counters.end() ? 0 : found->second) + (std::string(key) == "tricks" ? " tricks landed" : " bails");
-            }
-            ImGui::TextUnformatted(line.c_str());
-            std::string levels;
-            for (std::size_t k = 0; k < last.levels.size(); ++k) {
-                levels += (k == 0 ? "" : ", ") + last.levels[k];
-            }
-            ImGui::TextColored(kDim, "%s", ("Played: " + levels).c_str());
-            for (const auto& [key, best] : last.new_records) {
-                std::string text = st::key_label(key) + ": " + st::counter_text(key, best.value, units);
-                if (!best.text.empty()) {
-                    text += " (" + best.text + ")";
+        // the style mix and the archetype it names
+        const st::StyleMix mix = st::style_mix(visits);
+        const st::Archetype type = st::archetype(mix);
+        if (type.known) {
+            ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
+            ImGui::TextColored(kAccent, "%s", type.title.c_str());
+            ImGui::PopFont();
+            ImGui::SameLine(0.0f, px(12.0f));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kDim, "%s", type.why.c_str());
+        } else {
+            stats_heading("Your style");
+            ImGui::TextColored(kDim, "A title once you have %s.", type.need.c_str());
+        }
+        if (mix.any()) {
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float width = ImGui::GetContentRegionAvail().x, height = px(18.0f);
+            float x = at.x;
+            int hovered = -1;
+            for (int k = 0; k < st::kStyleCount; ++k) {
+                const float w = width * static_cast<float>(mix.millis[k]) / static_cast<float>(mix.total);
+                if (w <= 0.0f) {
+                    continue;
                 }
-                ImGui::TextColored(kAccent, "New record  %s", text.c_str());
+                draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + w, at.y + height), ImGui::GetColorU32(style_colour(k)));
+                if (ImGui::IsMouseHoveringRect(ImVec2(x, at.y), ImVec2(x + w, at.y + height))) {
+                    hovered = k;
+                }
+                x += w;
+            }
+            ImGui::Dummy(ImVec2(width, height));
+            if (hovered >= 0) {
+                ImGui::SetTooltip("%s: %s (%s)", st::kStyleNames[hovered], st::duration_text(mix.millis[hovered]).c_str(),
+                                  st::percent_text(mix.permille(static_cast<st::Style>(hovered))).c_str());
+            }
+            // the legend: each part that has time, its share and its time
+            bool first = true;
+            for (int k = 0; k < st::kStyleCount; ++k) {
+                if (mix.millis[k] <= 0) {
+                    continue;
+                }
+                const std::string text = std::string(st::kStyleNames[k]) + " " + st::percent_text(mix.permille(static_cast<st::Style>(k))) + "  " +
+                                         st::moment_text(mix.millis[k]);
+                const float need = ImGui::GetFontSize() * 0.8f + px(6.0f) + ImGui::CalcTextSize(text.c_str()).x;
+                if (!first) {
+                    ImGui::SameLine(0.0f, px(18.0f));
+                    if (ImGui::GetContentRegionAvail().x < need) {
+                        ImGui::NewLine();
+                    }
+                }
+                first = false;
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float box = ImGui::GetFontSize() * 0.8f, dy = (ImGui::GetTextLineHeight() - box) * 0.5f;
+                draw->AddRectFilled(ImVec2(p.x, p.y + dy), ImVec2(p.x + box, p.y + dy + box), ImGui::GetColorU32(style_colour(k)), px(2.0f));
+                ImGui::Dummy(ImVec2(box, ImGui::GetTextLineHeight()));
+                ImGui::SameLine(0.0f, px(6.0f));
+                ImGui::TextUnformatted(text.c_str());
             }
         }
         ImGui::Spacing();
-        ImGui::Separator();
         ImGui::Spacing();
-        // lifetime: every total the file has
-        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
-        ImGui::TextUnformatted("Lifetime");
-        ImGui::PopFont();
-        if (ImGui::BeginTable("##lifetime", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp, ImVec2(px(520.0f), 0))) {
-            ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-            ImGui::TableSetupColumn("##total", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            for (const st::Row& row : st::lifetime_rows(visits, units)) {
-                ImGui::TableNextRow();
+        // the four cards
+        const float card_h = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFontSize() * 1.3f + px(26.0f);
+        if (ImGui::BeginTable("##cards", 4, ImGuiTableFlags_SizingStretchSame)) {
+            const auto card = [&](const char* id, const char* title, const st::Pick& pick, const std::string& detail, const char* tip) {
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(row.label.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(row.value.c_str());
-            }
+                stats_card(id, title, card_h, [&]() {
+                    if (pick.any) {
+                        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.3f);
+                        ImGui::TextUnformatted(pick.name.c_str());
+                        ImGui::PopFont();
+                        ImGui::TextUnformatted(detail.c_str());
+                    } else {
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextColored(kDim, "Needs %s.", pick.need.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                });
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", tip);
+                }
+            };
+            const st::Pick home = st::home_turf(visits), foe = st::nemesis(visits), trick = st::signature_trick(visits), skater = st::main_skater(visits);
+            card("##home", "Home Turf", home, st::duration_text(home.millis) + " skated", "The level you have skated longest.");
+            card("##nemesis", "Nemesis", foe, st::per_minute_text(foe.value, foe.millis) + " bails a minute (" + sc::thousands(foe.value) + ")",
+                 "The level you bail on most, for its time: among the levels you have skated 10 minutes or more.");
+            card("##trick", "Signature Trick", trick, "landed " + sc::thousands(trick.value) + (trick.value == 1 ? " time" : " times"),
+                 "The trick you have landed most (grinds and manuals are tricks too).");
+            card("##skater", "Main Skater", skater, "Loyalty " + st::percent_text(skater.value) + ", " + st::duration_text(skater.millis),
+                 "The skater you have skated longest, and their share of all your time.");
             ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        // the last session: what the newest game start added, and any record it holds
+        const st::SessionSummary last = st::last_session(visits);
+        if (last.any) {
+            stats_card("##lastsession", "Last session", 0.0f, [&]() {
+                std::string line = st::duration_text(last.millis) + " skating, " + std::to_string(last.visits) + (last.visits == 1 ? " visit" : " visits");
+                for (const char* key : {"tricks", "bails"}) {
+                    const auto found = last.counters.find(key);
+                    const std::int64_t n = found == last.counters.end() ? 0 : found->second;
+                    const bool tricks = std::string(key) == "tricks";
+                    line += ", " + sc::thousands(n) + (tricks ? (n == 1 ? " trick landed" : " tricks landed") : (n == 1 ? " bail" : " bails"));
+                }
+                ImGui::TextUnformatted(line.c_str());
+                std::string levels;
+                for (std::size_t k = 0; k < last.levels.size(); ++k) {
+                    levels += (k == 0 ? "" : ", ") + last.levels[k];
+                }
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(kDim, "%s", ("Played: " + levels).c_str());
+                ImGui::PopTextWrapPos();
+                for (const auto& [key, best] : last.new_records) {
+                    std::string text = st::key_label(key) + ": " + st::counter_text(key, best.value, units);
+                    if (!best.text.empty()) {
+                        text += " (" + best.text + ")";
+                    }
+                    ImGui::TextColored(kAccent, "New record  %s", text.c_str());
+                }
+            });
+        }
+        // a fun fact, a different one each time the page opens (a click shows the next)
+        const std::vector<std::string> facts = st::fun_facts(visits, units);
+        if (!facts.empty()) {
+            ImGui::Spacing();
+            const std::string& fact = facts[stats_fact % facts.size()];
+            ImGui::TextColored(kNote, "%s", "Did you know?");
+            ImGui::SameLine(0.0f, px(8.0f));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(fact.c_str());
+            ImGui::PopTextWrapPos();
+            if (ImGui::IsItemClicked()) {
+                ++stats_fact;
+            }
+            if (ImGui::IsItemHovered() && facts.size() > 1) {
+                ImGui::SetTooltip("%s", "Click for another.");
+            }
+        }
+        ImGui::Spacing();
+        ImGui::Spacing();
+        // lifetime: every total the file has, folded away
+        const ImVec4 frame = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
+        ImGui::PushStyleColor(ImGuiCol_Header, frame);   // a quiet fold, not the accent's band
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGui::GetStyle().Colors[ImGuiCol_FrameBgHovered]);
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGui::GetStyle().Colors[ImGuiCol_FrameBgActive]);
+        const bool open = ImGui::CollapsingHeader("Lifetime: every total");
+        ImGui::PopStyleColor(3);
+        if (open) {
+            if (ImGui::BeginTable("##lifetime", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp, ImVec2(px(520.0f), 0))) {
+                ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+                ImGui::TableSetupColumn("##total", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                for (const st::Row& row : st::lifetime_rows(visits, units)) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(row.label.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(row.value.c_str());
+                }
+                ImGui::EndTable();
+            }
         }
     }
 
