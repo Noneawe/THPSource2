@@ -4,12 +4,16 @@
 //
 // OT_SPLIT_SCREEN = a comma list of key=value:
 //   mode=4|5|7|8|9      the game's two-player mode: 4 Free Skate, 5 Trick Attack, 7 Horse, 8 Graffiti, 9 Tag (the shell's front mode 0x00561c74)
+//   mode=combo|gaps     the new modes (SS5, SS6), each Trick Attack with what a player's score is: Combo Duel, the biggest single combo (the skater's own best combo,
+//                       +0x178); Gap Hunt, the different gaps landed (split_rounds.hpp, GapCounter). Each poll the score word (+0x16c) is kept on it, so the game's
+//                       HUD shows it and its GAME OVER judges it (split_each_poll)
 //   layout=side|stack   side by side (the game's layout 1) or top / bottom (2); Horse plays on one full screen whatever it says
 //   p2=SKATER:LOOK      player two's skater row (0..19) and style (0..3)
 //   hcap=A:B            the two handicaps, -5..5 (0x0056a2f0 / 0x0056a2f4, added to every stat)
 //   time=1|2|5|10       Trick Attack, Graffiti and Tag's time limit in minutes (the in-level time select is not shown)
 //   word=HORSE          Horse's word, 1 to 10 letters A to Z (the in-level word entry is not shown)
 //   tricks=<106 hex>    player two's trick set (OT_QUICK_TRICKS's form); player one's is OT_QUICK_TRICKS
+// OT_SPLIT_RESULT = a file each round that ends on the game's results screen is appended to (split_rounds.hpp), for the launcher's Last run card
 // OT_P1_INPUT = keyboard+pad1 (unset: retail's, the keyboard and the first controller) | keyboard | pad1 | pad2
 // OT_P2_INPUT = pad1 | pad2 | keys:<14 fields> (the second key set: the actions in [KEYBOARD]'s order, JUMP GRIND GRAB KICK SPINLEFT NOLLIE SPINRIGHT SWITCH PAUSE
 //               CAMERA UP DOWN LEFT RIGHT, each up to three DirectInput key codes in hex joined by '+', fields separated by ',')
@@ -22,9 +26,13 @@
 
 namespace opentony::kitdll {
 
+enum class SplitVariant { none, combo, gaps };
+
 struct SplitOptions {
     bool active = false;
-    std::uint32_t mode = 4;
+    std::uint32_t mode = 4;           // the game's mode (Trick Attack for the new modes)
+    SplitVariant variant = SplitVariant::none;
+    std::string mode_word = "4";      // as OT_SPLIT_SCREEN gave it, for the rounds' file
     int layout = 2;
     int p2_skater = 1;
     int p2_look = 0;
@@ -47,6 +55,8 @@ std::uint8_t split_two_player_byte();   // the shell's two-player byte (0x00561c
 int split_p1_pad();
 void split_before_bindings();
 void split_after_bindings(const OtHalInputState& state);
-int split_rumble_pad(std::uint32_t port);   // the controller a port's rumble goes to, -1 none (without the split screen: pad 0 for port 0, as before)
+int split_rumble_pad(std::uint32_t port);
+// Every poll (options_each_poll): the new modes' score words, and a line in OT_SPLIT_RESULT for each round that reaches the game's results (modes 5, 8, 9 and the new ones)
+void split_each_poll();   // the controller a port's rumble goes to, -1 none (without the split screen: pad 0 for port 0, as before)
 
 }  // namespace opentony::kitdll

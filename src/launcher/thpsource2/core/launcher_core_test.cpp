@@ -4,6 +4,7 @@
 #include "launcher/music_library.hpp"
 #include "launcher/scores.hpp"
 #include "launcher/stats.hpp"
+#include "launcher/split_rounds.hpp"
 #include "bindings.hpp"
 #include "game_files.hpp"
 #include "ini.hpp"
@@ -2356,6 +2357,14 @@ void test_split_screen() {
     s.split_word = "Skate";
     s.split_tricks = std::string(106, 'f');
     CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=7,layout=side,p2=5:0,hcap=2:-5,word=SKATE,tricks=" + std::string(106, 'f'));
+    // the new modes (SS5, SS6): their own word, with a time limit
+    s.split_tricks.clear();
+    s.split_mode = kSplitFirstNew;
+    s.split_time = 0;
+    CHECK(kSplitModeNames[kSplitFirstNew] == std::string("Combo Duel") && split_mode_timed(kSplitFirstNew) && split_mode_timed(kSplitFirstNew + 1));
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=combo,layout=side,p2=5:0,hcap=2:-5,time=1");
+    s.split_mode = kSplitFirstNew + 1;
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=gaps,layout=side,p2=5:0,hcap=2:-5,time=1");
     // the devices: player one on the keyboard only, player two on the second key set
     s.player_one_device = 1;
     s.player_two_device = kPlayerTwoKeyboard;
@@ -2400,9 +2409,52 @@ void test_split_screen() {
     // out of range values fall back: a custom skater, a handicap past 5, a mode past the list
     ini.set_int("SplitScreen", "P2Skater", 14);
     ini.set_int("SplitScreen", "P1Handicap", 9);
-    ini.set_int("SplitScreen", "Mode", 7);
+    ini.set_int("SplitScreen", "Mode", 9);
     const Settings clamped = read_settings(ini);
-    CHECK(clamped.split_players[1].skater == 1 && clamped.split_players[0].handicap == 5 && clamped.split_mode == 4);
+    CHECK(clamped.split_players[1].skater == 1 && clamped.split_players[0].handicap == 5 && clamped.split_mode == 6);
+}
+
+// The Split Screen's rounds (src/launcher/split_rounds.hpp): the line the game writes and the card's words, and the Gap Hunt's counter on made-up trick stacks
+void test_split_rounds() {
+    namespace sr = opentony::splitrounds;
+    sr::Round r{"combo", 3, 12345, 9800, 1};
+    CHECK(sr::line_of(r) == "round combo 3 12345 9800 1");
+    sr::Round back;
+    CHECK(sr::parse_line(sr::line_of(r), back) && back.mode == "combo" && back.level == 3 && back.p1 == 12345 && back.p2 == 9800 && back.winner == 1);
+    CHECK(!sr::parse_line("round 5 0 1 2 3", back) && !sr::parse_line("visit 5 0 1 2 1", back) && !sr::parse_line("round 5 0 1", back));
+    CHECK(sr::round_text(r) == "Player 1 wins, 12,345 to 9,800" && sr::mode_name("combo") == "Combo Duel" && sr::mode_name("8") == "Graffiti");
+    CHECK(sr::round_text(sr::Round{"9", 0, -1, -1, 2}) == "Player 2 wins" && sr::round_text(sr::Round{"gaps", 0, 3, 3, 0}) == "A draw, 3 gaps to 3");
+    CHECK(sr::grouped(0) == "0" && sr::grouped(999) == "999" && sr::grouped(1000) == "1,000" && sr::grouped(1234567) == "1,234,567");
+    const std::vector<sr::Round> rounds = sr::parse_text("round 5 0 10 20 2\r\nround 5 0 30 20 1\r\ngarbage\r\nround 5 0 30 30 0\r\nround 5 0 1");
+    CHECK(rounds.size() == 3 && sr::tally_text(rounds) == "3 rounds: Player 1 won 1, Player 2 won 1" && sr::tally_text({r}).empty());
+    // the Gap Hunt: a line with two gaps lands whole (the stack still in memory), one is landed again, a bailed line's gap is lost, a landing read from the
+    // copy of the poll before (the stack already begun again), a new round (the counts start over)
+    using Entry = sr::GapCounter::Entry;
+    std::vector<Entry> stack;
+    const auto read = [&stack](std::uint32_t k) { return k < stack.size() ? stack[k] : Entry{}; };
+    sr::GapCounter gaps;
+    gaps.poll(0, 0, 0, read);
+    stack = {{false, "Kickflip"}, {true, "[Big Ollie]"}, {true, "[Rail Hop]"}};
+    gaps.poll(0, 0, 3, read);
+    CHECK(gaps.found() == 0);
+    gaps.poll(3, 0, 0, read);   // landed: the stack's count is 0 but its entries still read
+    CHECK(gaps.found() == 2);
+    stack = {{true, "[Big Ollie]"}};
+    gaps.poll(3, 0, 1, read);
+    gaps.poll(4, 0, 0, read);
+    CHECK(gaps.found() == 2);   // the same gap again
+    stack = {{true, "[Long Grind]"}};
+    gaps.poll(4, 0, 1, read);
+    stack.clear();
+    gaps.poll(4, 1, 0, read);   // bailed
+    CHECK(gaps.found() == 2);
+    stack = {{true, "[Transfer]"}, {false, "Grind"}};
+    gaps.poll(4, 1, 2, read);
+    stack = {{false, "Ollie"}};
+    gaps.poll(6, 1, 1, read);   // landed, and a new line already begun over entry 0: the copy of the poll before is the line
+    CHECK(gaps.found() == 3);
+    gaps.poll(0, 0, 0, read);   // a Retry: the skaters made again
+    CHECK(gaps.found() == 0);
 }
 
 int main(int argc, char** argv) {
@@ -2412,6 +2464,7 @@ int main(int argc, char** argv) {
     test_ini();
     test_settings();
     test_split_screen();
+    test_split_rounds();
     test_update_check();
     test_update_release();
     test_sha256();

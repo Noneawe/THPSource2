@@ -2,8 +2,12 @@
 #include "standalone_split.hpp"
 
 #include "guest_arena.hpp"
+#include "../../launcher/split_rounds.hpp"
 #include "../../runtime/host_options.hpp"
 
+#include <windows.h>
+
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -123,8 +127,14 @@ void read() {
         const std::string value = item.substr(equals + 1);
         if (key == "mode") {
             const int mode = std::atoi(value.c_str());
-            if (mode == 4 || mode == 5 || mode == 7 || mode == 8 || mode == 9) {
+            if (value == "combo" || value == "gaps") {   // the new modes play as Trick Attack (split_each_poll)
+                o.mode = 5;
+                o.variant = value == "combo" ? SplitVariant::combo : SplitVariant::gaps;
+                o.mode_word = value;
+            } else if (mode == 4 || mode == 5 || mode == 7 || mode == 8 || mode == 9) {
                 o.mode = static_cast<std::uint32_t>(mode);
+                o.variant = SplitVariant::none;
+                o.mode_word = std::to_string(mode);
             }
         } else if (key == "layout") {
             o.layout = value == "side" ? 1 : 2;
@@ -198,7 +208,7 @@ void read() {
     host.split_layout = o.layout;
     host.split_time = o.time_ticks;
     host.split_word = o.word;
-    std::printf("split: mode %u, layout %s, player two skater %d style %d, handicaps %d %d, time %u ticks, word '%s'; player one %s%s%s, player two %s%s\n", o.mode,
+    std::printf("split: mode %s, layout %s, player two skater %d style %d, handicaps %d %d, time %u ticks, word '%s'; player one %s%s%s, player two %s%s\n", o.mode_word.c_str(),
                 o.layout == 1 ? "side by side" : "top / bottom", o.p2_skater, o.p2_look, o.handicap[0], o.handicap[1], o.time_ticks, o.word.c_str(),
                 g.p1.keyboard ? "keyboard" : "", g.p1.keyboard && g.p1.pad >= 0 ? " + " : "", g.p1.pad >= 0 ? (g.p1.pad == 0 ? "controller 1" : "controller 2") : "",
                 g.p2.keyboard ? "keyboard (second key set)" : g.p2.pad == 0 ? "controller 1" : g.p2.pad == 1 ? "controller 2" : "nothing", "");
@@ -404,6 +414,121 @@ int split_rumble_pad(std::uint32_t port) {
         player = player == 0 ? retail<std::uint32_t>(kHorseTurn) & 1 : -1u;
     }
     return player == 0 ? s.p1.pad : player == 1 ? s.p2.pad : -1;
+}
+
+namespace {
+
+constexpr std::uint32_t kLoopExit = 0x0056a8d0;          // 0 while the level loop runs, 7 while a level loads (a Retry too)
+constexpr std::uint32_t kGStatus = 0x00561bfc;           // the front end's in-level screen: 0xd the results (GAME OVER)
+constexpr std::uint32_t kPlayerSkaters = 0x0056a858;     // the two skaters (stale in the shell and during a load)
+constexpr std::uint32_t kLevelNumber = 0x0056a898;
+constexpr std::uint32_t kTagWinner = 0x006a3d48;         // byte: Tag's results, 0 player one has won (GoalScreens::tag_draw_boxes)
+constexpr std::uint32_t kSkScore = 0x16c;                // the skater's score: Trick Attack's GAME OVER compares the two (FrontScreens::display_statistics)
+constexpr std::uint32_t kSkLanded = 0x172;               // u16: tricks landed (grows by a line's entries when it lands)
+constexpr std::uint32_t kSkBailed = 0x174;               // u16
+constexpr std::uint32_t kSkBestCombo = 0x178;            // the best combo's points (the one-player results' BEST COMBO)
+constexpr std::uint32_t kSkGraffiti = 0x2cdc;            // Graffiti: the objects the skater holds (display_statistics compares them)
+constexpr std::uint32_t kSkStackCount = 0x2858;          // the trick stack's entries (the stats collector's, stats_collector.hpp)
+constexpr std::uint32_t kSkStack = 0x918;                // entries of 0x28 bytes: the name's address at +0, the kind at +0x10 (2 a gap)
+
+bool plausible(std::uint32_t skater) { return skater >= 0x00400000u && skater < 0x7fe00000u; }
+
+splitrounds::GapCounter g_gaps[2];
+bool g_round_written = false;
+
+// OT_SPLIT_RESULT as the wide string Windows has it (the install path may hold letters outside the code page)
+std::wstring result_file() {
+    const DWORD length = GetEnvironmentVariableW(L"OT_SPLIT_RESULT", nullptr, 0);
+    if (length <= 1) {
+        return {};
+    }
+    std::wstring value(length, L'\0');
+    const DWORD got = GetEnvironmentVariableW(L"OT_SPLIT_RESULT", value.data(), length);
+    value.resize(got < length ? got : 0);
+    return value;
+}
+
+splitrounds::GapCounter::Entry stack_entry(std::uint32_t skater, std::uint32_t k) {
+    const std::uint32_t at = skater + kSkStack + k * 0x28;
+    splitrounds::GapCounter::Entry e;
+    const std::uint32_t name = retail<std::uint32_t>(at);
+    if (name >= 0x00400000u && name < 0x7fe00000u) {
+        for (std::uint32_t n = 0; n < 64; ++n) {
+            const char c = static_cast<char>(retail<std::uint8_t>(name + n));
+            if (c == 0) {
+                break;
+            }
+            e.name += c;
+        }
+    }
+    e.gap = retail<std::int32_t>(at + 0x10) == 2 || (!e.name.empty() && e.name.front() == '[');
+    return e;
+}
+
+void write_round(const SplitOptions& o, std::uint32_t one, std::uint32_t two) {
+    splitrounds::Round r;
+    r.mode = o.mode_word;
+    r.level = static_cast<int>(retail<std::uint32_t>(kLevelNumber));
+    if (o.mode == 9) {
+        r.winner = retail<std::uint8_t>(kTagWinner) == 0 ? 1 : 2;
+    } else {
+        const std::uint32_t field = o.mode == 8 ? kSkGraffiti : kSkScore;
+        r.p1 = retail<std::int32_t>(one + field);
+        r.p2 = retail<std::int32_t>(two + field);
+        r.winner = r.p1 == r.p2 ? 0 : r.p1 > r.p2 ? 1 : 2;
+    }
+    const std::string line = splitrounds::line_of(r);
+    std::printf("split: %s (%s)\n", line.c_str(), splitrounds::round_text(r).c_str());
+    std::fflush(stdout);
+    const std::wstring path = result_file();
+    if (!path.empty()) {
+        if (FILE* f = _wfopen(path.c_str(), L"ab"); f != nullptr) {
+            std::fprintf(f, "%s\r\n", line.c_str());
+            std::fclose(f);
+        }
+    }
+}
+
+}  // namespace
+
+void split_each_poll() {
+    const SplitOptions& o = split_options();
+    if (!o.active) {
+        return;
+    }
+    const std::uint32_t loop = retail<std::uint32_t>(kLoopExit);
+    if (loop == 7) {   // a level loads (the first, or a Retry's): a new round
+        g_round_written = false;
+        g_gaps[0].reset();
+        g_gaps[1].reset();
+        return;
+    }
+    const std::uint32_t one = retail<std::uint32_t>(kPlayerSkaters);
+    const std::uint32_t two = retail<std::uint32_t>(kPlayerSkaters + 4);
+    if (loop != 0 || retail<std::uint32_t>(kGameMode) != o.mode || !plausible(one) || !plausible(two)) {
+        return;
+    }
+    const std::uint32_t skaters[2] = {one, two};
+    // the new modes: the score word is the mode's measure (written only when it differs, so the game's own adding is undone at the poll after a landing)
+    for (int p = 0; p < 2 && o.variant != SplitVariant::none; ++p) {
+        const std::uint32_t skater = skaters[p];
+        std::int32_t measure = 0;
+        if (o.variant == SplitVariant::combo) {
+            measure = retail<std::int32_t>(skater + kSkBestCombo);
+        } else {
+            g_gaps[p].poll(retail<std::uint16_t>(skater + kSkLanded), retail<std::uint16_t>(skater + kSkBailed), retail<std::uint32_t>(skater + kSkStackCount),
+                           [skater](std::uint32_t k) { return stack_entry(skater, k); });
+            measure = static_cast<std::int32_t>(g_gaps[p].found());
+        }
+        if (retail<std::int32_t>(skater + kSkScore) != measure) {
+            retail<std::int32_t>(skater + kSkScore) = measure;
+        }
+    }
+    // the round's end on the game's results (Free Skate has none; Horse's results come between turns, and its game's end is its own screen)
+    if (!g_round_written && retail<std::uint32_t>(kGStatus) == 0xd && (o.mode == 5 || o.mode == 8 || o.mode == 9)) {
+        g_round_written = true;
+        write_round(o, one, two);
+    }
 }
 
 }  // namespace opentony::kitdll

@@ -37,7 +37,8 @@ constexpr std::uint32_t kMsgBadTape = 0x00536440;
 // this is alive, with where the game put it ((x, y) in the 512 x 240 units of the layout). Nothing is recorded, and nothing is read, unless the host asked for a layout.
 class ElementScope {
 public:
-    ElementScope(RetailMemory& memory, bool on, std::int32_t x, std::int32_t y) : m_(memory), on_(on), x_(x), y_(y), begin_(on ? global_word(memory, kArenaCursor) : 0) {}
+    ElementScope(RetailMemory& memory, bool on, std::int32_t x, std::int32_t y, int half = 0)
+        : m_(memory), on_(on), x_(x), y_(y), half_(half), begin_(on ? global_word(memory, kArenaCursor) : 0) {}
     ElementScope(const ElementScope&) = delete;
     ElementScope& operator=(const ElementScope&) = delete;
     ~ElementScope() {
@@ -51,6 +52,7 @@ public:
             group.end = end;
             group.fx = static_cast<float>(x_) / 512.0f;
             group.fy = static_cast<float>(y_) / 240.0f;
+            group.half = half_;
             host_options().hud_groups.push_back(group);
         }
     }
@@ -60,6 +62,7 @@ private:
     bool on_;
     std::int32_t x_;
     std::int32_t y_;
+    int half_;
     std::uint32_t begin_;
 };
 
@@ -761,11 +764,16 @@ void Panel::display() {
     } packet_mute(m_);
     std::uint32_t skater = global_word(m_, kPlayerOne);
     // the host's layout of the HUD (host_options.hpp): each element below is recorded as the arena range it writes and where the game put it. Only the layouts that use the
-    // picture's whole width (one player, or one above the other) are: side by side, each player's HUD belongs to half of it, and stays in the 4:3 middle.
+    // picture's whole width (one player, or one above the other) are, and the launcher's Split Screen side by side, whose views each fill half of it (draw_kit.cpp,
+    // fit_viewport): each player's HUD is placed within its own half. Retail's side by side (the views in the 4:3 middle) keeps the 4:3 layout.
     const std::uint32_t layout_view = uns(get(kViewportMode));
-    const bool lay = host_options().hud_layout() && (layout_view == 0 || layout_view == 2);
+    const bool lay = host_options().hud_layout() && (layout_view == 0 || layout_view == 2 || (layout_view == 1 && host_options().split_screen));
     const auto element = [&](std::int32_t x, std::int32_t y, const auto& draw) {
         ElementScope scope(m_, lay, x, y);
+        draw();
+    };
+    const auto half_element = [&](int half, std::int32_t x, std::int32_t y, const auto& draw) {
+        ElementScope scope(m_, lay, x, y, half);
         draw();
     };
     element(0x100, 0xe8, [&] { replay_instructions(); });
@@ -809,26 +817,26 @@ void Panel::display() {
                     element(0x19, 0x2d, [&] { display_score(skater, 0x19, 0x2d); });
                 }
                 break;
-            case 2:
-                draw_balance_icon(skater, 0x150, 0x50);
-                display_trick_points(skater, 0x180, 0xe0);
-                display_trick_names(panel, skater, 0x180, 0xcd);
-                draw_switch_icon(skater, 0x1bb, 0x42);
-                display_score(skater, 0x166, 0x2d);
+            case 2:   // (side by side: this player's view is the right half)
+                half_element(2, 0x150, 0x50, [&] { draw_balance_icon(skater, 0x150, 0x50); });
+                half_element(2, 0x180, 0xe0, [&] { display_trick_points(skater, 0x180, 0xe0); });
+                half_element(2, 0x180, 0xcd, [&] { display_trick_names(panel, skater, 0x180, 0xcd); });
+                half_element(2, 0x1bb, 0x42, [&] { draw_switch_icon(skater, 0x1bb, 0x42); });
+                half_element(2, 0x166, 0x2d, [&] { display_score(skater, 0x166, 0x2d); });
                 if (mode == 9 && get(kVersusState) == 2) {
-                    display_holding(skater, 0x132, 0x30);
+                    half_element(2, 0x132, 0x30, [&] { display_holding(skater, 0x132, 0x30); });
                 }
                 break;
-            case 3:
-                display_trick_points(skater, 0x80, 0xe0);
-                draw_balance_icon(skater, 0x50, 0x50);
-                display_trick_names(panel, skater, 0x80, 0xcd);
-                draw_switch_icon(skater, 0x14, 0x42);
-                display_score(skater, 0x19, 0x2d);
+            case 3:   // (the left half)
+                half_element(1, 0x80, 0xe0, [&] { display_trick_points(skater, 0x80, 0xe0); });
+                half_element(1, 0x50, 0x50, [&] { draw_balance_icon(skater, 0x50, 0x50); });
+                half_element(1, 0x80, 0xcd, [&] { display_trick_names(panel, skater, 0x80, 0xcd); });
+                half_element(1, 0x14, 0x42, [&] { draw_switch_icon(skater, 0x14, 0x42); });
+                half_element(1, 0x19, 0x2d, [&] { display_score(skater, 0x19, 0x2d); });
                 if (mode == 9 && get(kVersusState) == 2) {
-                    display_holding(skater, 0xc9, 0x30);
+                    half_element(1, 0xc9, 0x30, [&] { display_holding(skater, 0xc9, 0x30); });
                 } else {
-                    display_holding(skater, 0x100, 0x30);
+                    element(0x100, 0x30, [&] { display_holding(skater, 0x100, 0x30); });   // (at the divider: the picture's middle)
                 }
                 break;
             case 4:

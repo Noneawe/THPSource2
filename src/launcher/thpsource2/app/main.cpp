@@ -11,6 +11,7 @@
 #include "launcher/music_library.hpp"
 #include "launcher/scores.hpp"
 #include "launcher/stats.hpp"
+#include "launcher/split_rounds.hpp"
 
 #include "bindings.hpp"
 #include "game_files.hpp"
@@ -43,6 +44,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -622,6 +624,7 @@ private:
     std::vector<opentony::scores::Record> last_card_runs;
     std::vector<opentony::scores::Record> last_card_bests;   // which of them are now the best on their level
     std::string last_card_played;                            // "played 3 min 12 s", from the run's sessions.txt line
+    std::vector<opentony::splitrounds::Round> last_card_rounds;   // a Split Screen's rounds (Saves\\splitscreen.txt, split_rounds.hpp), the card's lines then
     // the form helpers' widths, narrowed for the home page's left column (0: the settings pages' own)
     float form_label = 0.0f;
     float form_control = 0.0f;
@@ -1107,6 +1110,13 @@ private:
                                               utf8_of(where.scores()), pack ? utf8_of(where.upscaled()) : std::string(),
                                               colour ? utf8_of(where.true_colour()) : std::string(), utf8_of(where.config() / "Atmosphere" / "lit_textures.txt"),
                                               utf8_of(where.stats()));
+        {   // a Split Screen's rounds go to a file of their own, emptied now (every other launch sets the variable empty, so nothing leaks into the next run)
+            std::error_code rounds_ec;
+            if (split) {
+                fs::remove(where.split_rounds(), rounds_ec);
+            }
+            environment.emplace_back("OT_SPLIT_RESULT", split ? utf8_of(where.split_rounds()) : std::string());
+        }
         const fs::path colour_source = colour ? where.package_data() : fs::path();
         const fs::path colour_out = where.true_colour();
         if (const char* given = std::getenv("OT_TEXTURE_PACK"); given != nullptr && *given != '\0') {
@@ -2086,6 +2096,12 @@ private:
             note_last_card("2026-01-01 12:00:00 | OK | played 3 min 12 s | folder runs\\x");
             page.clear();
         }
+        if (page == "lastsplit") {   // --page lastsplit: the Last run card after a Split Screen, from Saves\\splitscreen.txt as it is (the screenshot mode of the tests)
+            board_before_play = opentony::scores::load(where.scores()).records.size();
+            last_mode = kLastModeSplit;
+            note_last_card("2026-01-01 12:00:00 | OK | played 4 min 5 s | folder runs\\x");
+            page.clear();
+        }
         for (const auto& [old_name, name] : kAliases) {
             if (page == old_name) {
                 if (std::string(name) == "controls") {
@@ -2143,7 +2159,7 @@ private:
             return;
         }
         if (view == View::Split) {   // the Together section's Split Screen: a page of its own, like Edit Tricks
-            page_title("Split Screen", "Two players on one screen, each with their own keyboard or controller: the game's own two-player modes, straight into the level.");
+            page_title("Split Screen", "Two players on one screen, each with their own keyboard or controller: the game's own two-player modes and new ones, straight into the level.");
             page_area("##splitpage", &App::split_page);
             if (back_pressed()) {
                 go_home();
@@ -4882,7 +4898,7 @@ private:
         if (focus && last_mode == kLastModeSplit) {
             ImGui::SetKeyboardFocusHere();
         }
-        if (mode_button("##split", "Split Screen", "Two players, one screen: the game's own two-player modes", "", {}, kSplit, kSplitHover, kSplitActive, size)) {
+        if (mode_button("##split", "Split Screen", "Two players, one screen: the game's modes and new ones", "", {}, kSplit, kSplitHover, kSplitActive, size)) {
             view = View::Split;
         }
         chevron();
@@ -4911,7 +4927,13 @@ private:
             const std::size_t end = line.find(" |", from);
             last_card_played = line.substr(from, end == std::string::npos ? std::string::npos : end - from);
         }
-        last_card = !last_card_runs.empty() || !last_card_played.empty();
+        last_card_rounds.clear();
+        if (last_mode == kLastModeSplit) {
+            std::ifstream in(where.split_rounds(), std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            last_card_rounds = opentony::splitrounds::parse_text(text);
+        }
+        last_card = !last_card_runs.empty() || !last_card_played.empty() || !last_card_rounds.empty();
     }
 
     // What a run was, in the card's words
@@ -4936,7 +4958,13 @@ private:
         const float title_h = ImGui::GetFrameHeight();
         const float line_h = ImGui::GetTextLineHeightWithSpacing();
         const std::size_t first = last_card_runs.size() > 4 ? last_card_runs.size() - 4 : 0;   // the last four
-        const std::size_t lines = last_card_runs.empty() ? 1 : last_card_runs.size() - first;
+        // a Split Screen's card: its rounds (the last four) and, after more than one, the tally
+        namespace sr = opentony::splitrounds;
+        const std::size_t first_round = last_card_rounds.size() > 4 ? last_card_rounds.size() - 4 : 0;
+        const std::string tally = sr::tally_text(last_card_rounds);
+        const std::size_t lines = !last_card_rounds.empty() ? last_card_rounds.size() - first_round + (tally.empty() ? 0 : 1)
+                                  : last_card_runs.empty()  ? 1
+                                                            : last_card_runs.size() - first;
         const float height = pad * 2.0f + title_h + px(4.0f) + static_cast<float>(lines) * line_h - style.ItemSpacing.y;
         const ImVec2 min = ImGui::GetCursorScreenPos();
         nav_target(1, 7);
@@ -4964,8 +4992,22 @@ private:
         }
         // the runs, under it
         float y = min.y + pad + title_h + px(4.0f);
-        if (last_card_runs.empty()) {
-            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(kDim), "Nothing was recorded: a free skate with no combo, a cheat on, or two players.");
+        for (std::size_t k = first_round; k < last_card_rounds.size(); ++k, y += line_h) {
+            const sr::Round& r = last_card_rounds[k];
+            const std::string level = r.level >= 0 && r.level < static_cast<int>(kLevelNames.size()) ? kLevelNames[static_cast<std::size_t>(r.level)] : "?";
+            const std::string what = sr::mode_name(r.mode) + ", " + level + ":";
+            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(ImGuiCol_Text), what.c_str());
+            const float x = min.x + pad + ImGui::CalcTextSize(what.c_str()).x + px(8.0f);
+            draw->AddText(heading, base, ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), sr::round_text(r).c_str());
+        }
+        if (!tally.empty()) {
+            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(kDim), tally.c_str());
+            y += line_h;
+        }
+        if (last_card_runs.empty() && last_card_rounds.empty()) {
+            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(kDim),
+                          last_mode == kLastModeSplit ? "No round reached the game's results: a free skate, a game of Horse, or a round left early."
+                                                      : "Nothing was recorded: a free skate with no combo, a cheat on, or two players.");
         }
         for (std::size_t k = first; k < last_card_runs.size(); ++k, y += line_h) {
             const sc::Record& r = last_card_runs[k];
@@ -5050,11 +5092,13 @@ private:
             "The most points in the time limit wins.",
             "Tag the level's objects with your colour by doing tricks on them; a bigger trick takes one back. The most objects at the end wins.",
             "One player is it, and stays it until they tag the other. The player who was it for less time wins.",
-            "Take turns: one sets a score in 10 seconds, the other must beat it or earn a letter. Whoever spells the word first loses. One full screen, turn by turn."};
+            "Take turns: one sets a score in 10 seconds, the other must beat it or earn a letter. Whoever spells the word first loses. One full screen, turn by turn.",
+            "New: the biggest single combo in the time limit wins. Your score is your best combo so far; a bail loses only the combo you were in.",
+            "New: the most different gaps landed in the time limit wins. Your score is the gaps you have found; the same gap twice counts once, a bailed one not at all."};
         const int mode = std::clamp(settings.split_mode, 0, static_cast<int>(kSplitModeCount) - 1);
         const bool horse = mode == kSplitHorse;
         section("Game");
-        combo_row("Mode", "The game's own two-player modes.", settings.split_mode, kSplitModeNames.data(), kSplitModeNames.size());
+        combo_row("Mode", "The game's own two-player modes, then new ones played by Trick Attack's rules with their own score.", settings.split_mode, kSplitModeNames.data(), kSplitModeNames.size());
         indent_to_control();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + control_width());
         ImGui::TextColored(kDim, "%s", kModeTips[mode]);

@@ -758,10 +758,38 @@ void DrawKit::place_hud_group(HostOptions::HudGroup& group, float screen, float 
     const float margin_y = options.hud_margin * height;
     const float point_x = group.fx * screen;
     const float point_y = group.fy * height;
-    group.from_x = point_x;
-    group.to_x = screen * 0.5f + (point_x - screen * 0.5f) * (hud / screen);
     group.from_y = point_y;
     group.to_y = point_y;
+    if (group.half != 0) {
+        // the Split Screen side by side: the same within the player's half, whose view fills it (fit_viewport); the game's layout of a half is 4:3's, squeezed about the
+        // half's middle, and the anchor holds it to the half's outer or inner edge
+        const float left = group.half == 1 ? 0.0f : screen * 0.5f;
+        const float right = left + screen * 0.5f;
+        const float centre = left + screen * 0.25f;
+        const float local = (point_x - left) / (screen * 0.5f);
+        group.from_x = point_x;
+        group.to_x = centre + (point_x - centre) * (hud / screen);
+        if (options.hud_anchor) {
+            if (local < 1.0f / 3.0f) {
+                group.from_x = left;
+                group.to_x = left + margin_x;
+            } else if (local > 2.0f / 3.0f) {
+                group.from_x = right;
+                group.to_x = right - margin_x;
+            }
+            if (group.fy < 1.0f / 3.0f) {
+                group.from_y = 0.0f;
+                group.to_y = margin_y;
+            } else if (group.fy > 2.0f / 3.0f) {
+                group.from_y = height;
+                group.to_y = height - margin_y;
+            }
+        }
+        group.placed = true;
+        return;
+    }
+    group.from_x = point_x;
+    group.to_x = screen * 0.5f + (point_x - screen * 0.5f) * (hud / screen);
     if (options.hud_anchor) {
         if (group.fx < 1.0f / 3.0f) {
             group.from_x = 0.0f;
@@ -790,6 +818,9 @@ void DrawKit::fit_viewport(OtHalRect& area) {
     const auto hud = static_cast<float>(g_presentation.hud_width);
     if (!(hud > 0.0f) || !(screen > hud) || (area.x <= 1 && static_cast<float>(area.x + area.w) >= screen - 2.0f)) {
         return;
+    }
+    if (split_half_view(area.x, area.x + area.w, screen)) {
+        return;   // a Split Screen player's half (render_presentation.hpp)
     }
     const float scale = hud / screen;
     const float offset = (screen - hud) * 0.5f;

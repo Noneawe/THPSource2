@@ -62,11 +62,13 @@ int auto_hud_size(int picture_height);
 
 // Split Screen (the home page's Together section opens its page; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The page's
 // choices are [SplitScreen] in THPSource2.ini; player two's device and second key set are [Player2] (Controls > Player 2), player one's device [Gamepad] Player1Device.
-constexpr std::size_t kSplitModeCount = 5;
-extern const std::array<const char*, kSplitModeCount> kSplitModeNames;   // Free Skate, Trick Attack, Graffiti, Tag, Horse: the page's order
-extern const std::array<int, kSplitModeCount> kSplitModeValues;          // the game's numbers for them (the shell's front mode): 4, 5, 8, 9, 7
+constexpr std::size_t kSplitModeCount = 7;
+extern const std::array<const char*, kSplitModeCount> kSplitModeNames;   // Free Skate, Trick Attack, Graffiti, Tag, Horse, then the new modes Combo Duel and Gap Hunt
+extern const std::array<int, kSplitModeCount> kSplitModeValues;          // the game's numbers for them (the shell's front mode): 4, 5, 8, 9, 7; the new modes play as 5
+extern const std::array<const char*, kSplitModeCount> kSplitModeWords;   // OT_SPLIT_SCREEN's mode=: the game's number, or combo / gaps for the new modes
 constexpr int kSplitHorse = 4;                                           // Horse: turns on one full screen, its own word
-bool split_mode_timed(int mode);                                         // the game asks for a time limit: Trick Attack, Graffiti, Tag
+constexpr int kSplitFirstNew = 5;                                        // the new modes (not the game's own) from here
+bool split_mode_timed(int mode);                                         // a time limit: Trick Attack, Graffiti, Tag and the new modes
 extern const std::array<const char*, 4> kSplitTimeNames;                 // the game's time select: One Minute, Two Minutes, Five Minutes, Ten Minutes
 extern const std::array<int, 4> kSplitTimeMinutes;
 extern const std::array<const char*, 2> kSplitLayoutNames;               // Side by side, Top / bottom

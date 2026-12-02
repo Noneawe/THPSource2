@@ -664,6 +664,7 @@ void options_each_poll() {
         retail<std::uint32_t>(kTrickTipsImage) = retail<std::uint32_t>(kTrickTipsOption);
     }
     scores_each_poll();   // the score file (standalone_scores.cpp): nothing without OT_SCORES_FILE
+    split_each_poll();    // the Split Screen's new modes and its rounds (standalone_split.cpp): nothing without OT_SPLIT_SCREEN
     stats_each_poll();    // the stats file (standalone_stats.cpp): reads only; nothing without OT_STATS_FILE
     if (o.has_quick_tricks && g_quick.level_select == 3 && !g_quick.summary_armed) {
         static int polls_in_level = 0;

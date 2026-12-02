@@ -200,7 +200,7 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   goes to the picture's left edge (from = 0, to = margin), the right third to the right edge, the top and bottom thirds the same for the height; the middle keeps its place in
   the 4:3 middle, which is where the game put it. So the score and the special meter hug the left edge, the switch icon and the SKATE letters the right, the clock, trick
   names and trick points stay in the centre. Size is about that point, so it grows or shrinks an element away from its edge. Only a layout that uses the picture's width
-  (one player, or one above the other) is recorded; two players side by side keep the 4:3 layout, and the banner messages (`Mess`) and the menus are not touched. Auto
+  (one player, one above the other, or the launcher's Split Screen side by side, each player's HUD within its own half: "Split Screen") is recorded; retail's two players side by side keep the 4:3 layout, and the banner messages (`Mess`) and the menus are not touched. Auto
   is 100% up to 1080 lines and `sqrt(1080 / lines)` beyond (1440: 85%, 2160: 70%, never below 70%) from the window's height (or the display's, for automatic windows and
   fullscreen), fixed when the game starts. The gates set none of it: the 2D layer is retail's.
 - **The render target.** `ot_hal_sdl_video_gl_options`: the target need not have the mode's size. Vertices stay in mode pixels, the viewport stretches them
@@ -387,7 +387,8 @@ Multiplayer goes to the network lobby, which stays as it is). The plan and the f
 
 - **The launcher.** Under the home page's four quick starts, a **Together** heading and the orange **Split Screen** tile (a chevron: it opens a page). The page (back
   arrow and Done, like Edit Tricks; `View::Split`, `split_page` in `main.cpp`) has its own copies of everything; the home page's form does not drive it. Game: Mode (Free
-  Skate, Trick Attack, Graffiti, Tag, Horse, with a line on how each is played), Time limit (Trick Attack, Graffiti, Tag: the game's four), Word (Horse), Level with
+  Skate, Trick Attack, Graffiti, Tag, Horse, then the new modes Combo Duel and Gap Hunt, with a line on how each is played), Time limit (Trick Attack, Graffiti, Tag and
+  the new modes: the game's four), Word (Horse), Level with
   Shuffle, Layout (Side by side, Top / bottom; greyed for Horse, which takes turns on one full screen). Player 1 and Player 2: Skater, Style, Tricks (a set of Edit Tricks
   or the skater's own; a set is written to the skater's career record, so with the same skater for both, player one's set is the one both get), Handicap (-5..5, the
   game's own: two players' stats are each skater's own plus the handicap, not a Quick Start's all at 10), and what each plays with, with Change... to the Controls page
@@ -409,6 +410,21 @@ Multiplayer goes to the network lobby, which stays as it is). The plan and the f
   (`front_update_late.cpp` case 0xd: retail leaves for the shell, which a quick play never reaches) with the time select's flag set again. Tag goes to the end menu
   as the game does. Horse's results are its own, between turns. On the end menu Retry plays again (same mode, rules, skaters and level) and Quit comes back to the
   launcher's page; Level Select and Main Menu are greyed.
+- **The new modes** (`mode=combo`, `mode=gaps` in `OT_SPLIT_SCREEN`; `split_each_poll` in `standalone_split.cpp`; the plan's SS5 and SS6) are Trick Attack (the
+  game's mode 5: its clock, HUD, GAME OVER and end menu) with another measure in each skater's score word (`+0x16c`), written at each poll when it differs, so the
+  game's own HUD shows it and its GAME OVER judges it. **Combo Duel:** the score is the skater's best combo (`+0x178`, the game's own BEST COMBO), so the biggest single
+  combo wins. **Gap Hunt:** the score is the number of different gaps the player has landed (`splitrounds::GapCounter`, `src/launcher/split_rounds.hpp`: a gap counts when
+  its line lands, as the stats collector reads the trick stack; the same gap twice counts once; a bailed line's gap is lost). A Retry starts both over.
+- **The rounds** (`src/launcher/split_rounds.hpp`): each round that reaches the game's results (Trick Attack, Graffiti, Tag and the new modes; not Free Skate, and
+  not Horse, whose results come between turns) is a line `round <mode> <level> <p1> <p2> <winner>` in the file `OT_SPLIT_RESULT` names, `Saves\splitscreen.txt`,
+  which the launcher empties at each Split Screen start (every other launch sets the variable empty). The home page's **Last run** card then lists the rounds
+  ("Combo Duel, Hangar: Player 1 wins, 2,150 to 900", the last four) and, after more than one, the tally. Points, gaps and Graffiti's objects are the round's numbers; Tag
+  has only its winner (`0x006a3d48`).
+- **Wide pictures:** top / bottom fills the width, each half's HUD anchored to the picture's edges. Side by side (SS4) also fills it: each player's view is half the
+  wide screen, where the game lays it out, instead of being fitted into the 4:3 middle (`split_half_view`, `render_presentation.hpp`: neither `fit_viewport` nor
+  the part-width views' polygon shift touch a view from one edge to the middle), so each half is wider than 4:3, Hor+ like the one-player view, and its projection
+  centre is the half's middle. Each player's HUD (`Panel::display`'s side-by-side cases, recorded with `HudGroup::half`) is placed within its own half
+  (`place_hud_group`): squeezed to 4:3 proportions about the half's middle and, with the anchor, held to the half's outer and inner edges. Tag's clock stays at the divider.
 - **Input** (`standalone_split.cpp`, `standalone_platform.cpp`). Port 0 is player one's (the game's own bindings on the keyboard and on player one's controller, which
   the joystick wrapper is filled from); while a player skates (control mode 0), the keys that are not player one's are hidden from the game's chords for the length of
   `PCInput_BuildActionMask`: all of them when player one is on a controller only, player two's set when player two is on the keyboard. After it, port 1's mask is
@@ -608,7 +624,7 @@ The launcher writes only what the game's reader accepts. That reader is `PadInpu
 - `ctest --test-dir build/native -R launcher_core` runs the core test (the trick catalog's checks with `build/assets/all-pkr/files/data/TRICKS.BIN`, or `OPENTONY_TRICKS_BIN`). Set `OPENTONY_THAWK2_EXE=<THawk2.exe>` and
   `OPENTONY_DISC_IMAGE=game/THPS2.img` to add the checks on the real exe and disc.
 - `THPSource2.exe [--size W,H] [--hover X,Y] --page home|settings|display|graphics|audio|controls|gameplay|advanced|quickstart|speedrun|banner|session|lastrun|scores|combos|stats|stats-levels|...|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
-  picture and quits (`home` and `quickstart` the home page; `settings` the settings on Display; `banner` the High Scores button's new-best dot; `lastrun` the home page's Last run card with the file's last run taken as the session's; `console` the home page in Console mode's sizes in the window as it is (never full
+  picture and quits (`home` and `quickstart` the home page; `settings` the settings on Display; `banner` the High Scores button's new-best dot; `lastrun` the home page's Last run card with the file's last run taken as the session's; `lastsplit` the card after a Split Screen, from `Saves\splitscreen.txt` as it is; `console` the home page in Console mode's sizes in the window as it is (never full
   screen, not remembered) and `consolepad` as a controller (Xbox) was used last, both with `:<page>` for another page (`consolepad:settings`); `gamepad`, `keyboard`, `player2` and `hotkeys` open that page of Controls; `split` the Split Screen page; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `combos` the High Scores page on its Combos board; `stats` the Stats page; `stats-overview`, `stats-levels`, `stats-skaters`, `stats-tricks`, `stats-records`, `stats-history` its sub-pages).
 - `THPSource2.exe --play` starts the game at once with the saved settings. It also works as a desktop shortcut that skips the
   launcher's page.

@@ -15,6 +15,9 @@ namespace opentony::runtime::drawkit {
 void set_view_polygon_screen(std::int32_t screen_width, std::int32_t hud_width);   // from set_presentation
 void presentation_view_polygon(std::uint32_t polygon, std::int32_t left, std::int32_t right);
 [[nodiscard]] float view_polygon_shift(std::uint32_t polygon);   // 0 for a polygon nobody told
+// the launcher's Split Screen side by side (host_options.hpp, split_screen): a player's view is half the wide screen, from one edge to the middle. The game laid it out on
+// the whole wide screen and it stays there, unfitted (each half wider than 4:3, Hor+ as the one-player view): neither the view nor its polygons move to the 4:3 middle
+[[nodiscard]] bool split_half_view(std::int32_t left, std::int32_t right, float screen);
 void forget_view_polygons();
 
 }  // namespace opentony::runtime::drawkit

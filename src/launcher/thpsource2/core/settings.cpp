@@ -105,15 +105,16 @@ const std::array<const char*, 5> kAspectOptions = {"Auto", "4:3", "16:9", "16:10
 const std::array<const char*, 4> kScalingOptions = {"Clean", "Sharp pixels", "Nearest pixels", "CRT"};
 const std::array<const char*, 3> kAmbientOcclusionOptions = {"Off", "Low", "High"};
 const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
-const std::array<const char*, kSplitModeCount> kSplitModeNames = {"Free Skate", "Trick Attack", "Graffiti", "Tag", "Horse"};
-const std::array<int, kSplitModeCount> kSplitModeValues = {4, 5, 8, 9, 7};
+const std::array<const char*, kSplitModeCount> kSplitModeNames = {"Free Skate", "Trick Attack", "Graffiti", "Tag", "Horse", "Combo Duel", "Gap Hunt"};
+const std::array<int, kSplitModeCount> kSplitModeValues = {4, 5, 8, 9, 7, 5, 5};
+const std::array<const char*, kSplitModeCount> kSplitModeWords = {"4", "5", "8", "9", "7", "combo", "gaps"};
 const std::array<const char*, 4> kSplitTimeNames = {"One Minute", "Two Minutes", "Five Minutes", "Ten Minutes"};
 const std::array<int, 4> kSplitTimeMinutes = {1, 2, 5, 10};
 const std::array<const char*, 2> kSplitLayoutNames = {"Side by side", "Top / bottom"};
 const std::array<const char*, 4> kPlayerOneDevices = {"Keyboard and Controller 1", "Keyboard", "Controller 1", "Controller 2"};
 const std::array<const char*, 3> kPlayerTwoDevices = {"Controller 2", "Controller 1", "Keyboard (second key set)"};
 
-bool split_mode_timed(int mode) { return mode >= 1 && mode <= 3; }
+bool split_mode_timed(int mode) { return (mode >= 1 && mode <= 3) || mode >= kSplitFirstNew; }
 
 int player_one_pad(int device) { return device == 0 || device == 2 ? 0 : device == 3 ? 1 : -1; }
 int player_two_pad(int device) { return device == 0 ? 1 : device == 1 ? 0 : -1; }
@@ -887,7 +888,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
         if (split) {
             const int mode = std::clamp(s.split_mode, 0, static_cast<int>(kSplitModeCount) - 1);
             const SplitPlayer& two = s.split_players[1];
-            rules = "mode=" + std::to_string(kSplitModeValues[static_cast<std::size_t>(mode)]) + ",layout=" + (s.split_layout == 0 ? "side" : "stack") + ",p2=" +
+            rules = std::string("mode=") + kSplitModeWords[static_cast<std::size_t>(mode)] + ",layout=" + (s.split_layout == 0 ? "side" : "stack") + ",p2=" +
                     std::to_string(two.skater) + ":" + std::to_string(two.look) + ",hcap=" + std::to_string(std::clamp(one.handicap, -5, 5)) + ":" +
                     std::to_string(std::clamp(two.handicap, -5, 5));
             if (split_mode_timed(mode)) {
