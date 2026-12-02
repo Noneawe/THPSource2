@@ -147,9 +147,9 @@ columns (a table in one scrolling area, so the controller's left and right reach
 on the left the Player (Initials, Skater and Style with Shuffle, the Tricks row and Edit Tricks...), the Level with Shuffle, and the experimental Time of day and Weather
 (their finer rows are on Settings > Advanced); on the right the ways to start, as big buttons: **Career** first in steel blue ("The classic game with the original menus
 and saves": the game as it starts, at its title screen, with the save; what PLAY was), then the four quick starts in green, Free Skate, Single Session, Goals Speed Run (a
-click opens its All goals and Goals and cash under it) and Competition. Each quick start shows the chosen level's best at its right from the score file ("Hangar Best
-411,449  AFC": Free Skate the biggest combo, Single Session the score board, the speed run All goals and 100%, Competition the medal and judged total; nothing while the
-level is shuffled). After a game, a **Last run** card heads the column: how long it was played (from the run's `sessions.txt` line) and each run the session wrote (the
+click opens its All goals and Goals and cash under it) and Competition. Each quick start shows the chosen level's best at its right from the score file , named for what it
+is: "Hangar Best Combo 411,449" for Free Skate, "Hangar High Score 27,770" for Single Session, "Hangar Fastest Time" with the All goals time and the 100% one for the
+speed run, "Hangar Highest Rating 87.3" for Competition, the judged total; no initials, and nothing while the level is shuffled). After a game, a **Last run** card heads the column: how long it was played (from the run's `sessions.txt` line) and each run the session wrote (the
 last four) with "New best!" on those that are now their level's best. The whole card is one button (a click, or A on it, opens High Scores on the last run's board); the
 round x at its top right puts it away; starting again clears it. The home page has no footer unless there is a status to show (Console mode's hint bar is always there).
 **Controller moves on the home page** (`home_nav_fallback`): left from any way to start and right from the end of a form row (Shuffle, Edit Tricks, or the control
@@ -158,7 +158,7 @@ it), the item on the other side nearest in height. Up and down stay in their col
 bottom row stays put; on the desktop the initials box is reached by the menu's own move, as the focus call would start typing in it). Up from the top row (Career,
 or the Last run card above it; Initials) reaches the header. The Edit Tricks page (the Tricks row's button) is a page of its own with a back
 arrow and Done. The header's buttons are, from the right: the cog (hidden on the settings), the TV (Console mode; its power menu there), High Scores and Stats (the same
-size and look) and Trophies (coming soon); High Scores and Stats are hidden on their own pages. The icon and title at the top left go back to the home page from any other
+size and look) and Trophies (coming soon); Trophies, Stats and High Scores are on every page, the page's own button lit (pressing it does nothing). The icon and title at the top left go back to the home page from any other
 page (a big round back arrow at the far left shows it, the logo and title shifting over, and the group highlights on hover); so do the footer's Done or Back and Esc.
 When the game returns after a session that set a new best (`scores.hpp` `new_bests`, a tie does not count), a small gold dot sits at the High Scores button's top right
 until the page is opened or another run starts, and the button opens that best's board. The High Scores page lists the session's runs under its tabs ("This session": up to five, newest first, each with its place on its level) whether or not they made the board. The launcher always waits
@@ -533,8 +533,8 @@ the game returns, and always opens on All. Four boards: Scores (career levels an
 medal and the best heat shown; career contests and quick starts together, each level judged by one set of rules). Combos (each visit's biggest combo, by points, with its trick count; a new best on a level flashes the button like the
 others: "New combo record! 24,560 on Warehouse"). A speed run's open-ended score, a competition's one-minute heats and a combo are not on Scores. On each board the level list shows All
 (the best run of each level, best first; clicking a row shows that level's table and sets the level list to it) or one level's best 20 (the 13 levels, and Custom
-park when the file has one), with a "Back to All" button beside the list. There is no list of recent runs. The runs of the session that just ended are marked "New". "Open Saves folder" opens `Saves\`; there is no delete: the
-file is plain text. The initials are on the home page's Player rows.
+park when the file has one), with a "Back to All" button beside the list. There is no list of recent runs. The runs of the session that just ended are marked "New". There is no delete: the
+file (`Saves\highscores.tsv`) is plain text. The initials are on the home page's Player rows.
 
 ## Not done
 

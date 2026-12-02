@@ -1358,18 +1358,16 @@ private:
         draw->AddLine(ImVec2(c.x - w * 0.55f, c.y + t + h * 0.08f), ImVec2(c.x + w * 0.55f, c.y + t + h * 0.08f), ink, line);
     }
 
-    // The header's buttons at the right, laid out from the right edge: Trophies (coming soon), Stats, High Scores, and the cog that opens the settings. A
-    // page's own button is hidden on it (the back arrow at the left leaves it).
+    // The header's buttons at the right, laid out from the right edge: Trophies (coming soon), Stats, High Scores, and the cog that opens the settings. Trophies,
+    // Stats and High Scores are always there, the page's own one lit (pressing it does nothing); the cog is hidden on the settings (the back arrow leaves them).
     void header_buttons(float top, float size) {
         const float height = ImGui::GetFrameHeight() * 1.4f;
         const float gap = px(12.0f);
         const float trophies_w = px(112.0f), stats_w = px(140.0f), scores_w = stats_w, cog_w = height, tv_w = height;   // Stats and High Scores alike
-        const bool show_stats = view != View::Stats, show_scores = view != View::Scores, show_cog = view != View::Settings;
+        const bool on_stats = view == View::Stats, on_scores = view == View::Scores, show_cog = view != View::Settings;
         ImGui::SameLine();
         const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-        float total = trophies_w;
-        total += show_stats ? gap + stats_w : 0.0f;
-        total += show_scores ? gap + scores_w : 0.0f;
+        float total = trophies_w + gap + stats_w + gap + scores_w;
         total += show_cog ? gap + cog_w : 0.0f;
         total += gap + tv_w;
         char clock[16] = "";
@@ -1395,18 +1393,31 @@ private:
         ImGui::EndDisabled();
         tooltip("Coming soon.");
         x += trophies_w + gap;
-        if (show_stats) {
+        const auto lit = [](bool on) {   // the page's own button: in the pressed colour
+            if (on) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            }
+        };
+        {
             ImGui::SetCursorPos(ImVec2(x, y));
+            lit(on_stats);
             const bool stats_pressed = ImGui::Button("Stats", ImVec2(stats_w, height));
+            if (on_stats) {
+                ImGui::PopStyleColor();
+            }
             tooltip("What you have done in the game: time skating, tricks, bails, and your last session.");
-            if (stats_pressed) {
+            if (stats_pressed && !on_stats) {
                 open_stats();
             }
             x += stats_w + gap;
         }
-        if (show_scores) {   // as Stats; a gold dot at its corner after a run that set a new best, until the page is opened
+        {   // as Stats; a gold dot at its corner after a run that set a new best, until the page is opened
             ImGui::SetCursorPos(ImVec2(x, y));
+            lit(on_scores);
             const bool pressed = ImGui::Button("High Scores", ImVec2(scores_w, height));
+            if (on_scores) {
+                ImGui::PopStyleColor();
+            }
             tooltip(score_dot ? "A new best! Your best runs on each level: scores, speed runs, competitions and combos."
                               : "Your best runs on each level: scores, speed runs, competitions and combos.");
             if (score_dot) {
@@ -1415,7 +1426,7 @@ private:
                 draw->AddCircleFilled(corner, px(5.5f), ImGui::GetColorU32(kGold), 16);
                 draw->AddCircle(corner, px(5.5f), ImGui::GetColorU32(ImGuiCol_WindowBg), 16, px(1.5f));
             }
-            if (pressed) {
+            if (pressed && !on_scores) {
                 if (score_dot) {   // the board the new best is on
                     board_kind = banner_kind;
                     board_cash = banner_cash;
@@ -3160,23 +3171,12 @@ private:
                 }
             }
         }
-        {   // the scores are Saves/highscores.tsv, a plain text file: its folder, at the right of the row, with what was skipped in it
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float open_width = ImGui::CalcTextSize("Open Saves folder").x + style.FramePadding.x * 2.0f;
-            const std::string skipped = board.bad_lines > 0 ? std::to_string(board.bad_lines) + " unreadable line" + (board.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
-            const float skipped_width = skipped.empty() ? 0.0f : ImGui::CalcTextSize(skipped.c_str()).x + style.ItemSpacing.x;
+        if (board.bad_lines > 0) {   // what was skipped in Saves/highscores.tsv, at the right of the row
+            const std::string skipped = std::to_string(board.bad_lines) + " unreadable line" + (board.bad_lines == 1 ? "" : "s") + " skipped";
             ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - open_width - skipped_width));
-            if (!skipped.empty()) {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(kNote, "%s", skipped.c_str());
-                ImGui::SameLine();
-            }
-            if (button("Open Saves folder", "The scores are kept in Saves\\highscores.tsv, a plain text file that opens in a spreadsheet or a text editor.")) {
-                std::error_code ec;
-                fs::create_directories(where.saves(), ec);
-                open_in_explorer(where.saves());
-            }
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - ImGui::CalcTextSize(skipped.c_str()).x));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kNote, "%s", skipped.c_str());
         }
         ImGui::Spacing();
 
@@ -3628,23 +3628,11 @@ private:
             return {};
         }
         const sc::Record& r = top.front();
-        std::string value;
-        if (kind == sc::Board::Competitions) {
-            const bool medal = !r.medal.empty() && r.medal != "none";
-            value = (medal ? std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(r.medal[0])))) + r.medal.substr(1) + " " : std::string()) +
-                    sc::judged_text(r.judged);
-        } else {
-            value = run_value(r);
-        }
-        std::string letters = r.initials;
-        while (!letters.empty() && letters.back() == ' ') {
-            letters.pop_back();
-        }
-        return letters.empty() ? value : value + "  " + letters;
+        return run_value(r);   // a competition's judges' total, a speed run's time, else the score
     }
 
     // A way to start, as the home page draws it: a big button with its name, a line of what it is under it, and the level's best at the right
-    bool mode_button(const char* id, const char* title, const char* what, const std::string& best, const ImVec4& colour, const ImVec4& hover, const ImVec4& active,
+    bool mode_button(const char* id, const char* title, const char* what, const char* best_label, const std::string& best, const ImVec4& colour, const ImVec4& hover, const ImVec4& active,
                      ImVec2 size, float title_scale = 1.3f) {
         ImGui::PushStyleColor(ImGuiCol_Button, colour);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
@@ -3664,7 +3652,7 @@ private:
         ImGui::PushFont(nullptr, what_size);
         draw->AddText(ImVec2(lo.x + pad, y + title_size + gap), ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.78f)), what);
         if (!best.empty()) {
-            const std::string text = std::string(kLevelNames[static_cast<std::size_t>(settings.quick_level)]) + " Best " + best;   // as "Marseille Best 27,770  AFC"
+            const std::string text = std::string(kLevelNames[static_cast<std::size_t>(settings.quick_level)]) +  " " + best_label + " " + best;   // as "Marseille High Score 27,770"
             const ImVec2 extent = ImGui::CalcTextSize(text.c_str());
             draw->AddText(ImVec2(hi.x - pad - extent.x, y + (title_size - what_size) * 0.5f), ImGui::GetColorU32(ImVec4(1.0f, 0.93f, 0.70f, 0.95f)), text.c_str());
         }
@@ -3696,7 +3684,7 @@ private:
             }
         };
         focus_on(-1);
-        if (mode_button("##career", running ? "Running" : "Career", "The classic game with the original menus and saves", {}, kCareer, kCareerHover, kCareerActive,
+        if (mode_button("##career", running ? "Running" : "Career", "The classic game with the original menus and saves", "", {}, kCareer, kCareerHover, kCareerActive,
                         ImVec2(width, height * 1.12f), 1.5f)) {
             start_play();
         }
@@ -3706,13 +3694,13 @@ private:
         tooltip("Straight into the level, with every level and skater open. Your save is not touched; Quit in the pause menu comes back here.");
         const ImVec2 size(width, height);
         focus_on(0);
-        if (mode_button("##free", "Free Skate", "No timer and no goals", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##free", "Free Skate", "No timer and no goals", "Best Combo", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size)) {
             start_play(0);
         }
         nav_spot(1, 1, true);
         tooltip("No timer and no goals: skate the level for as long as you like. Its best combo goes to High Scores (Combos).");
         focus_on(1);
-        if (mode_button("##single", "Single Session", "Two minutes for a high score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##single", "Single Session", "Two minutes for a high score", "High Score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size)) {
             start_play(1);
         }
         nav_spot(1, 2, true);
@@ -3729,7 +3717,7 @@ private:
         }
         ImGui::BeginDisabled(!goals);
         focus_on(2);
-        if (mode_button("##speed", "Goals Speed Run", speed_run_open ? "Where does the clock stop?" : "Every goal, against the clock", speed_best,
+        if (mode_button("##speed", "Goals Speed Run", speed_run_open ? "Where does the clock stop?" : "Every goal, against the clock", "Fastest Time", speed_best,
                         speed_run_open ? kGoActive : kGo, kGoHover, kGoActive, size)) {
             speed_run_open = !speed_run_open;
         }
@@ -3765,7 +3753,7 @@ private:
             ImGui::PopStyleColor(4);
         }
         focus_on(3);
-        if (mode_button("##competition", "Competition", "Three judged one-minute heats", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##competition", "Competition", "Three judged one-minute heats", "Highest Rating", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size)) {
             start_play(3);
         }
         nav_spot(1, 4, true);
