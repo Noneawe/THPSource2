@@ -1073,19 +1073,20 @@ Surface surface_target(const State& st, int level) {
 }
 
 Surface surface_step(const State& st, int level, Surface now, float seconds, bool fresh) {
-    const Surface target = surface_target(st, level);
+    // every run starts dry and bare (a new level, a retry, a replay): the ground soaks and the snow builds as the run goes on
     if (fresh) {
-        return Surface{target.wet, target.snow * 0.6f};
+        return Surface{};
     }
+    const Surface target = surface_target(st, level);
     const float dt = clampf(seconds, 0.0f, 1.0f);
     const auto toward = [dt](float value, float goal, float rise, float fall) {
         if (value < goal) {
-            return std::min(goal, value + dt / rise);
+            return std::min(goal, value + dt * rise);
         }
         return std::max(goal, value - dt / fall);
     };
-    now.wet = toward(now.wet, target.wet, 30.0f, 60.0f);
-    now.snow = toward(now.snow, target.snow, 300.0f, 120.0f);   // 0.6 to 1 of the target in two minutes: a whole blanket would take five
+    now.wet = toward(now.wet, target.wet, 1.0f / 30.0f, 60.0f);          // soaked in 30 s at most (light rain's lower target sooner)
+    now.snow = toward(now.snow, target.snow, target.snow / 90.0f, 120.0f);   // bare to the target in 90 s whatever it is: light snow builds slower, not sooner
     return now;
 }
 

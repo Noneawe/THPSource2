@@ -280,9 +280,11 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     {
         const bool paused = global_word(m_, kPausedWord) != 0;
         const float step = paused ? 0.0f : static_cast<float>(framepacing::pacing().period_ticks / 60.0);
-        const bool fresh = surface_level_ != static_cast<int>(level_number);
+        const std::uint32_t clock = global_word(m_, kRunClock);
+        const bool fresh = surface_level_ != static_cast<int>(level_number) || clock < surface_clock_;   // a new level, or a new run of this one
         surface_ = atmosphere::surface_step(state, static_cast<int>(level_number), surface_, step, fresh);
         surface_level_ = static_cast<int>(level_number);
+        surface_clock_ = clock;
         const bool have_cover = cover_.built() && cover_level_ == static_cast<int>(level_number) && g_output.cover != nullptr;
         if (have_cover && cover_sent_level_ != cover_level_) {
             cover_.top_layer(cover_top_);

@@ -67,6 +67,7 @@ constexpr std::uint32_t kCurrentLevel = 0x0056a898;       // the level in play (
 constexpr std::uint32_t kViewRecord = 0x005620e0;         // the view record (a pointer): its position at +4, its matrix, nine shorts, at +0x74
 constexpr std::uint32_t kBackgroundYScale = 0x00549d60;   // float (1.15): the sky models' camera-space y is multiplied by it before the projection (render_model.cpp, state bit 0x10)
 constexpr std::uint32_t kPausedWord = 0x00561c04;         // 1 in the pause menu
+constexpr std::uint32_t kRunClock = 0x0056e320;           // the simulation time: set to 0 when a run starts (Game_Init's reset), runs only while not paused
 constexpr std::uint32_t kSkaterCamera = 0x0056a960;       // the skater camera's record: 0 while a level loads and in the shells, a pointer in play
 constexpr std::uint32_t kTextureMode = 0x006a6964;        // D3DTextureMode
 constexpr std::uint32_t kSoftwareRenderer = 0x029da3a0;   // D3DSoftwareRenderer
@@ -212,6 +213,7 @@ private:
     // W6: how wet the open ground is and how much snow lies on it (stepped on the game's time), and whether the video has this level's cover map
     atmosphere::Surface surface_{};
     int surface_level_ = -1;
+    std::uint32_t surface_clock_ = 0;      // the run's clock last scene: it falls back to 0 when a run starts (a retry, a replay), and the ground starts bare again
     int cover_sent_level_ = -1;
     std::vector<std::int16_t> cover_top_;
     void precipitation_pass();

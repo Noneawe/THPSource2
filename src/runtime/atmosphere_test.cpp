@@ -397,7 +397,9 @@ int main() {
         rain.on = true;
         rain.weather = atmo::kRain;
         rain.intensity = 1.0f;
-        const atmo::Surface wet = atmo::surface_step(rain, 4, atmo::Surface{}, 0.0f, true);
+        const atmo::Surface soaked{1.0f, 0.0f};
+        CHECK(atmo::surface_step(rain, 4, soaked, 0.0f, true).wet == 0.0f);   // a run starts dry, whatever the last one left
+        const atmo::Surface wet = atmo::surface_step(rain, 4, soaked, 0.0f, false);
         CHECK(wet.wet == 1.0f && wet.snow == 0.0f);
         rain.intensity = 0.0f;
         CHECK(std::fabs(atmo::surface_target(rain, 4).wet - 0.65f) < 1e-6f);   // the lightest rain still wets
@@ -429,12 +431,29 @@ int main() {
         snow.on = true;
         snow.weather = atmo::kSnow;
         snow.intensity = 1.0f;
-        atmo::Surface lying = atmo::surface_step(snow, 1, atmo::Surface{}, 0.0f, true);
-        CHECK(lying.wet == 0.0f && std::fabs(lying.snow - 0.6f) < 1e-6f);   // patches at first
-        for (int frame = 0; frame < 30 * 120; ++frame) {
+        atmo::Surface lying = atmo::surface_step(snow, 1, atmo::Surface{0.0f, 1.0f}, 0.0f, true);
+        CHECK(lying.wet == 0.0f && lying.snow == 0.0f);   // a run starts bare, whatever the last one left
+        for (int frame = 0; frame < 30 * 45; ++frame) {
             lying = atmo::surface_step(snow, 1, lying, 1.0f / 30.0f, false);
         }
-        CHECK(lying.snow > 0.95f && lying.snow <= 1.0f);   // a blanket after two minutes
+        CHECK(lying.snow > 0.45f && lying.snow < 0.55f);   // half way after 45 s
+        for (int frame = 0; frame < 30 * 46; ++frame) {
+            lying = atmo::surface_step(snow, 1, lying, 1.0f / 30.0f, false);
+        }
+        CHECK(lying.snow == 1.0f);   // a blanket after 90 s
+        {
+            atmo::State light = snow;
+            light.intensity = 0.0f;   // target 0.5: reached in the same 90 s
+            atmo::Surface thin{};
+            for (int frame = 0; frame < 30 * 45; ++frame) {
+                thin = atmo::surface_step(light, 1, thin, 1.0f / 30.0f, false);
+            }
+            CHECK(thin.snow > 0.22f && thin.snow < 0.28f);
+            for (int frame = 0; frame < 30 * 46; ++frame) {
+                thin = atmo::surface_step(light, 1, thin, 1.0f / 30.0f, false);
+            }
+            CHECK(std::fabs(thin.snow - 0.5f) < 1e-6f);
+        }
         CHECK(atmo::surface_step(snow, 1, lying, 0.0f, false).snow == lying.snow);   // a pause holds it
         snow.intensity = 0.0f;
         CHECK(std::fabs(atmo::surface_target(snow, 1).snow - 0.5f) < 1e-6f);
