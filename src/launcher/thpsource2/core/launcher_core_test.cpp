@@ -1487,6 +1487,211 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::fun_facts({big}, st::Units::imperial)[1] == "You have skated 3,382 ft: 2 laps of a running track.");
     }
 
+    // the Levels and Skaters pages (S8, S9)
+    {
+        const auto at = [&make](std::int64_t id, const char* date, int level, int skater, std::int64_t millis, std::int64_t bails, bool cheat = false) {
+            st::Visit v = make(id, date, "single", level, skater, millis, cheat);
+            v.counters = {{"bails", bails}, {"tricks", 10}, {"dist", 1000}, {"session", id / 10}};
+            return v;
+        };
+        st::Visit one = at(10, "2026-11-30 10:00:00", 1, 1, 120000, 2);   // School II, once
+        one.records = {{"top_speed", 2000, ""}, {"best_combo", 9000, "3 tricks"}, {"longest_line", 4, "a + b"}, {"goal", 41000, "3. Collect S-K-A-T-E"}};
+        one.tricks = {{"kickflip", 5, 0}, {"[TABLE TRANSFER]", 2, 0}};
+        st::Visit park = at(20, "2026-11-30 11:00:00", 13, 0, 60000, 9);  // the custom park
+        st::Visit cheat = at(30, "2026-12-01 09:00:00", 1, 2, 300000, 4, true);
+        cheat.records = {{"top_speed", 9999, ""}};
+        const std::vector<st::Visit> vs = {one, park, cheat};
+        // the cards: every level in order, the park only once visited; a level never visited has nothing
+        const std::vector<st::Place> levels = st::level_places(vs);
+        CHECK(levels.size() == 14 && levels[0].id == 0 && !levels[0].any() && levels[1].visits == 2 && levels[1].millis == 420000 && levels[1].bails == 6 &&
+              levels[13].id == 13 && levels[13].bails == 9 && levels[1].has_dist && levels[1].dist == 2000);
+        CHECK(st::level_places({one}).size() == 13 && st::visited_count(levels, true) == std::make_pair(1, 13));
+        const std::vector<st::Place> skaters = st::skater_places(vs);
+        CHECK(skaters.size() == 20 && skaters[1].visits == 1 && skaters[2].millis == 300000 && st::visited_count(skaters, false) == std::make_pair(3, 20));
+        // a level's page works on its visits; a marked visit counts in the time and sets no record
+        const std::vector<st::Visit> school = st::level_visits(vs, 1);
+        CHECK(school.size() == 2 && st::skater_visits(vs, 0).size() == 1 && st::level_visits(vs, 5).empty());
+        const auto records = st::record_list(school);   // best_combo is High Scores': not on the Stats pages
+        CHECK(records.size() == 2 && records[0].first == "top_speed" && records[0].second.value == 2000 && records[1].first == "longest_line");
+        CHECK(st::shown_record("top_speed") && !st::shown_record("best_combo") && !st::shown_record("gap") && !st::shown_record("goal") && st::shown_record("future"));
+        CHECK(st::worst_day(school).any && st::worst_day(school).index == 1 && st::worst_day(school).value == 4 && st::marathon(school).index == 1);
+        CHECK(!st::worst_day({at(1, "d", 0, 0, 1000, 0)}).any && !st::marathon({}).any);
+        CHECK(st::worst_day({at(1, "d", 0, 0, 1000, 3), at(2, "d", 0, 0, 1000, 3)}).index == 0);   // a tie: the earlier
+        const auto used = st::skaters_used(school);
+        CHECK(used.size() == 2 && used[0].id == 2 && used[0].millis == 300000 && used[1].name == "Bob Burnquist");
+        CHECK(st::levels_skated(vs).size() == 2 && st::levels_skated(vs)[0].id == 1);
+        const auto grid = st::skater_level_grid(vs);
+        CHECK(grid.size() == 3 && grid.at({1, 1}).visits == 1 && grid.at({2, 1}).millis == 300000 && grid.count({0, 1}) == 0);
+        // gaps: a bracketed trick line is a gap, not a trick; with the S5 records
+        CHECK(st::trick_counts({one}).size() == 1 && st::gaps_found({one}).size() == 1 && st::gaps_found({one})[0].name == "TABLE TRANSFER" &&
+              st::gaps_found({one})[0].times == 2 && st::gaps_found({one})[0].level == 1);
+        CHECK(st::level_places({}).size() == 13 && !st::level_places({})[1].any() && st::skater_places({}).size() == 20);
+    }
+    // what a trick's name says
+    {
+        CHECK(st::trick_kind("[TABLE TRANSFER]") == st::TrickKind::gap && st::trick_kind("BIG DROP") == st::TrickKind::bonus &&
+              st::trick_kind("Kissed the Rail") == st::TrickKind::bonus && st::trick_kind("WALL RIDE") == st::TrickKind::wall && st::trick_kind("wallie") == st::TrickKind::wall);
+        CHECK(st::trick_kind("nose manual") == st::TrickKind::manual && st::trick_kind("manual") == st::TrickKind::manual && st::trick_kind("BS Boardslide") == st::TrickKind::grind &&
+              st::trick_kind("fs 50-50") == st::TrickKind::grind && st::trick_kind("bs smith") == st::TrickKind::grind && st::trick_kind("FS Overcrook") == st::TrickKind::grind &&
+              st::trick_kind("bs 5-0") == st::TrickKind::grind);
+        CHECK(st::trick_kind("kickflip") == st::TrickKind::air && st::trick_kind("fs shove it") == st::TrickKind::air && st::trick_kind("varial kickflip") == st::TrickKind::air &&
+              st::trick_kind("NO COMPLY") == st::TrickKind::air && st::trick_kind("melon") == st::TrickKind::air && st::trick_kind("rock n roll") == st::TrickKind::lip &&
+              st::trick_kind("{layback grind}") == st::TrickKind::grind && st::trick_kind("{the 900}") == st::TrickKind::air && st::trick_kind("fs 540") == st::TrickKind::air);
+        CHECK(st::is_special_name("{layback grind}") && !st::is_special_name("layback grind") && st::shown_name("{layback grind}") == "layback grind" &&
+              st::shown_name("[GYM RAIL 2 RAIL]") == "GYM RAIL 2 RAIL" && st::match_key("BS Boardslide") == "boardslide");
+        // the catalog: words agree without case or marks; a word cut short with a full stop is the start of the landed one; a stance prefix either way
+        CHECK(st::catalog_matches("front foot impos.", "front foot impossible") && st::catalog_matches("kickflip", "KICKFLIP") && !st::catalog_matches("kickflip", "kickflip to indy") &&
+              st::catalog_matches("fs shove it", "FS SHOVE IT") && st::catalog_matches("layback grind", "{layback grind}") && st::catalog_matches("bluntslide", "BS Bluntslide") &&
+              !st::catalog_matches("impos.", "front foot impossible") && !st::catalog_matches("", "x"));
+        const std::vector<st::CatalogTrick> catalog = {{"kickflip", "Kickflip", st::TrickKind::air, false}, {"front foot impos.", "Front Foot Impos.", st::TrickKind::air, false},
+                                                       {"bluntslide", "Bluntslide", st::TrickKind::grind, false}, {"manual", "Manual", st::TrickKind::manual, false},
+                                                       {"layback grind", "Layback Grind", st::TrickKind::grind, true}, {"the 900", "The 900", st::TrickKind::air, true}};
+        st::Visit tv = make(40, "2026-12-01 10:00:00", "free", 0, 0, 60000);
+        tv.tricks = {{"KICKFLIP", 7, 2}, {"front foot impossible", 1, 0}, {"Kickflip", 3, 0}, {"{layback grind}", 2, 0}, {"BIG DROP", 9, 0}, {"pop shove it", 1, 0},
+                     {"[TABLE TRANSFER]", 4, 0}, {"Ollie", 0, 0, 3, 1}};
+        const std::vector<std::size_t> never = st::never_landed({tv}, catalog);
+        CHECK(never == std::vector<std::size_t>({3}));   // the manual; the grind is not listed (grinds cannot be told honestly), a trick not in the catalog is not either
+        CHECK(st::never_landed({tv}, catalog, true) == std::vector<std::size_t>({5}) && (st::catalog_reach({tv}, catalog) == std::pair<std::int64_t, std::int64_t>(2, 3)) &&
+              (st::catalog_reach({tv}, catalog, true) == std::pair<std::int64_t, std::int64_t>(1, 2)) && st::never_landed({}, catalog).size() == 3);
+        CHECK(st::vocabulary({tv}) == 4 && st::specials_landed({tv}).size() == 1 && st::specials_landed({tv})[0].landed == 2);   // kickflip, ffi, layback, pop shove it
+        const st::TrickSplit split = st::trick_split({tv});
+        CHECK(split.landed[static_cast<int>(st::TrickKind::air)] == 12 && split.landed[static_cast<int>(st::TrickKind::grind)] == 2 &&
+              split.landed[static_cast<int>(st::TrickKind::bonus)] == 9 && split.landed[static_cast<int>(st::TrickKind::gap)] == 4 && split.specials == 2 && split.total() == 27);
+        // the signature trick is never a bonus; the pony needs 20 landings and leaves bonuses out
+        CHECK(st::signature_trick({tv}).name == "KICKFLIP" && st::signature_trick({tv}).value == 10);
+        CHECK(!st::one_trick_pony({tv}).known && st::one_trick_pony({tv}).need == "20 tricks landed (14 so far)");
+        tv.tricks.push_back({"heelflip", 10, 0});   // ties kickflip: by name, heelflip leads
+        const st::Pony pony = st::one_trick_pony({tv});
+        CHECK(pony.known && pony.trick == "heelflip" && pony.permille == 417 && pony.title == "One-Trick Pony");
+        tv.tricks.push_back({"melon", 30, 0});   // 30 of 54: the top trick changes
+        CHECK(st::one_trick_pony({tv}).trick == "melon" && st::one_trick_pony({tv}).permille == 556);
+        tv.tricks = {{"a", 5, 0}, {"b", 5, 0}, {"c", 5, 0}, {"d", 5, 0}, {"e", 4, 0}, {"f", 4, 0}};
+        CHECK(st::one_trick_pony({tv}).title == "Creature of Habit");   // 5 of 28: 179
+        tv.tricks.push_back({"g", 10, 0});
+        tv.tricks[6].landed = 4;
+        tv.tricks.push_back({"h", 4, 0});
+        CHECK(st::one_trick_pony({tv}).title == "Mixed Bag");   // 5 of 36: 139
+    }
+    // records and history (S10): days across a month end and a year end, a visit just after midnight, timelines and ties
+    {
+        CHECK(st::days_from_civil(1970, 1, 1) == 0 && st::days_from_civil(2026, 12, 2) - st::days_from_civil(2026, 11, 30) == 2 &&
+              st::days_from_civil(2027, 1, 1) - st::days_from_civil(2026, 12, 31) == 1 && st::days_from_civil(2024, 3, 1) - st::days_from_civil(2024, 2, 28) == 2);
+        const std::int64_t d = st::days_from_civil(2026, 12, 2);
+        CHECK(st::civil_from_days(d).year == 2026 && st::civil_from_days(d).month == 12 && st::civil_from_days(d).day == 2 && st::weekday(d) == 2 && st::weekday(0) == 3);
+        CHECK(st::day_number("2026-12-02 00:00:05") == d && !st::day_number("nope") && !st::day_number("2026-13-01") && st::day_text(d) == "2 Dec 2026" &&
+              st::hour_of("2026-12-02 00:00:05") == 0 && st::hour_of("2026-12-02 23:59:59") == 23 && st::hour_of("2026-12-02") == -1);
+        const auto at = [&make](std::int64_t id, const char* date, std::int64_t millis, std::int64_t bails = 0) {
+            st::Visit v = make(id, date, "free", 0, 0, millis);
+            v.counters = {{"bails", bails}, {"session", id}};
+            return v;
+        };
+        // a streak across a month end and a year end; the current one ends today or yesterday
+        const std::vector<st::Visit> run = {at(1, "2026-12-30 20:00:00", 60000), at(2, "2026-12-31 23:59:00", 60000), at(3, "2027-01-01 00:01:00", 60000),
+                                            at(4, "2027-01-03 10:00:00", 60000), at(5, "2026-11-30 10:00:00", 60000), at(6, "2026-12-01 10:00:00", 60000)};
+        const std::int64_t jan3 = st::days_from_civil(2027, 1, 3);
+        CHECK(st::streaks(run, jan3).longest == 3 && st::streaks(run, jan3).longest_end == st::days_from_civil(2027, 1, 1) && st::streaks(run, jan3).current == 1 &&
+              st::streaks(run, jan3 + 1).current == 1 && st::streaks(run, jan3 + 2).current == 0 && st::streaks({}, jan3).longest == 0);
+        CHECK(st::millis_per_day(run).size() == 6 && st::millis_per_day(run).at(st::days_from_civil(2027, 1, 1)) == 60000);   // just after midnight: the new day
+        CHECK(st::streaks({at(1, "2026-12-02 10:00:00", 1000)}, d).current == 1 && st::streaks({at(1, "2026-12-02 10:00:00", 1000)}, d).longest == 1);
+        // a record's timeline: each move, a tie does not move it, a marked visit never does; how long it has stood
+        st::Visit r1 = at(10, "2026-11-01 10:00:00", 1000), r2 = at(11, "2026-11-05 10:00:00", 1000), r3 = at(12, "2026-11-09 10:00:00", 1000), r4 = at(13, "2026-11-10 10:00:00", 1000);
+        r1.records = {{"top_speed", 2000, ""}};
+        r2.records = {{"top_speed", 2000, ""}};   // a tie
+        r3.records = {{"top_speed", 2100, ""}};
+        r4.records = {{"top_speed", 2500, ""}};
+        r4.cheat = true;
+        const auto steps = st::record_timeline({r1, r2, r3, r4}, "top_speed");
+        CHECK(steps.size() == 2 && steps[0].visit_id == 10 && steps[1].visit_id == 12 && steps[1].value == 2100 && st::record_timeline({r1}, "x").empty());
+        CHECK(st::standing_days("2026-11-09 10:00:00", st::days_from_civil(2026, 11, 21)) == 12 && st::standing_text(12) == "standing for 12 days" &&
+              st::standing_text(0) == "set today" && st::standing_text(1) == "standing for 1 day" && st::standing_days("bad", d) == 0);
+        // when you play: the start's hour and weekday; the titles
+        const st::WhenProfile when = st::when_profile(run);
+        CHECK(when.by_hour[0] == 60000 && when.by_hour[23] == 60000 && when.total == 360000 && when.by_weekday[st::weekday(jan3)] == 60000);
+        CHECK(!st::when_title(run).known && st::when_title(run).need.find("10 minutes") == 0);
+        CHECK(st::when_title({at(1, "2026-12-02 23:00:00", 400000), at(2, "2026-12-02 01:00:00", 300000)}).title == "Night Owl");
+        CHECK(st::when_title({at(1, "2026-12-02 07:00:00", 700000)}).title == "Early Bird");
+        CHECK(st::when_title({at(1, "2026-12-02 12:00:00", 700000)}).title == "Lunch Break Legend" && st::when_title({at(1, "2026-12-02 19:00:00", 700000)}).title == "Prime Time");
+        // 2026-12-05 and 06 are a Saturday and a Sunday: two thirds and three days played
+        CHECK(st::when_title({at(1, "2026-12-05 19:00:00", 400000), at(2, "2026-12-06 19:00:00", 400000), at(3, "2026-12-02 19:00:00", 100000)}).title == "Weekend Warrior");
+        CHECK(st::when_title({at(1, "2026-12-05 19:00:00", 400000), at(2, "2026-12-06 19:00:00", 400000)}).title == "Prime Time");   // two days: not yet
+        // bails a minute by week, the trend over three weeks or more of five minutes
+        const std::vector<st::Visit> weeks = {at(1, "2026-11-02 10:00:00", 600000, 30), at(2, "2026-11-09 10:00:00", 600000, 20), at(3, "2026-11-16 10:00:00", 300000, 5),
+                                              at(4, "2026-11-22 23:00:00", 300000, 5)};   // a Sunday: the same week
+        const auto rates = st::weekly_bails(weeks);
+        CHECK(rates.size() == 3 && rates[2].bails == 10 && rates[2].millis == 600000 && rates[0].start == st::days_from_civil(2026, 11, 2) && st::weekday(rates[1].start) == 0);
+        CHECK(st::bail_trend(rates).known && st::bail_trend(rates).title == "Getting better" && st::bail_trend(rates).why == "from 3.0 to 1.0 bails a minute over 3 weeks");
+        CHECK(!st::bail_trend(st::weekly_bails({weeks[0], weeks[1]})).known && !st::bail_trend({}).known);
+        const std::vector<st::Visit> worse = {at(1, "2026-11-02 10:00:00", 600000, 10), at(2, "2026-11-09 10:00:00", 600000, 10), at(3, "2026-11-16 10:00:00", 600000, 30)};
+        CHECK(st::bail_trend(st::weekly_bails(worse)).title == "More bails lately");
+        // the sessions, newest first
+        const auto rows = st::session_rows(run);
+        CHECK(rows.size() == 6 && rows[0].key == 6 && rows[0].millis == 60000 && rows.back().key == 1 && st::session_rows({}).empty());
+    }
+    // bailed lines' tricks (S11): the trick lines' 6th and 7th columns; an S5 line of 5 columns still reads
+    {
+        st::Visit v = make(60, "2026-12-02 10:00:00", "free", 0, 0, 60000);
+        v.tricks = {{"kickflip", 3, 1, 4, 2}, {"BS Boardslide", 0, 0, 6, 6}};
+        const std::string text = st::header_text() + st::format_visit(v);
+        CHECK(text.find("trick\t60\tkickflip\t3\t1\t4\t2\n") != std::string::npos && text.find("trick\t60\tBS Boardslide\t0\t0\t6\t6\n") != std::string::npos);
+        st::File f = st::parse_text(text);
+        CHECK(f.bad_lines == 0 && f.visits[0].tricks.size() == 2 && f.visits[0].tricks[0].bailed == 4 && f.visits[0].tricks[0].bailed_on == 2 && f.visits[0].tricks[1].bailed_on == 6);
+        f = st::parse_text(st::header_text() + "visit\t1\td\tfree\t0\tHangar\t0\tTony Hawk\t0\t60\ntrick\t1\tollie\t5\t1\ntrick\t1\tnollie\t2\ntrick\t1\tx\t1\t0\t-1\t0\n");
+        CHECK(f.visits[0].tricks.size() == 2 && f.visits[0].tricks[0].bailed == 0 && f.visits[0].tricks[1].switched == 0 && f.bad_lines == 1);
+        const auto counts = st::trick_counts({v});
+        CHECK(counts.size() == 2 && counts[0].name == "kickflip" && counts[0].attempts() == 7 && st::landing_rate(counts[0]) == 429 && st::landing_rate(counts[1]) == 0);
+        CHECK(st::kryptonite({v}).any && st::kryptonite({v}).name == "BS Boardslide" && st::kryptonite({v}).value == 6 && st::most_attempted({v}).name == "kickflip");
+        CHECK(!st::kryptonite({make(1, "d", "free", 0, 0, 1)}).any && st::kryptonite({make(1, "d", "free", 0, 0, 1)}).need == "5 bails on one trick");
+        CHECK(st::has_bailed_tricks({v}) && !st::has_bailed_tricks({make(1, "d", "free", 0, 0, 1)}));
+        // the signature trick still counts landings only: a trick with bails and no landing never wins
+        CHECK(st::signature_trick({v}).name == "kickflip");
+    }
+    // career goals (S12): the fastest time to each, by level and number; a marked visit sets none
+    {
+        st::Visit g1 = make(70, "2026-12-02 10:00:00", "career", 0, 0, 120000), g2 = make(71, "2026-12-02 10:05:00", "career", 0, 1, 120000),
+                  g3 = make(72, "2026-12-02 10:10:00", "career", 0, 0, 120000, true), g4 = make(73, "2026-12-02 10:15:00", "career", 1, 0, 120000);
+        g1.records = {{"goal", 41000, "3. Collect S-K-A-T-E"}, {"goal", 90000, "0. High Score - 10,000"}};
+        g2.records = {{"goal", 35500, "3. Collect S-K-A-T-E"}};
+        g3.records = {{"goal", 1000, "3. Collect S-K-A-T-E"}, {"goal", 2000, "5. Collect 5 Pilot Wings"}};
+        g4.records = {{"goal", 60000, "Barrel Hunt"}};   // no number: kept, after the numbered ones
+        const auto goals = st::goal_times({g1, g2, g3, g4});
+        CHECK(goals.size() == 4 && goals[0].number == 0 && goals[0].words == "High Score - 10,000" && goals[1].number == 3 && goals[1].best == 35500 && goals[1].times == 3 &&
+              goals[1].skater_name == "Bob Burnquist" && goals[2].number == 5 && goals[2].best == -1 && goals[3].level == 1 && goals[3].number == -1);
+        CHECK(st::best_records({g1}).empty() && st::goal_times({}).empty());   // goals are not records
+    }
+    // where you skate and bail (S13): the lines, checkpoints, the heat map and the hotspot
+    {
+        st::Visit v = make(80, "2026-12-02 10:00:00", "free", 0, 0, 60000);
+        v.cell_size = 582;
+        v.cells = {{0, 0, 1500}, {-1, 3, 200}};
+        v.bail_spots = {{100, 200, 'r'}, {-700, 1800, 'a'}};
+        const std::string text = st::header_text() + st::format_visit(v);
+        CHECK(text.find("cells\t80\t582\t0,0,1500\t-1,3,200\n") != std::string::npos && text.find("bails\t80\t100,200,r\t-700,1800,a\n") != std::string::npos);
+        st::File f = st::parse_text(text);
+        CHECK(f.bad_lines == 0 && f.visits[0].cell_size == 582 && f.visits[0].cells.size() == 2 && f.visits[0].cells[1].cz == 3 && f.visits[0].bail_spots.size() == 2 &&
+              f.visits[0].bail_spots[1].doing == 'a');
+        // a later checkpoint without places keeps them; a later places line replaces them; a column that cannot be read is left out
+        st::Visit later = v;
+        later.millis = 90000;
+        later.cells.clear();
+        later.bail_spots.clear();
+        f = st::parse_text(text + st::format_visit(later));
+        CHECK(f.visits.size() == 1 && f.visits[0].millis == 90000 && f.visits[0].cells.size() == 2 && f.visits[0].bail_spots.size() == 2);
+        f = st::parse_text(text + st::format_visit(later) + "cells\t80\t582\t5,5,100\tjunk\t1,2\nbails\t80\t1,2,g\n");
+        CHECK(f.visits[0].cells.size() == 1 && f.visits[0].cells[0].cx == 5 && f.visits[0].bail_spots.size() == 1 && f.bad_lines == 0);
+        CHECK(st::parse_text(st::header_text() + "cells\t99\t582\t1,1,1\n").bad_lines == 1 && st::parse_text(text + "cells\t80\t0\t1,1,1\n").bad_lines == 1);
+        // the heat map sums the cells of the level's visits; the hotspot needs three bails in a cell
+        st::Visit w = v;
+        w.id = 81;
+        w.cells = {{0, 0, 500}};
+        w.bail_spots = {{10, 20, 'r'}, {300, 300, 'g'}, {-700, 1800, 'a'}};
+        const st::Heat heat = st::heat_map({v, w});
+        CHECK(heat.cell_size == 582 && heat.cells.size() == 2 && heat.cells.at({0, 0}) == 2000 && heat.max_millis == 2000 && heat.bails.size() == 5 && heat.min_cx == -2 &&
+              heat.max_cz == 3 && heat.min_cz == 0);
+        const st::Hotspot hot = st::bail_hotspot(heat);
+        CHECK(hot.any && hot.cx == 0 && hot.cz == 0 && hot.bails == 3 && hot.doing == 'r' && !st::bail_hotspot(st::heat_map({v})).any && !st::heat_map({}).any());
+        CHECK(st::cell_of(581, 582) == 0 && st::cell_of(582, 582) == 1 && st::cell_of(-1, 582) == -1 && st::cell_of(-582, 582) == -1 && st::cell_of(-583, 582) == -2);
+    }
+
     // the variable: always the file (not a setting), no file given leaves it empty
     const auto value = [](const std::vector<std::pair<std::string, std::string>>& env, const char* name) {
         for (const auto& [key, text] : env) {

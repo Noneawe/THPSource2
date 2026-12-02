@@ -15,12 +15,17 @@
 //   totals but sets no record), the seconds skated (to the millisecond; level time only, never a pause or a menu), then any number of `key=value` counters. A
 //   value is a whole number (distances are in the game's units); the keys are S3 to S5's, and a reader keeps one it does not know. The key `session` is the number
 //   the visits of one game start share (the game's start in unix time): sessions are the visits with the same one.
-// trick: the visit id, the trick's name, the times it was landed, the times done switch. (S5)
-// record: the visit id, the record's key, its value (a whole number, the larger the better) and an optional text. (S4, S5)
+// trick: the visit id, the trick's name, the times it was landed, the times done switch (S5), the times it was in a line that ended in a bail and the times it
+//   was that line's last trick (S11; a file of S5 has the first four columns only).
+// record: the visit id, the record's key, its value (a whole number, the larger the better) and an optional text. (S4, S5) Two keys are lists, not records:
+//   `gap` (value the times landed, text the gap's name; S5) and `goal` (value the milliseconds of skating into the visit, text "N. the goal's words"; S12).
+// cells: the visit id, the cell size in game units, then a column "cx,cz,ms" for each ride cell (S13).
+// bails: the visit id, then a column "x,z,d" for each bail: where (game units) and what the skater was doing (a letter, Spot::doing) (S13).
 //
 // The same visit id may appear more than once: **the last `visit` line of an id wins**, and the `trick` and `record` lines after it replace those of the earlier
-// ones. That is how the game writes a checkpoint during play without rewriting the file: it only ever appends. A reader skips a kind or a column it does not
-// know (a later version's), and a line it cannot read is skipped and counted, never fatal: the file is the player's, plain text they may edit.
+// ones. That is how the game writes a checkpoint during play without rewriting the file: it only ever appends. `cells` and `bails` are written at fewer
+// checkpoints (they are long): the last line of each kind for an id wins, and a later `visit` line without them keeps the earlier ones. A reader skips a kind or a
+// column it does not know (a later version's), and a line it cannot read is skipped and counted, never fatal: the file is the player's, plain text they may edit.
 #pragma once
 
 #include "launcher/scores.hpp"   // the level and skater names, and the small text helpers
@@ -46,12 +51,27 @@ inline constexpr const char* kMagic = "# THPSource2 stats v1";
 inline constexpr const char* kFileName = "stats.tsv";   // not a *.SAV: the memory card's scan of "<Saves>\*.SAV" passes it by
 inline constexpr const char* kSessionKey = "session";
 inline constexpr const char* kGapKey = "gap";   // a record line per gap landed in the visit: value the times, text the gap's name (S5); not a record
+inline constexpr const char* kGoalKey = "goal"; // a record line per career goal got in the visit: value the ms into it, text "N. the goal's words" (S12); not a record
 inline constexpr int kLevelCount = opentony::scores::kLevelCount;
 
 struct Trick {
     std::string name;
     std::int64_t landed = 0;
     std::int64_t switched = 0;   // of those, done switch
+    std::int64_t bailed = 0;     // times in a line that ended in a bail (S11; 0 in a file written before it)
+    std::int64_t bailed_on = 0;  // of those, the line's last trick: the one the skater was doing when they bailed (S11)
+};
+
+// Where a visit's skater rode and bailed (S13): ride cells of `cell_size` game units square over x and z, with the time in each, and a spot for each bail
+struct Cell {
+    std::int32_t cx = 0;   // the cell: floor(x / cell_size), floor(z / cell_size)
+    std::int32_t cz = 0;
+    std::int64_t millis = 0;
+};
+struct Spot {
+    std::int32_t x = 0;    // game units (Q12 shifted off), y points down so x and z are the ground
+    std::int32_t z = 0;
+    char doing = '-';      // what the skater was doing at the bail: g ground, m manual, a air, r rail, w wall, l lip, - unknown
 };
 
 struct Record {
@@ -73,6 +93,9 @@ struct Visit {
     std::map<std::string, std::int64_t> counters;
     std::vector<Trick> tricks;
     std::vector<Record> records;
+    std::int32_t cell_size = 0;  // S13: the ride cells' size in game units (0: none)
+    std::vector<Cell> cells;
+    std::vector<Spot> bail_spots;
     std::size_t order = 0;       // the place of the visit's first line among the file's visits: the reader's, not written
 
     std::int64_t counter(const std::string& key) const {
@@ -149,7 +172,25 @@ inline std::string format_visit_line(const Visit& v) {
 }
 
 inline std::string format_trick_line(std::int64_t visit_id, const Trick& t) {
-    return "trick\t" + std::to_string(visit_id) + "\t" + detail::clean(t.name) + "\t" + std::to_string(t.landed) + "\t" + std::to_string(t.switched);
+    return "trick\t" + std::to_string(visit_id) + "\t" + detail::clean(t.name) + "\t" + std::to_string(t.landed) + "\t" + std::to_string(t.switched) + "\t" +
+           std::to_string(t.bailed) + "\t" + std::to_string(t.bailed_on);
+}
+
+inline std::string format_cells_line(std::int64_t visit_id, std::int32_t cell_size, const std::vector<Cell>& cells) {
+    std::string line = "cells\t" + std::to_string(visit_id) + "\t" + std::to_string(cell_size);
+    for (const Cell& c : cells) {
+        line += "\t" + std::to_string(c.cx) + "," + std::to_string(c.cz) + "," + std::to_string(c.millis);
+    }
+    return line;
+}
+
+inline std::string format_bails_line(std::int64_t visit_id, const std::vector<Spot>& spots) {
+    std::string line = "bails\t" + std::to_string(visit_id);
+    for (const Spot& s : spots) {
+        const char d = (s.doing >= 'a' && s.doing <= 'z') ? s.doing : '-';
+        line += "\t" + std::to_string(s.x) + "," + std::to_string(s.z) + "," + std::string(1, d);
+    }
+    return line;
 }
 
 inline std::string format_record_line(std::int64_t visit_id, const Record& r) {
@@ -164,6 +205,12 @@ inline std::string format_visit(const Visit& v) {
     }
     for (const Record& r : v.records) {
         text += format_record_line(v.id, r) + "\n";
+    }
+    if (v.cell_size > 0 && !v.cells.empty()) {
+        text += format_cells_line(v.id, v.cell_size, v.cells) + "\n";
+    }
+    if (!v.bail_spots.empty()) {
+        text += format_bails_line(v.id, v.bail_spots) + "\n";
     }
     return text;
 }
@@ -209,9 +256,34 @@ struct File {
     bool missing = false;        // no file (or it cannot be opened)
 };
 
+namespace detail {
+// "a,b,c" as three parts (no more, no fewer)
+inline bool three_parts(std::string_view text, std::string_view out[3]) {
+    for (int k = 0; k < 2; ++k) {
+        const std::size_t comma = text.find(',');
+        if (comma == std::string_view::npos) {
+            return false;
+        }
+        out[k] = text.substr(0, comma);
+        text.remove_prefix(comma + 1);
+    }
+    out[2] = text;
+    return text.find(',') == std::string_view::npos;
+}
+inline bool small_int(std::string_view text, std::int32_t& out) {
+    const auto n = number(text);
+    if (!n || *n < -100000000 || *n > 100000000) {
+        return false;
+    }
+    out = static_cast<std::int32_t>(*n);
+    return true;
+}
+}  // namespace detail
+
 inline File parse_text(std::string_view text) {
     File file;
     std::map<std::int64_t, std::size_t> at;   // visit id -> its place in file.visits
+    std::map<std::int64_t, std::pair<bool, bool>> fresh;   // visit id -> its cells, its bails came after its last visit line (else a new line replaces them)
     std::size_t start = 0;
     while (start < text.size()) {
         std::size_t end = text.find('\n', start);
@@ -236,14 +308,64 @@ inline File parse_text(std::string_view text) {
                 ++file.bad_lines;
                 continue;
             }
-            const auto known = at.find(visit->id);
+            const std::int64_t vid = visit->id;
+            fresh[vid] = {false, false};
+            const auto known = at.find(vid);
             if (known == at.end()) {
                 visit->order = file.visits.size();
                 at[visit->id] = file.visits.size();
                 file.visits.push_back(std::move(*visit));
             } else {
                 visit->order = known->second;   // a checkpoint: replaces the visit, and with it the earlier trick and record lines
-                file.visits[known->second] = std::move(*visit);
+                Visit& old = file.visits[known->second];
+                visit->cell_size = old.cell_size;   // the places stay until a later line of their own (they are written at fewer checkpoints)
+                visit->cells = std::move(old.cells);
+                visit->bail_spots = std::move(old.bail_spots);
+                old = std::move(*visit);
+            }
+        } else if (f[0] == "cells" || f[0] == "bails") {
+            const auto id = f.size() > 1 ? detail::number(f[1]) : std::nullopt;
+            const auto known = id ? at.find(*id) : at.end();
+            if (known == at.end()) {
+                ++file.bad_lines;
+                continue;
+            }
+            Visit& visit = file.visits[known->second];
+            const bool cells = f[0] == "cells";
+            std::int32_t size = 0;
+            if (cells && (f.size() < 3 || !detail::small_int(f[2], size) || size <= 0)) {
+                ++file.bad_lines;
+                continue;
+            }
+            auto& [cells_fresh, bails_fresh] = fresh[*id];
+            if (cells) {
+                if (!cells_fresh) {
+                    visit.cells.clear();
+                }
+                cells_fresh = true;
+                visit.cell_size = size;
+            } else {
+                if (!bails_fresh) {
+                    visit.bail_spots.clear();
+                }
+                bails_fresh = true;
+            }
+            for (std::size_t k = cells ? 3 : 2; k < f.size(); ++k) {   // a column that cannot be read is left out (the line counts)
+                std::string_view part[3];
+                if (!detail::three_parts(f[k], part)) {
+                    continue;
+                }
+                std::int32_t a = 0, b = 0, c = 0;
+                if (!detail::small_int(part[0], a) || !detail::small_int(part[1], b)) {
+                    continue;
+                }
+                if (cells) {
+                    if (detail::small_int(part[2], c) && c > 0) {
+                        visit.cells.push_back(Cell{a, b, c});
+                    }
+                } else {
+                    visit.bail_spots.push_back(Spot{a, b, part[2].size() == 1 && part[2][0] >= 'a' && part[2][0] <= 'z' ? part[2][0] : '-'});
+                }
             }
         } else if (f[0] == "trick" || f[0] == "record") {
             const auto id = f.size() > 1 ? detail::number(f[1]) : std::nullopt;
@@ -257,11 +379,13 @@ inline File parse_text(std::string_view text) {
             if (is_trick) {
                 const auto landed = detail::number(f[3]);
                 const auto switched = f.size() > 4 ? detail::number(f[4]) : std::optional<std::int64_t>(0);
-                if (!landed || *landed < 0 || !switched || *switched < 0) {
+                const auto bailed = f.size() > 5 ? detail::number(f[5]) : std::optional<std::int64_t>(0);      // S11's columns: absent before it
+                const auto bailed_on = f.size() > 6 ? detail::number(f[6]) : std::optional<std::int64_t>(0);
+                if (!landed || *landed < 0 || !switched || *switched < 0 || !bailed || *bailed < 0 || !bailed_on || *bailed_on < 0) {
                     ++file.bad_lines;
                     continue;
                 }
-                visit.tricks.push_back(Trick{std::string(f[2]), *landed, *switched});
+                visit.tricks.push_back(Trick{std::string(f[2]), *landed, *switched, *bailed, *bailed_on});
             } else {
                 const auto value = detail::number(f[3]);
                 if (!value) {
@@ -382,11 +506,87 @@ inline std::map<std::string, Totals> by_mode(const std::vector<Visit>& visits) {
     return out;
 }
 
-// A trick across all visits; tricks are the same without regard to case (the game's own spelling of a name varies: "varial kickflip", "VARIAL KICKFLIP"), and the name shown is the first one seen
+// ---- what a trick's name says (S9, S12; the plan's Standing facts) ----
+// The game's stack names its entries in its own case, with two marks: a gap is in square brackets ("[TABLE TRANSFER]": some gaps come as ordinary entries, not
+// as kind 2) and a special in braces ("{layback grind}": the trick scripts' names carry the braces and the stack keeps them). Grinds are named with the stance
+// ("BS Boardslide", "fs 50-50"). A few entries are bonuses the game gives for a moment, not tricks ("BIG DROP", "Kissed the Rail").
+enum class TrickKind { air, grind, manual, lip, wall, bonus, gap };
+inline constexpr int kTrickKindCount = 7;
+inline constexpr const char* kTrickKindNames[kTrickKindCount] = {"Air tricks", "Grinds", "Manuals", "Lip tricks", "Wall rides", "Bonuses", "Gaps"};
+
+inline bool is_gap_name(std::string_view name) { return !name.empty() && name.front() == '['; }
+inline bool is_special_name(std::string_view name) { return !name.empty() && name.front() == '{'; }
+
+// The name to show: the marks taken off ("{layback grind}" -> "layback grind")
+inline std::string shown_name(std::string_view name) {
+    while (!name.empty() && (name.front() == '{' || name.front() == '[' || name.front() == ' ')) {
+        name.remove_prefix(1);
+    }
+    while (!name.empty() && (name.back() == '}' || name.back() == ']' || name.back() == ' ')) {
+        name.remove_suffix(1);
+    }
+    return std::string(name);
+}
+
+// The key a trick is matched by: lower case, the marks off, a stance prefix ("bs ", "fs ") off
+inline std::string match_key(std::string_view name) {
+    std::string key = detail::lower(shown_name(name));
+    if (key.size() > 3 && (key.rfind("bs ", 0) == 0 || key.rfind("fs ", 0) == 0)) {
+        key.erase(0, 3);
+    }
+    return key;
+}
+
+// The lip tricks of the game's trick list (TRICKS.BIN; the launcher's catalog reads the same names): a lip trick's name has no other sign
+inline constexpr const char* kLipTricks[] = {"180 rock n roll", "axle stall", "disaster", "eggplant", "gymnast plant", "handplant", "mute invert", "nosepick",
+                                             "nosestall", "one foot invert", "rock n roll", "ho ho handplant"};
+inline constexpr const char* kBonusNames[] = {"big drop", "kissed the rail"};
+
+inline TrickKind trick_kind(std::string_view name) {
+    if (is_gap_name(name)) {
+        return TrickKind::gap;
+    }
+    const std::string lower = detail::lower(shown_name(name));
+    for (const char* bonus : kBonusNames) {
+        if (lower == bonus) {
+            return TrickKind::bonus;
+        }
+    }
+    if (lower == "wall ride" || lower == "wallie" || lower == "wallplant") {
+        return TrickKind::wall;
+    }
+    const std::string key = match_key(name);
+    for (const char* lip : kLipTricks) {
+        if (key == lip) {
+            return TrickKind::lip;
+        }
+    }
+    if (key.find("manual") != std::string::npos || key.find("nose man.") != std::string::npos || key == "casper" || key.rfind("casper to", 0) == 0) {
+        return TrickKind::manual;
+    }
+    static const char* const kGrindWords[] = {"grind", "slide", "50-50", "5-0", "smith", "feeble", "crook", "hang ten", "hurricane", "overturn", "big hitter",
+                                              "fandangle"};
+    const bool stance = lower.size() > 3 && (lower.rfind("bs ", 0) == 0 || lower.rfind("fs ", 0) == 0);
+    for (const char* word : kGrindWords) {
+        if (key.find(word) != std::string::npos) {
+            return TrickKind::grind;
+        }
+    }
+    if (stance && key != "shove it" && key != "540" && key.find("flip") == std::string::npos && key.find("shove") == std::string::npos) {
+        return TrickKind::grind;   // a stance prefix and no flip: a grind the list above does not name
+    }
+    return TrickKind::air;
+}
+
+// A trick across all visits; tricks are the same without regard to case (the game's own spelling of a name varies: "varial kickflip", "VARIAL KICKFLIP"), and the
+// name shown is the first one seen. Gaps ("[...]") are not tricks and are left out (gaps_found has them).
 struct TrickCount {
     std::string name;
     std::int64_t landed = 0;
     std::int64_t switched = 0;
+    std::int64_t bailed = 0;      // times in a bailed line (S11)
+    std::int64_t bailed_on = 0;   // times the last trick of a bailed line
+    std::int64_t attempts() const { return landed + bailed; }
 };
 
 // Most landed first, ties by name
@@ -395,14 +595,19 @@ inline std::vector<TrickCount> trick_counts(const std::vector<Visit>& visits) {
     std::vector<TrickCount> out;
     for (const Visit& v : visits) {
         for (const Trick& t : v.tricks) {
+            if (is_gap_name(t.name)) {
+                continue;
+            }
             const std::string key = detail::lower(t.name);
             auto found = at.find(key);
             if (found == at.end()) {
                 found = at.emplace(key, out.size()).first;
-                out.push_back(TrickCount{t.name, 0, 0});
+                out.push_back(TrickCount{t.name, 0, 0, 0, 0});
             }
             out[found->second].landed += t.landed;
             out[found->second].switched += t.switched;
+            out[found->second].bailed += t.bailed;
+            out[found->second].bailed_on += t.bailed_on;
         }
     }
     std::stable_sort(out.begin(), out.end(), [](const TrickCount& a, const TrickCount& b) {
@@ -430,8 +635,8 @@ inline std::map<std::string, BestRecord> best_records(const std::vector<Visit>& 
             continue;
         }
         for (const Record& r : v.records) {
-            if (r.key == kGapKey) {
-                continue;   // a gap landed in the visit: a list (gaps_found), not a record
+            if (r.key == kGapKey || r.key == kGoalKey) {
+                continue;   // a gap landed or a goal got in the visit: lists (gaps_found, goal_times), not records
             }
             const auto found = best.find(r.key);
             if (found != best.end() && found->second.value >= r.value) {
@@ -462,18 +667,31 @@ struct GapFound {
     std::int64_t times = 0;
 };
 
+// A gap is a `gap` record (S5: a kind 2 entry) or a trick line whose name is in square brackets (the game pushes some gaps as ordinary entries); the name is
+// shown without the brackets
 inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
     std::map<std::pair<int, std::string>, GapFound> found;
+    const auto add = [&found](int level, const std::string& name, std::int64_t times) {
+        const std::string shown = shown_name(name);
+        if (shown.empty()) {
+            return;
+        }
+        GapFound& g = found[{level, detail::lower(shown)}];
+        if (g.name.empty()) {
+            g = GapFound{level, shown, 0};
+        }
+        g.times += std::max<std::int64_t>(times, 0);
+    };
     for (const Visit& v : visits) {
         for (const Record& r : v.records) {
-            if (r.key != kGapKey || r.text.empty()) {
-                continue;
+            if (r.key == kGapKey && !r.text.empty()) {
+                add(v.level, r.text, r.value);
             }
-            GapFound& g = found[{v.level, detail::lower(r.text)}];
-            if (g.name.empty()) {
-                g = GapFound{v.level, r.text, 0};
+        }
+        for (const Trick& t : v.tricks) {
+            if (is_gap_name(t.name) && t.landed > 0) {
+                add(v.level, t.name, t.landed);
             }
-            g.times += std::max<std::int64_t>(r.value, 0);
         }
     }
     std::vector<GapFound> out;
@@ -594,6 +812,7 @@ inline std::string key_label(const std::string& key) {
         {"longest_grind_dist", "Longest grind (distance)"}, {"longest_manual_ms", "Longest manual"}, {"longest_clean_ms", "Longest without a bail"},
         {"lines_landed", "Trick lines landed"}, {"perfect", "Perfect landings"}, {"sloppy", "Sloppy landings"}, {"switch", "Tricks done switch"},
         {"gaps", "Gaps landed"}, {"cash", "Cash collected"}, {"longest_line", "Longest trick line"}, {"best_combo", "Biggest combo"},
+        {"specials", "Specials landed"}, {"special_ms", "Time with the special meter full"}, {"goals", "Career goals got"},
     };
     for (const auto& [k, name] : kNames) {
         if (key == k) {
@@ -650,7 +869,7 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
     rows.push_back({"Sessions played", opentony::scores::thousands(static_cast<std::int64_t>(sessions(visits).size()))});
     rows.push_back({"Days played", opentony::scores::thousands(static_cast<std::int64_t>(visits_per_day(visits).size()))});
     static const char* const kFirst[] = {"dist", "grind_dist", "air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms", "tricks", "bails", "lines_landed",
-                                         "perfect", "sloppy", "switch", "gaps", "cash"};
+                                         "perfect", "sloppy", "switch", "gaps", "specials", "special_ms", "cash", "goals"};
     std::set<std::string> done;
     for (const char* key : kFirst) {
         const auto found = t.counters.find(key);
@@ -914,17 +1133,18 @@ inline std::string per_minute_text(std::int64_t count, std::int64_t millis) {
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
 }
 
-// The trick landed most (trick_counts' order: ties by name)
+// The trick landed most (trick_counts' order: ties by name); a bonus ("BIG DROP") is not a trick of the player's
 inline Pick signature_trick(const std::vector<Visit>& visits) {
-    const std::vector<TrickCount> counts = trick_counts(visits);
     Pick out;
-    if (counts.empty() || counts.front().landed <= 0) {
-        out.need = "a landed trick line";
-        return out;
+    for (const TrickCount& t : trick_counts(visits)) {
+        if (t.landed > 0 && trick_kind(t.name) != TrickKind::bonus) {
+            out.any = true;
+            out.name = shown_name(t.name);
+            out.value = t.landed;
+            return out;
+        }
     }
-    out.any = true;
-    out.name = counts.front().name;
-    out.value = counts.front().landed;
+    out.need = "a landed trick line";
     return out;
 }
 
@@ -1030,6 +1250,885 @@ inline std::vector<std::string> fun_facts(const std::vector<Visit>& visits, Unit
     if (gaps > 0) {
         out.push_back("You have found " + sc::thousands(static_cast<std::int64_t>(gaps)) + (gaps == 1 ? " gap." : " different gaps."));
     }
+    return out;
+}
+
+// ------------------------------------------------------------ the Levels and Skaters sub-pages (S8, S9)
+
+// The visits of one level, or of one skater (copies: a page works on its own subset with the same functions as the whole file)
+template <typename Keep>
+inline std::vector<Visit> visits_where(const std::vector<Visit>& visits, Keep keep) {
+    std::vector<Visit> out;
+    for (const Visit& v : visits) {
+        if (keep(v)) {
+            out.push_back(v);
+        }
+    }
+    return out;
+}
+inline std::vector<Visit> level_visits(const std::vector<Visit>& visits, int level) {
+    return visits_where(visits, [level](const Visit& v) { return v.level == level; });
+}
+inline std::vector<Visit> skater_visits(const std::vector<Visit>& visits, int skater) {
+    return visits_where(visits, [skater](const Visit& v) { return v.skater == skater; });
+}
+
+// A level's or a skater's card: what was done there or with them
+struct Place {
+    int id = -1;
+    std::string name;
+    std::int64_t millis = 0;
+    std::int64_t visits = 0;
+    std::int64_t bails = 0;
+    std::int64_t tricks = 0;
+    std::int64_t dist = 0;
+    bool has_dist = false;   // a visit with the motion counters (S4 on)
+    bool any() const { return visits > 0; }
+};
+
+namespace detail {
+inline void add_place(Place& p, const Visit& v) {
+    ++p.visits;
+    p.millis += v.millis;
+    p.bails += std::max<std::int64_t>(v.counter("bails"), 0);
+    p.tricks += std::max<std::int64_t>(v.counter("tricks"), 0);
+    if (v.counters.count("dist") != 0) {
+        p.has_dist = true;
+        p.dist += std::max<std::int64_t>(v.counter("dist"), 0);
+    }
+}
+}  // namespace detail
+
+// Every level in the game's order (0..12), visited or not, and the custom park (13) once it has a visit
+inline std::vector<Place> level_places(const std::vector<Visit>& visits) {
+    std::vector<Place> out;
+    for (int level = 0; level < kLevelCount; ++level) {
+        Place p;
+        p.id = level;
+        p.name = opentony::scores::level_name(level);
+        for (const Visit& v : visits) {
+            if (v.level == level) {
+                detail::add_place(p, v);
+            }
+        }
+        if (level != opentony::scores::kCustomParkLevel || p.any()) {
+            out.push_back(std::move(p));
+        }
+    }
+    return out;
+}
+
+// Every skater in the game's order (0..19), skated or not; visits of an unknown skater are not a card
+inline std::vector<Place> skater_places(const std::vector<Visit>& visits) {
+    std::vector<Place> out;
+    for (int skater = 0; skater < static_cast<int>(opentony::scores::kSkaterNames.size()); ++skater) {
+        Place p;
+        p.id = skater;
+        p.name = opentony::scores::skater_name(skater);
+        for (const Visit& v : visits) {
+            if (v.skater == skater) {
+                detail::add_place(p, v);
+            }
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+// "Tourist: 4 of 13 levels" (the custom park is not one of the game's levels): the places with a visit, of the ones given that are not the custom park
+inline std::pair<int, int> visited_count(const std::vector<Place>& places, bool levels) {
+    int visited = 0, of = 0;
+    for (const Place& p : places) {
+        if (levels && p.id == opentony::scores::kCustomParkLevel) {
+            continue;
+        }
+        ++of;
+        visited += p.any() ? 1 : 0;
+    }
+    return {visited, of};
+}
+
+// The records the Stats pages show, in this order: the single moments and the longest line. Never `best_combo`: the biggest combo is High Scores' (its Combos
+// board), so Stats does not show it again. A key the page does not know (a later version's) comes after, by its key.
+inline constexpr const char* kRecordKeys[] = {"longest_grind_ms", "longest_grind_dist", "longest_manual_ms", "longest_air_ms", "highest_air",
+                                              "top_speed",        "longest_clean_ms",   "longest_line"};
+inline bool shown_record(const std::string& key) { return key != "best_combo" && key != kGapKey && key != kGoalKey; }
+
+inline std::vector<std::pair<std::string, BestRecord>> record_list(const std::vector<Visit>& visits) {
+    const std::map<std::string, BestRecord> best = best_records(visits);
+    std::vector<std::pair<std::string, BestRecord>> out;
+    std::set<std::string> done;
+    for (const char* key : kRecordKeys) {
+        const auto found = best.find(key);
+        if (found != best.end()) {
+            out.emplace_back(key, found->second);
+        }
+        done.insert(key);
+    }
+    for (const auto& [key, record] : best) {
+        if (done.count(key) == 0 && shown_record(key)) {
+            out.emplace_back(key, record);
+        }
+    }
+    return out;
+}
+
+// One visit picked out of a list: the one with most bails ("Worst day at the office"), the longest ("Marathon"). A tie goes to the earlier visit.
+struct VisitPick {
+    bool any = false;
+    std::size_t index = 0;     // into the visits given
+    std::int64_t value = 0;    // its bails, its milliseconds
+};
+
+inline VisitPick worst_day(const std::vector<Visit>& visits) {
+    VisitPick out;
+    for (std::size_t k = 0; k < visits.size(); ++k) {
+        const std::int64_t bails = visits[k].counter("bails");
+        if (bails > 0 && (!out.any || bails > out.value)) {
+            out = VisitPick{true, k, bails};
+        }
+    }
+    return out;
+}
+
+inline VisitPick marathon(const std::vector<Visit>& visits) {
+    VisitPick out;
+    for (std::size_t k = 0; k < visits.size(); ++k) {
+        if (visits[k].millis > 0 && (!out.any || visits[k].millis > out.value)) {
+            out = VisitPick{true, k, visits[k].millis};
+        }
+    }
+    return out;
+}
+
+// The skaters used on a level, or the levels skated by a skater: most time first, a tie to the one played first
+struct UseRow {
+    int id = -1;
+    std::string name;
+    std::int64_t millis = 0;
+    std::int64_t visits = 0;
+};
+
+namespace detail {
+template <typename Id, typename Name>
+inline std::vector<UseRow> use_rows(const std::vector<Visit>& visits, Id id_of, Name name_of) {
+    std::vector<UseRow> out;
+    std::map<int, std::size_t> at;
+    for (const Visit& v : visits) {
+        const int id = id_of(v);
+        auto found = at.find(id);
+        if (found == at.end()) {
+            found = at.emplace(id, out.size()).first;
+            out.push_back(UseRow{id, name_of(v), 0, 0});
+        }
+        out[found->second].millis += v.millis;
+        ++out[found->second].visits;
+    }
+    std::stable_sort(out.begin(), out.end(), [](const UseRow& a, const UseRow& b) { return a.millis > b.millis; });
+    return out;
+}
+}  // namespace detail
+
+inline std::vector<UseRow> skaters_used(const std::vector<Visit>& visits) {
+    return detail::use_rows(visits, [](const Visit& v) { return v.skater; },
+                            [](const Visit& v) { return v.skater_name.empty() ? std::string(opentony::scores::skater_name(v.skater)) : v.skater_name; });
+}
+inline std::vector<UseRow> levels_skated(const std::vector<Visit>& visits) {
+    return detail::use_rows(visits, [](const Visit& v) { return v.level; },
+                            [](const Visit& v) { return v.level_name.empty() ? std::string(opentony::scores::level_name(v.level)) : v.level_name; });
+}
+
+// The skater by level grid: the time and the visits of each pair that was played, keyed (skater, level)
+struct GridCell {
+    std::int64_t millis = 0;
+    std::int64_t visits = 0;
+};
+inline std::map<std::pair<int, int>, GridCell> skater_level_grid(const std::vector<Visit>& visits) {
+    std::map<std::pair<int, int>, GridCell> out;
+    for (const Visit& v : visits) {
+        GridCell& c = out[{v.skater, v.level}];
+        c.millis += v.millis;
+        ++c.visits;
+    }
+    return out;
+}
+
+// ---- tricks (S9) ----
+
+// The landings by kind (air, grind, manual, lip, wall, bonus) from the trick lines, and the gaps from gaps_found
+struct TrickSplit {
+    std::int64_t landed[kTrickKindCount] = {};
+    std::int64_t specials = 0;   // of all of them, specials (a special is also an air trick, a grind, ...)
+    std::int64_t total() const {
+        std::int64_t n = 0;
+        for (const std::int64_t k : landed) {
+            n += k;
+        }
+        return n;
+    }
+};
+
+inline TrickSplit trick_split(const std::vector<Visit>& visits) {
+    TrickSplit out;
+    for (const Visit& v : visits) {
+        for (const Trick& t : v.tricks) {
+            if (!is_gap_name(t.name)) {
+                out.landed[static_cast<int>(trick_kind(t.name))] += t.landed;
+                out.specials += is_special_name(t.name) ? t.landed : 0;
+            }
+        }
+    }
+    for (const GapFound& g : gaps_found(visits)) {
+        out.landed[static_cast<int>(TrickKind::gap)] += g.times;
+    }
+    return out;
+}
+
+// The different tricks landed (bonuses and gaps are not tricks)
+inline std::int64_t vocabulary(const std::vector<Visit>& visits) {
+    std::int64_t n = 0;
+    for (const TrickCount& t : trick_counts(visits)) {
+        n += t.landed > 0 && trick_kind(t.name) != TrickKind::bonus ? 1 : 0;
+    }
+    return n;
+}
+
+// The One-Trick Pony index: the top trick's share of every landing (bonuses left out), with a title. Twenty landings first.
+inline constexpr std::int64_t kPonyMinLandings = 20;
+struct Pony {
+    bool known = false;
+    std::string trick;
+    std::int64_t permille = 0;
+    std::string title;   // "One-Trick Pony" (a third or more), "Creature of Habit" (a sixth or more), "Mixed Bag"
+    std::string need;
+};
+inline Pony one_trick_pony(const std::vector<Visit>& visits) {
+    Pony out;
+    std::int64_t all = 0, top = 0;
+    std::string name;
+    for (const TrickCount& t : trick_counts(visits)) {
+        if (trick_kind(t.name) == TrickKind::bonus) {
+            continue;
+        }
+        all += t.landed;
+        if (t.landed > top) {
+            top = t.landed;
+            name = shown_name(t.name);
+        }
+    }
+    if (all < kPonyMinLandings) {
+        out.need = std::to_string(kPonyMinLandings) + " tricks landed (" + std::to_string(all) + " so far)";
+        return out;
+    }
+    out.known = true;
+    out.trick = name;
+    out.permille = (top * 1000 + all / 2) / all;
+    out.title = out.permille >= 333 ? "One-Trick Pony" : out.permille >= 167 ? "Creature of Habit" : "Mixed Bag";
+    return out;
+}
+
+// A trick of the game's own list (the launcher reads TRICKS.BIN through its trick catalog): its name as the list has it, its kind, a special or not
+struct CatalogTrick {
+    std::string name;     // the list's, lower case; a long one is cut short with a full stop ("front foot impos.")
+    std::string label;    // as the launcher shows it
+    TrickKind kind = TrickKind::air;
+    bool special = false;
+};
+
+// A landed name is a catalog trick when their words agree, a catalog word that ends in a full stop being the start of the landed one ("impos." of "impossible"),
+// both without case, marks or a stance prefix
+inline bool catalog_matches(const std::string& catalog_name, std::string_view landed_name) {
+    const auto words = [](std::string_view text) {
+        std::vector<std::string> out;
+        std::string word;
+        for (const char c : text) {
+            if (c == ' ') {
+                if (!word.empty()) {
+                    out.push_back(word);
+                }
+                word.clear();
+            } else {
+                word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+        }
+        if (!word.empty()) {
+            out.push_back(word);
+        }
+        return out;
+    };
+    const std::vector<std::string> a = words(match_key(catalog_name));
+    const std::string landed_lower = detail::lower(shown_name(landed_name));
+    for (const std::string& b_text : {match_key(landed_name), landed_lower}) {   // with and without a stance prefix ("fs shove it" is the list's own name)
+        const std::vector<std::string> b = words(b_text);
+        if (a.size() != b.size() || a.empty()) {
+            continue;
+        }
+        bool same = true;
+        for (std::size_t k = 0; k < a.size() && same; ++k) {
+            if (a[k].size() > 1 && a[k].back() == '.') {
+                same = b[k].compare(0, a[k].size() - 1, a[k], 0, a[k].size() - 1) == 0;
+            } else {
+                same = a[k] == b[k];
+            }
+        }
+        if (same) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// For each catalog trick, the times it was landed (by catalog_matches)
+inline std::vector<std::int64_t> catalog_landed(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog) {
+    std::vector<std::int64_t> out(catalog.size(), 0);
+    const std::vector<TrickCount> counts = trick_counts(visits);
+    for (std::size_t k = 0; k < catalog.size(); ++k) {
+        for (const TrickCount& t : counts) {
+            if (t.landed > 0 && catalog_matches(catalog[k].name, t.name)) {
+                out[k] += t.landed;
+            }
+        }
+    }
+    return out;
+}
+
+// "Never landed yet": the catalog's ordinary flip, grab and lip tricks and manuals with no landing (indices into the catalog). Grinds are left out: the game
+// names them by stance and a base the list does not hold (50-50, boardslide, smith...), so the list cannot say honestly which were never done. Specials are
+// a list of their own (specials = true: the catalog's specials with no landing).
+inline std::vector<std::size_t> never_landed(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog, bool specials = false) {
+    const std::vector<std::int64_t> landed = catalog_landed(visits, catalog);
+    std::vector<std::size_t> out;
+    for (std::size_t k = 0; k < catalog.size(); ++k) {
+        if (landed[k] == 0 && catalog[k].special == specials && (specials || catalog[k].kind != TrickKind::grind)) {
+            out.push_back(k);
+        }
+    }
+    return out;
+}
+
+// How many of the catalog's tricks of that kind (ordinary or specials) were landed, of how many: the never_landed rule's
+inline std::pair<std::int64_t, std::int64_t> catalog_reach(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog, bool specials = false) {
+    const std::vector<std::int64_t> landed = catalog_landed(visits, catalog);
+    std::int64_t got = 0, of = 0;
+    for (std::size_t k = 0; k < catalog.size(); ++k) {
+        if (catalog[k].special == specials && (specials || catalog[k].kind != TrickKind::grind)) {
+            ++of;
+            got += landed[k] > 0 ? 1 : 0;
+        }
+    }
+    return {got, of};
+}
+
+// The specials landed (names in braces), most first
+inline std::vector<TrickCount> specials_landed(const std::vector<Visit>& visits) {
+    std::vector<TrickCount> out;
+    for (const TrickCount& t : trick_counts(visits)) {
+        if (is_special_name(t.name) && t.landed > 0) {
+            out.push_back(t);
+        }
+    }
+    return out;
+}
+
+// ---- bailed lines (S11) ----
+
+// The share of a trick's tries that landed, in permille (a trick with no bailed try is 1000)
+inline std::int64_t landing_rate(const TrickCount& t) {
+    const std::int64_t tries = t.attempts();
+    return tries > 0 ? (t.landed * 1000 + tries / 2) / tries : 0;
+}
+
+// Whether the file has bailed lines' tricks at all (S11 on): before it, Kryptonite and the rates would read as "never bails"
+inline bool has_bailed_tricks(const std::vector<Visit>& visits) {
+    for (const Visit& v : visits) {
+        for (const Trick& t : v.tricks) {
+            if (t.bailed > 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Kryptonite: the trick bailed on most (the last trick of a bailed line), at least five times; a tie to the one landed less, then by name
+inline constexpr std::int64_t kKryptoniteMin = 5;
+inline Pick kryptonite(const std::vector<Visit>& visits) {
+    Pick out;
+    std::optional<TrickCount> best;
+    for (const TrickCount& t : trick_counts(visits)) {
+        if (t.bailed_on < kKryptoniteMin || trick_kind(t.name) == TrickKind::bonus) {
+            continue;
+        }
+        if (!best || t.bailed_on > best->bailed_on || (t.bailed_on == best->bailed_on && t.landed < best->landed)) {
+            best = t;
+        }
+    }
+    if (!best) {
+        out.need = "5 bails on one trick";
+        return out;
+    }
+    out.any = true;
+    out.name = shown_name(best->name);
+    out.value = best->bailed_on;
+    out.millis = best->landed;   // its landings, for the card's line
+    return out;
+}
+
+// Most attempted: landed + bailed, the most; a tie to the trick_counts order (most landed, then by name)
+inline Pick most_attempted(const std::vector<Visit>& visits) {
+    Pick out;
+    std::int64_t best = 0;
+    for (const TrickCount& t : trick_counts(visits)) {
+        if (trick_kind(t.name) != TrickKind::bonus && t.attempts() > best) {
+            best = t.attempts();
+            out.any = true;
+            out.name = shown_name(t.name);
+            out.value = t.attempts();
+            out.millis = t.landed;
+        }
+    }
+    if (!out.any) {
+        out.need = "a trick tried";
+    }
+    return out;
+}
+
+// ---- career goals (S12) ----
+
+// The fastest time to each goal got (the `goal` records: the ms of skating into the visit), one a level and goal, by level and goal number. A visit marked for a
+// cheat counts in `times` and sets no fastest.
+struct GoalTime {
+    int level = 0;
+    int number = -1;          // the goal's place on its level (0..9), -1 when the text has none
+    std::string words;        // "Collect S-K-A-T-E"
+    std::int64_t best = -1;   // ms; -1 when only cheat-marked visits got it
+    std::int64_t times = 0;   // visits that got it
+    std::string date;         // of the fastest
+    std::string skater_name;
+};
+
+inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
+    std::map<std::pair<int, std::string>, GoalTime> found;
+    for (const Visit& v : visits) {
+        for (const Record& r : v.records) {
+            if (r.key != kGoalKey || r.text.empty()) {
+                continue;
+            }
+            int number = -1;
+            std::string words = r.text;
+            const std::size_t dot = r.text.find(". ");
+            if (dot != std::string::npos && dot > 0 && dot <= 2 && std::isdigit(static_cast<unsigned char>(r.text[0]))) {
+                number = std::stoi(r.text.substr(0, dot));
+                words = r.text.substr(dot + 2);
+            }
+            GoalTime& g = found[{v.level, detail::lower(words)}];
+            if (g.words.empty()) {
+                g.level = v.level;
+                g.number = number;
+                g.words = words;
+            }
+            ++g.times;
+            if (!v.cheat && r.value >= 0 && (g.best < 0 || r.value < g.best)) {
+                g.best = r.value;
+                g.date = v.date;
+                g.skater_name = v.skater_name;
+            }
+        }
+    }
+    std::vector<GoalTime> out;
+    for (auto& [key, g] : found) {
+        out.push_back(std::move(g));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const GoalTime& a, const GoalTime& b) {
+        return a.level != b.level ? a.level < b.level : a.number != b.number ? a.number < b.number : a.words < b.words;
+    });
+    return out;
+}
+
+// ---- where you skate and bail (S13) ----
+
+// A level's ride cells summed over its visits (one cell size: a visit with another is left out), its bails, and the extent
+struct Heat {
+    std::int32_t cell_size = 0;
+    std::map<std::pair<std::int32_t, std::int32_t>, std::int64_t> cells;   // (cx, cz) -> ms
+    std::vector<Spot> bails;
+    std::int32_t min_cx = 0, max_cx = 0, min_cz = 0, max_cz = 0;          // over the cells and the bails
+    std::int64_t max_millis = 0;
+    bool any() const { return !cells.empty() || !bails.empty(); }
+};
+
+inline std::int32_t cell_of(std::int32_t units, std::int32_t size) {
+    return size > 0 ? static_cast<std::int32_t>(units >= 0 ? units / size : -((-static_cast<std::int64_t>(units) + size - 1) / size)) : 0;
+}
+
+inline Heat heat_map(const std::vector<Visit>& visits) {
+    Heat out;
+    for (const Visit& v : visits) {
+        if (v.cell_size > 0 && out.cell_size == 0) {
+            out.cell_size = v.cell_size;
+        }
+    }
+    bool first = true;
+    const auto extend = [&](std::int32_t cx, std::int32_t cz) {
+        if (first) {
+            out.min_cx = out.max_cx = cx;
+            out.min_cz = out.max_cz = cz;
+            first = false;
+        }
+        out.min_cx = std::min(out.min_cx, cx);
+        out.max_cx = std::max(out.max_cx, cx);
+        out.min_cz = std::min(out.min_cz, cz);
+        out.max_cz = std::max(out.max_cz, cz);
+    };
+    for (const Visit& v : visits) {
+        if (v.cell_size == out.cell_size && out.cell_size > 0) {
+            for (const Cell& c : v.cells) {
+                std::int64_t& ms = out.cells[{c.cx, c.cz}];
+                ms += c.millis;
+                out.max_millis = std::max(out.max_millis, ms);
+                extend(c.cx, c.cz);
+            }
+        }
+        for (const Spot& s : v.bail_spots) {
+            out.bails.push_back(s);
+            if (out.cell_size > 0) {
+                extend(cell_of(s.x, out.cell_size), cell_of(s.z, out.cell_size));
+            }
+        }
+    }
+    return out;
+}
+
+// The cell with most bails ("Bail hotspot"): at least three there; a tie to the cell first in (cx, cz) order
+struct Hotspot {
+    bool any = false;
+    std::int32_t cx = 0, cz = 0;
+    std::int64_t bails = 0;
+    char doing = '-';   // what most of them were doing
+};
+inline Hotspot bail_hotspot(const Heat& heat) {
+    Hotspot out;
+    if (heat.cell_size <= 0) {
+        return out;
+    }
+    std::map<std::pair<std::int32_t, std::int32_t>, std::map<char, std::int64_t>> at;
+    for (const Spot& s : heat.bails) {
+        ++at[{cell_of(s.x, heat.cell_size), cell_of(s.z, heat.cell_size)}][s.doing];
+    }
+    for (const auto& [cell, doing] : at) {
+        std::int64_t n = 0, most = 0;
+        char what = '-';
+        for (const auto& [d, count] : doing) {
+            n += count;
+            if (count > most) {
+                most = count;
+                what = d;
+            }
+        }
+        if (n >= 3 && n > out.bails) {
+            out = Hotspot{true, cell.first, cell.second, n, what};
+        }
+    }
+    return out;
+}
+
+inline const char* doing_text(char d) {
+    switch (d) {
+        case 'g': return "rolling";
+        case 'm': return "in a manual";
+        case 'a': return "in the air";
+        case 'r': return "on a rail";
+        case 'w': return "on a wall";
+        case 'l': return "on a lip";
+        default: return "skating";
+    }
+}
+
+// ------------------------------------------------------------ the Records and History sub-pages (S10)
+
+// Days as numbers (days since 1970-01-01, the proleptic Gregorian calendar: H. Hinnant's days_from_civil) so a streak crosses a month or a year end
+inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d) {
+    y -= m <= 2 ? 1 : 0;
+    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
+}
+
+struct CivilDate {
+    std::int64_t year = 1970;
+    unsigned month = 1;
+    unsigned day = 1;
+};
+inline CivilDate civil_from_days(std::int64_t z) {
+    z += 719468;
+    const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    const unsigned d = doy - (153 * mp + 2) / 5 + 1;
+    const unsigned m = mp < 10 ? mp + 3 : mp - 9;
+    return CivilDate{static_cast<std::int64_t>(yoe) + era * 400 + (m <= 2 ? 1 : 0), m, d};
+}
+
+// "2026-11-26 21:04:33" (or "2026-11-26") as its day; nothing when it is not a date
+inline std::optional<std::int64_t> day_number(std::string_view date) {
+    if (date.size() < 10 || date[4] != '-' || date[7] != '-') {
+        return std::nullopt;
+    }
+    const auto y = detail::number(date.substr(0, 4));
+    const auto m = detail::number(date.substr(5, 2));
+    const auto d = detail::number(date.substr(8, 2));
+    if (!y || !m || !d || *m < 1 || *m > 12 || *d < 1 || *d > 31) {
+        return std::nullopt;
+    }
+    return days_from_civil(*y, static_cast<unsigned>(*m), static_cast<unsigned>(*d));
+}
+
+// 0 Monday .. 6 Sunday (1970-01-01 was a Thursday)
+inline int weekday(std::int64_t day) { return static_cast<int>(((day % 7) + 7 + 3) % 7); }
+inline constexpr const char* kWeekdayNames[7] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+inline constexpr const char* kMonthNames[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+
+// "26 Nov 2026"
+inline std::string day_text(std::int64_t day) {
+    const CivilDate c = civil_from_days(day);
+    return std::to_string(c.day) + " " + kMonthNames[c.month - 1] + " " + std::to_string(c.year);
+}
+
+// The start's hour (0..23), -1 when the date has none
+inline int hour_of(std::string_view date) {
+    if (date.size() < 13 || date[10] != ' ') {
+        return -1;
+    }
+    const auto h = detail::number(date.substr(11, 2));
+    return h && *h >= 0 && *h < 24 ? static_cast<int>(*h) : -1;
+}
+
+// A record's timeline: each visit that moved it (a larger value than any before, in the file's order; a tie does not move it; marked visits never do)
+struct RecordStep {
+    std::string date;
+    std::int64_t value = 0;
+    std::int64_t visit_id = 0;
+};
+inline std::vector<RecordStep> record_timeline(const std::vector<Visit>& visits, const std::string& key) {
+    std::vector<RecordStep> out;
+    for (const Visit& v : visits) {
+        if (v.cheat) {
+            continue;
+        }
+        for (const Record& r : v.records) {
+            if (r.key == key && (out.empty() || r.value > out.back().value)) {
+                out.push_back(RecordStep{v.date, r.value, v.id});
+            }
+        }
+    }
+    return out;
+}
+
+// "standing for 12 days": the days from the record's date to today (0 today)
+inline std::int64_t standing_days(const std::string& date, std::int64_t today) {
+    const auto day = day_number(date);
+    return day ? std::max<std::int64_t>(today - *day, 0) : 0;
+}
+inline std::string standing_text(std::int64_t days) {
+    return days == 0 ? std::string("set today") : days == 1 ? std::string("standing for 1 day") : "standing for " + std::to_string(days) + " days";
+}
+
+// Time skated each day (the visit's start's local date), oldest first
+inline std::map<std::int64_t, std::int64_t> millis_per_day(const std::vector<Visit>& visits) {
+    std::map<std::int64_t, std::int64_t> out;
+    for (const Visit& v : visits) {
+        if (const auto day = day_number(v.date)) {
+            out[*day] += v.millis;
+        }
+    }
+    return out;
+}
+
+// The streaks of days played in a row: the longest, and the current one (ending today, or yesterday: today may not be played yet)
+struct Streaks {
+    std::int64_t current = 0;
+    std::int64_t longest = 0;
+    std::int64_t longest_end = 0;   // the longest's last day
+};
+inline Streaks streaks(const std::vector<Visit>& visits, std::int64_t today) {
+    Streaks out;
+    std::int64_t run = 0, last = 0;
+    bool any = false;
+    for (const auto& [day, ms] : millis_per_day(visits)) {
+        run = any && day == last + 1 ? run + 1 : 1;
+        if (run > out.longest) {
+            out.longest = run;
+            out.longest_end = day;
+        }
+        last = day;
+        any = true;
+    }
+    out.current = any && (last == today || last == today - 1) ? run : 0;
+    return out;
+}
+
+// When you play: the time by the start's hour and by the day of the week
+struct WhenProfile {
+    std::int64_t by_hour[24] = {};
+    std::int64_t by_weekday[7] = {};
+    std::int64_t total = 0;
+};
+inline WhenProfile when_profile(const std::vector<Visit>& visits) {
+    WhenProfile out;
+    for (const Visit& v : visits) {
+        const int hour = hour_of(v.date);
+        const auto day = day_number(v.date);
+        if (hour < 0 || !day) {
+            continue;
+        }
+        out.by_hour[hour] += v.millis;
+        out.by_weekday[weekday(*day)] += v.millis;
+        out.total += v.millis;
+    }
+    return out;
+}
+
+// The title for when you play: "Weekend Warrior" (Saturday and Sunday two thirds of the time, three days played or more), "Night Owl" (22:00 to 04:59 two fifths),
+// "Early Bird" (05:00 to 09:59 two fifths), else the part of the day with most: "Lunch Break Legend" (10 to 16), "Prime Time" (17 to 21). Ten minutes first.
+inline constexpr std::int64_t kWhenMinMillis = 10 * 60 * 1000;
+struct WhenTitle {
+    bool known = false;
+    std::string title;
+    std::string why;
+    std::string need;
+};
+inline WhenTitle when_title(const std::vector<Visit>& visits) {
+    const WhenProfile p = when_profile(visits);
+    WhenTitle out;
+    if (p.total < kWhenMinMillis) {
+        out.need = "10 minutes of skating (" + duration_text(p.total) + " so far)";
+        return out;
+    }
+    out.known = true;
+    const auto share = [&p](int from, int to) {   // hours from..to, wrapping past midnight; in permille
+        std::int64_t ms = 0;
+        for (int h = from;; h = (h + 1) % 24) {
+            ms += p.by_hour[h];
+            if (h == to) {
+                break;
+            }
+        }
+        return (ms * 1000 + p.total / 2) / p.total;
+    };
+    const std::int64_t weekend = ((p.by_weekday[5] + p.by_weekday[6]) * 1000 + p.total / 2) / p.total;
+    const std::int64_t night = share(22, 4), early = share(5, 9), day = share(10, 16), evening = share(17, 21);
+    if (weekend * 3 >= 2000 && millis_per_day(visits).size() >= 3) {
+        out.title = "Weekend Warrior";
+        out.why = percent_text(weekend) + " of your skating on a Saturday or a Sunday";
+    } else if (night * 5 >= 2000) {
+        out.title = "Night Owl";
+        out.why = percent_text(night) + " of your skating between 10 pm and 5 am";
+    } else if (early * 5 >= 2000) {
+        out.title = "Early Bird";
+        out.why = percent_text(early) + " of your skating between 5 and 10 am";
+    } else if (day >= evening) {
+        out.title = "Lunch Break Legend";
+        out.why = percent_text(day) + " of your skating between 10 am and 5 pm";
+    } else {
+        out.title = "Prime Time";
+        out.why = percent_text(evening) + " of your skating between 5 and 10 pm";
+    }
+    return out;
+}
+
+// Bails a minute by week (weeks from Monday), oldest first, and whether it is falling
+struct WeekRate {
+    std::int64_t start = 0;   // the Monday
+    std::int64_t millis = 0;
+    std::int64_t bails = 0;
+};
+inline std::vector<WeekRate> weekly_bails(const std::vector<Visit>& visits) {
+    std::map<std::int64_t, WeekRate> weeks;
+    for (const Visit& v : visits) {
+        if (const auto day = day_number(v.date)) {
+            const std::int64_t monday = *day - weekday(*day);
+            WeekRate& w = weeks[monday];
+            w.start = monday;
+            w.millis += v.millis;
+            w.bails += std::max<std::int64_t>(v.counter("bails"), 0);
+        }
+    }
+    std::vector<WeekRate> out;
+    for (const auto& [day, w] : weeks) {
+        out.push_back(w);
+    }
+    return out;
+}
+
+// The trend over the weeks with five minutes or more, three such weeks first: the least-squares slope of their bails a minute. "Getting better" when it falls by
+// a tenth or more from the first such week's fitted value to the last's, "More bails lately" when it rises as much, else "Steady".
+inline constexpr std::int64_t kWeekMinMillis = 5 * 60 * 1000;
+struct Trend {
+    bool known = false;
+    std::string title;
+    std::string why;
+    std::string need;
+};
+inline Trend bail_trend(const std::vector<WeekRate>& weeks) {
+    std::vector<std::pair<double, double>> points;   // (week index, bails a minute)
+    for (const WeekRate& w : weeks) {
+        if (w.millis >= kWeekMinMillis) {
+            points.emplace_back(static_cast<double>((w.start - weeks.front().start) / 7), static_cast<double>(w.bails) * 60000.0 / static_cast<double>(w.millis));
+        }
+    }
+    Trend out;
+    if (points.size() < 3) {
+        out.need = "three weeks with 5 minutes of skating (" + std::to_string(points.size()) + " so far)";
+        return out;
+    }
+    out.known = true;
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const auto& [x, y] : points) {
+        sx += x;
+        sy += y;
+        sxx += x * x;
+        sxy += x * y;
+    }
+    const double n = static_cast<double>(points.size());
+    const double slope = (n * sxy - sx * sy) / std::max(n * sxx - sx * sx, 1e-9);
+    const double mean = sy / n, first = mean + slope * (points.front().first - sx / n), last = mean + slope * (points.back().first - sx / n);
+    const auto tenths = [](double rate) {
+        const std::int64_t t = static_cast<std::int64_t>(std::max(rate, 0.0) * 10.0 + 0.5);
+        return std::to_string(t / 10) + "." + std::to_string(t % 10);
+    };
+    out.why = "from " + tenths(first) + " to " + tenths(last) + " bails a minute over " + std::to_string(points.size()) + " weeks";
+    out.title = last <= first * 0.9 ? "Getting better" : last >= first * 1.1 ? "More bails lately" : "Steady";
+    return out;
+}
+
+// The sessions, newest first, each with what it added
+struct SessionRow {
+    std::int64_t key = 0;
+    std::string date;                  // its first visit's
+    std::int64_t millis = 0;
+    std::int64_t tricks = 0;
+    std::int64_t bails = 0;
+    std::vector<std::size_t> visits;   // indices into the visits given, in the file's order
+};
+inline std::vector<SessionRow> session_rows(const std::vector<Visit>& visits) {
+    std::vector<SessionRow> out;
+    for (const Session& s : sessions(visits)) {
+        SessionRow row;
+        row.key = s.key;
+        row.visits = s.visits;
+        row.date = visits[s.visits.front()].date;
+        for (const std::size_t i : s.visits) {
+            row.millis += visits[i].millis;
+            row.tricks += std::max<std::int64_t>(visits[i].counter("tricks"), 0);
+            row.bails += std::max<std::int64_t>(visits[i].counter("bails"), 0);
+        }
+        out.push_back(std::move(row));
+    }
+    std::reverse(out.begin(), out.end());
     return out;
 }
 

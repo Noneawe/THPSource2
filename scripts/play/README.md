@@ -127,6 +127,7 @@ they are tracked now.
 
 | Script | Does |
 |---|---|
-| `s7/shot.sh TSV\|none PAGE OUT.png [W,H]` | the 64-bit launcher (`build/hooks/kits64/THPSource2.exe`: `cmake --build build/hooks/kits64 --target THPSource2`) draws `--page PAGE` (`stats`, `stats-levels`, ...) against that stats file under Wine and Xvfb, in a scratch install `build/s7/inst` whose `Data/Game` links to the test install's |
+| `s7/shot.sh TSV\|none PAGE OUT.png [W,H]` | the 64-bit launcher (`build/hooks/kits64/THPSource2.exe`: `cmake --build build/hooks/kits64 --target THPSource2`) draws `--page PAGE` (`stats`, `stats-levels`, ...) against that stats file under Wine and Xvfb, in a scratch install `build/s7/inst` whose `Data/Game` and `Data/Unpacked` (the trick list) link to the test install's; a level's or a skater's page is `stats-level-N`, `stats-skater-N` |
+| `s12/goal.py FIRST_SEED COUNT` | the Hangar's career through the real menus with trick-heavy random keys and the stats collector on (`build/s12/sSEED/stats.tsv`), a line per seed with its visit's goals: an attempt at the High Score goal headless (none of seeds 1 to 3 reached it) |
 | `s7/makeup.py OUT one\|many` | a made-up `stats.tsv`: one visit, or 60 visits over six levels and four skaters (an Air Junkie, a Nemesis on Marseille) |
 | `s7/bmp2png.py IN.bmp OUT.png` | a `--screenshot` BMP as a PNG (no PIL in the venv) |

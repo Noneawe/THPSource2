@@ -2,6 +2,8 @@
 // a Retry, a pause, a counter reset in the middle, a cheat switched on, a checkpoint then a close, a shutdown with a visit open, the visits that are not visits
 // (shell, load, replay, two players, the demo), a short visit, and the same play sampled at 30, 60 and 120 polls a second. S4's motion; S5's trick stack (a landed
 // line, a bailed one, a gap, a switch trick, a stack seen at every second poll, a line begun in the landing frame, the best combo, the landings, career cash).
+// S11's bailed lines (a line of three, a landing and a bail at one poll, gaps by their brackets, a special), S12's career goals and the special meter, S13's ride
+// cells (the same at 30 and 60 polls a second, a teleport, the 500 bail spots, an hour on one level and the file's size).
 #include "stats_collector.hpp"
 
 #include <cstdio>
@@ -47,6 +49,12 @@ struct FakeStack final : sc::StackReader {
         std::memcpy(out, text.c_str(), text.size() + 1);
     }
     void best_combo_text(char* out, std::size_t size) const override { std::memcpy(out, combo, size); }
+    std::map<int, std::string> goals;   // goal number -> its words (S12)
+    void goal_text(std::int32_t, int goal, char* out, std::size_t size) const override {
+        const auto found = goals.find(goal);
+        const std::string text = found == goals.end() ? std::string() : found->second.substr(0, size - 1);
+        std::memcpy(out, text.c_str(), text.size() + 1);
+    }
     std::uint32_t pointer(const std::string& text) {   // one pointer a spelling, as the game's strings
         for (const auto& [ptr, name] : names) {
             if (name == text) {
@@ -727,7 +735,7 @@ void test_a_landed_line_and_a_bailed_one() {
     r.play(30);
     r.land();
     r.play(30);
-    r.push("heelflip");   // a bailed line: its tricks count for nothing
+    r.push("heelflip");   // a bailed line: its tricks are tries (S11), the last one the trick bailed on
     r.play(10);
     r.push("50-50", 1);
     r.play(10);
@@ -735,8 +743,10 @@ void test_a_landed_line_and_a_bailed_one() {
     r.play(60);
     r.to_shell();
     const st::Visit v = r.read().visits.at(0);
-    CHECK(v.tricks.size() == 3 && v.tricks[0].name == "kickflip" && v.tricks[1].name == "BS Boardslide" && v.tricks[2].name == "manual");
-    CHECK(v.tricks[0].landed == 1 && v.tricks[0].switched == 0 && trick(v, "heelflip") == nullptr && trick(v, "50-50") == nullptr);
+    CHECK(v.tricks.size() == 5 && v.tricks[0].name == "kickflip" && v.tricks[1].name == "BS Boardslide" && v.tricks[2].name == "manual");
+    CHECK(v.tricks[0].landed == 1 && v.tricks[0].switched == 0 && v.tricks[0].bailed == 0);
+    CHECK(trick(v, "heelflip") != nullptr && trick(v, "heelflip")->landed == 0 && trick(v, "heelflip")->bailed == 1 && trick(v, "heelflip")->bailed_on == 0 &&
+          trick(v, "50-50") != nullptr && trick(v, "50-50")->bailed == 1 && trick(v, "50-50")->bailed_on == 1);
     CHECK(v.counter("lines_landed") == 1 && v.counter("tricks") == 3 && v.counter("bails") == 1 && v.counter("gaps") == 0 && v.counter("switch") == 0);
     const st::Record* longest = record_line(v, "longest_line");
     CHECK(longest != nullptr && longest->value == 3 && longest->text == "kickflip + BS Boardslide + manual");
@@ -947,6 +957,164 @@ void test_career_cash() {
     CHECK(v.mode == "career" && v.counter("cash") == 1250);
 }
 
+// S11: a bailed line of three (a gap in it is no trick), a trick both landed and bailed, a line landed and a bail at one poll, a bracketed gap and a special
+void test_bailed_lines() {
+    Rig r("bailed");
+    r.level_start();
+    r.play(30);
+    r.push("kickflip");
+    r.play(4);
+    r.push("[KICKER GAP]");   // a gap that comes as an ordinary entry
+    r.play(4);
+    r.push("BS Boardslide", 1);
+    r.play(4);
+    r.push("nose manual", 1);
+    r.play(4);
+    r.bail();   // the line of the poll before: kickflip, the gap, the boardslide, the manual
+    r.play(60);
+    r.push("kickflip");
+    r.play(4);
+    r.push("{layback grind}", 1);   // a special
+    r.play(4);
+    r.push("[TABLE TRANSFER]");
+    r.play(4);
+    r.land();
+    r.play(30);
+    r.push("heelflip");
+    r.play(4);
+    r.land();
+    r.push("50-50", 1);   // the same frame: the line landed and a bail of the next
+    r.bail();
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    const st::Trick* kf = trick(v, "kickflip");
+    CHECK(kf != nullptr && kf->landed == 1 && kf->bailed == 1 && kf->bailed_on == 0);
+    CHECK(trick(v, "BS Boardslide") != nullptr && trick(v, "BS Boardslide")->bailed == 1 && trick(v, "BS Boardslide")->bailed_on == 0 &&
+          trick(v, "nose manual") != nullptr && trick(v, "nose manual")->bailed_on == 1 && trick(v, "nose manual")->landed == 0);
+    CHECK(trick(v, "[KICKER GAP]") == nullptr && trick(v, "[TABLE TRANSFER]") == nullptr && record_line(v, "gap", "[TABLE TRANSFER]") != nullptr &&
+          record_line(v, "gap", "[KICKER GAP]") == nullptr);   // a gap of a bailed line is not landed
+    CHECK(trick(v, "{layback grind}") != nullptr && trick(v, "{layback grind}")->landed == 1 && v.counter("specials") == 1 && v.counter("gaps") == 1);
+    CHECK(trick(v, "heelflip") != nullptr && trick(v, "heelflip")->landed == 1 && trick(v, "heelflip")->bailed == 0 && trick(v, "50-50") == nullptr);
+    CHECK(v.counter("bails") == 2 && v.counter("lines_landed") == 2 && v.counter("tricks") == 4);
+    // the launcher reads it: the kryptonite needs five
+    CHECK(!st::kryptonite({v}).any && st::has_bailed_tricks({v}) && st::most_attempted({v}).name == "kickflip");
+}
+
+// S12: career goals got in the visit (one already on at the start is not this visit's), their time into it and words; time with the special meter full
+void test_career_goals_and_the_special_meter() {
+    Rig r("goals");
+    r.s.mode = 1;
+    r.stack.goals = {{0, "High Score - 10,000"}, {3, "Collect S-K-A-T-E"}};
+    r.s.goals = 1u << 7;   // on when the visit opens: not this visit's (the game clears the word at the level's start: never seen there)
+    r.level_start();
+    r.play(1);
+    r.play(60 * 10);
+    r.s.goals |= 1u << 3;   // 10 s in
+    r.play(60 * 5);
+    r.s.special = true;   // the meter full for 4 s
+    r.play(60 * 4);
+    r.s.special = false;
+    r.s.goals |= 1u << 0;
+    r.s.goals |= 1u << 5;   // a goal with no words
+    r.play(60 * 2);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    const st::Record* skate = record_line(v, "goal", "3. Collect S-K-A-T-E");
+    const st::Record* score = record_line(v, "goal", "0. High Score - 10,000");
+    CHECK(skate != nullptr && near(skate->value, 10033, 50) && score != nullptr && near(score->value, 19033, 50) && record_line(v, "goal", "5. Goal 6") != nullptr);   // play(1) is two ticks
+    CHECK(record_line(v, "goal", "7. Goal 8") == nullptr && v.counter("goals") == 3);
+    CHECK(near(v.counter("special_ms"), 4000, 34) && st::best_records({v}).count("goal") == 0);
+    const auto goals = st::goal_times({v});
+    CHECK(goals.size() == 3 && goals[0].number == 0 && goals[1].number == 3 && goals[1].words == "Collect S-K-A-T-E" && near(goals[1].best, 10033, 50));
+    // free skate: no goals counted (the word is career's)
+    Rig f("goalsfree");
+    f.level_start();
+    f.s.goals = 1;
+    f.play(60 * 6);
+    f.to_shell();
+    const st::Visit fv = f.read().visits.at(0);
+    CHECK(fv.counters.count("goals") == 0 && record_line(fv, "goal") == nullptr);
+}
+
+// S13: the time in each ride cell is the same at 30 and 60 polls a second; a bail's spot; a teleport paints no cells on its way; 500 spots at most; the places
+// are written at the close and every fifth checkpoint, and an hour on one level stays small
+void test_where_you_ride_and_bail() {
+    std::map<std::pair<int, int>, std::int64_t> by_rate[2];
+    for (int k = 0; k < 2; ++k) {
+        Rig r(k == 0 ? "cells30" : "cells60");
+        const int rate = k == 0 ? 30 : 60;
+        r.level_start();
+        r.moving(1164.0, 0.0, 0.0);   // two cells a second along x
+        r.play(60 * 3, rate);
+        r.moving(0.0, 0.0, -582.0);   // one cell a second towards -z
+        r.play(60 * 2, rate);
+        r.doing(1, 0, 1);   // a bail
+        r.play(60, rate);
+        r.doing(0);
+        r.moving(0.0, 0.0, 0.0);
+        r.play(60 * 2, rate);
+        r.to_shell();
+        const st::Visit v = r.read().visits.at(0);
+        CHECK(v.cell_size == 582 && v.bail_spots.size() == 1 && v.bail_spots[0].doing == 'g');
+        for (const st::Cell& c : v.cells) {
+            by_rate[k][{c.cx, c.cz}] = c.millis;
+        }
+        CHECK(near(v.bail_spots[0].x, 3492, 30) && near(v.bail_spots[0].z, -1164, 30));
+    }
+    CHECK(by_rate[0].size() == by_rate[1].size() && by_rate[0].size() >= 8);
+    for (const auto& [cell, ms] : by_rate[0]) {
+        CHECK(by_rate[1].count(cell) != 0 && near(by_rate[1][cell], ms, 40));
+    }
+    // a teleport: the skater is put back to the start: no cell between is painted
+    {
+        Rig r("teleport");
+        r.level_start();
+        r.play(60 * 3);
+        r.pos[0] = 100000.0;   // 170 cells away in one poll
+        r.play(60 * 3);
+        r.to_shell();
+        const st::Visit v = r.read().visits.at(0);
+        CHECK(v.cells.size() == 2 && v.cells[0].millis + v.cells[1].millis >= 5900);
+    }
+    // 500 bail spots at most
+    {
+        Rig r("spots");
+        r.level_start();
+        for (int k = 0; k < 520; ++k) {
+            r.doing(1, 0, 1);
+            r.play(2);
+            r.doing(0);
+            r.play(2);
+        }
+        r.to_shell();
+        CHECK(r.read().visits.at(0).bail_spots.size() == sc::kBailSpotsMax);
+    }
+    // an hour on one level, riding over 900 cells: places at every fifth checkpoint only; the file stays small
+    {
+        Rig r("hour");
+        r.level_start();
+        for (int minute = 0; minute < 60; ++minute) {
+            r.moving(minute % 2 == 0 ? 1164.0 : -1164.0, 0.0, 0.0);
+            for (int part = 0; part < 6; ++part) {
+                r.play(60 * 10);
+                r.pos[2] += 582.0 * (part % 2 == 0 ? 1 : -1) * 0.2;
+            }
+            r.pos[2] = 582.0 * (minute % 30);
+        }
+        r.to_shell();
+        std::ifstream in(r.file, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::size_t cells_lines = 0;
+        for (std::size_t at = text.find("\ncells\t"); at != std::string::npos; at = text.find("\ncells\t", at + 1)) {
+            ++cells_lines;
+        }
+        const st::Visit v = r.read().visits.at(0);
+        CHECK(cells_lines == 13 && v.cells.size() > 500 && text.size() < 400000);   // 12 of the 60 checkpoints and the close
+        std::printf("stats collector: an hour over %zu cells: %zu bytes, %zu cells lines\n", v.cells.size(), text.size(), cells_lines);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -986,6 +1154,9 @@ int main() {
     test_a_retry_keeps_the_best_combo();
     test_the_combo_sink();
     test_career_cash();
+    test_bailed_lines();
+    test_career_goals_and_the_special_meter();
+    test_where_you_ride_and_bail();
     if (g_failures == 0) {
         std::printf("stats collector: all checks passed\n");
     }
