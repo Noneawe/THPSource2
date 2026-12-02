@@ -100,6 +100,7 @@ they are tracked now.
 | `w4/litscore.py DUMPDIR TAG` | the score behind the candidates (bright share, dark share, warm tint) and what the strict rule calls lit in one run's textures (`pc-L3` = New York, PC set) |
 | `w10/all_hours.sh PREFIX [FRAME] [LEVELS..]` | W10: `w2/hours.sh` over the 13 levels one after another (Default and the four stops each) -> `build/w2/<PREFIX>_L<n>_sheet.png`, about 11 minutes |
 | `w10/paint.py PREFIX [STOP]` | W10: each level's world colour in those frames (lower 45 %, the skater's columns out) and the paint gain toward the open levels' mean (`LevelInfo.paint`); with a stop, how alike that hour looks |
+| `daynight/pass.sh LEVEL PREFIX` | Day to Night: a 30-second day headless (free skate, 30 fps: frame 900 is night), frames 120, 900 and 1800 over the fixed hours 7, 15 and 23.5 -> `build/w2/<PREFIX>_sheet.png` (about 2 minutes) |
 
 ## Stats S1: the memory probe (plan `stats.md`)
 

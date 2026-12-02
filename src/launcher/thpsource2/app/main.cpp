@@ -3584,11 +3584,11 @@ private:
         shuffle_box("level", settings.shuffle_level, "A different level at every Quick Start (a Goals Speed Run picks one with goals). Restart in the game keeps it.");
         // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; Career and the rest never get it
         section("Time and weather (experimental)");
-        static constexpr const char* kTimeTip = "The level lit for another time of day: its light, sky and haze. Default is the game as it is. Keys [ and ] move the hour while playing.";
+        static constexpr const char* kTimeTip = "The level lit for another time of day: its light, sky and haze. Default is the game as it is. Day to Night starts in the morning and ends at night: over a Single Session's two minutes, over a Competition's three heats, and over the Day length (Settings > Advanced) in Free Skate and a Goals Speed Run, where it then carries on through the night. Keys [ and ] move the hour while playing.";
         nav_row = 5;
         row("Time of day", kTimeTip);
         shuffle_combo("time", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.shuffle_time_of_day, kTimeTip);
-        shuffle_box("time", settings.shuffle_time_of_day, "Any time of day, Default too, picked again at every Quick Start. Restart in the game keeps it.");
+        shuffle_box("time", settings.shuffle_time_of_day, "Any time of day, Default and Day to Night too, picked again at every Quick Start. Restart in the game keeps it.");
         static constexpr const char* kWeatherTip = "Default is the level as the game has it. Overcast greys and darkens the light and sky and brings the haze in; Rainy and Snowy do that too and fall in the level, stopping at roofs and bridges. Each works at any time of day. Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it: you would hear it more than see it.";
         nav_row = 6;
         row("Weather", kWeatherTip);
@@ -3602,6 +3602,8 @@ private:
     // The Advanced tab (the settings' last): the weather's finer settings for a Quick Start with a weather or a time of day, every row shown so they can be set
     // before one is chosen (Quick Start's Time of day and Weather are on the home page)
     void advanced_tab() {
+        section("Time of day");
+        slider_row("Day length", "Day to Night in Free Skate and a Goals Speed Run: the minutes from morning to night, after which it carries on through the night to the morning. A Single Session and a Competition use their own clock.", settings.day_length, 2, 30, "%d min");
         section("Rain and snow");
         slider_row("Intensity", "How hard it rains or snows.", settings.weather_intensity, 0, 10);
         slider_row("Wind", "The slant of the rain and the drift of the snow, along the level's x axis. 0 falls straight down.", settings.weather_wind, -10, 10);
@@ -4333,6 +4335,7 @@ private:
         fresh.snow_cover = settings.snow_cover;
         fresh.weather_sound = settings.weather_sound;
         fresh.crickets = settings.crickets;
+        fresh.day_length = settings.day_length;
         fresh.quick_trick_set = settings.quick_trick_set;
         fresh.speed_run_cash = settings.speed_run_cash;
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo

@@ -144,6 +144,14 @@ void set_output(const Output& output) { g_output = output; }
 namespace {
 void (*g_ambience)(const weather_sound::Mix* mix) = nullptr;
 constexpr std::uint32_t kEffectsLevel = 0x0055fb3c;   // Options > Sound's effects level, 0..12 (standalone_options.cpp kSfxLevel; OT_SFX_LEVEL sets it)
+// Day to Night reads the run's clock as the HUD does (SkaterKit::handle_timer, Panel::display_holding); read only
+constexpr std::uint32_t kGameModeSelector = 0x00533f38;   // LevelEventGameModeSelector: 2 and 4 have no clock
+constexpr std::uint32_t kTimeless = 0x0056a89c;           // dword: no time limit
+constexpr std::uint32_t kTimeCountsUp = 0x029da3a4;       // byte: the clock counts up (the speed run)
+constexpr std::uint32_t kAnimationClock = 0x005685f4;     // 60 a second of play
+constexpr std::uint32_t kPlayerOneSkater = 0x0056a960;    // the player-one skater; +0x2cc8 the run's time limit on the animation clock
+constexpr std::uint32_t kCompetitionHeat = 0x0055fe28 + 0xf4;   // byte: the competition object's heat, 0..2
+constexpr std::uint32_t kLevelRecords = 0x0053c240;       // 0x1ac bytes a level; +0x48 the contest byte (a competition's three 60-second heats)
 }  // namespace
 void set_ambience(void (*ambience)(const weather_sound::Mix* mix)) { g_ambience = ambience; }
 void set_presentation(const Presentation& presentation) {
@@ -226,6 +234,27 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     const float scale = span > 0.0f && yon > 0.0f ? far_edge / (span * yon) : 0.0f;
     // the colours as the game has them on the screen: through its colour levels (the fog off word stays the "off" word)
     const std::uint32_t fog = fog_colour == 0x80000000u ? fog_colour : (level(fog_colour) & 0x00ffffffu);
+    // Day to Night: the hour from how far the run has gone, before the grade is worked out from it
+    if (state.passing) {
+        atmosphere::DayRun run;
+        const std::uint32_t mode = global_word(m_, kGameModeSelector);
+        const std::uint32_t skater = global_word(m_, kPlayerOneSkater);
+        run.counts_down = mode != 2 && mode != 4 && global_word(m_, kTimeless) == 0 && global_byte(m_, kTimeCountsUp) == 0 && skater != 0;
+        if (run.counts_down) {
+            run.remaining = static_cast<std::int32_t>(word_at(m_, skater + 0x2cc8)) - global_int(m_, kAnimationClock);
+            if (mode == 1 && byte_at(m_, kLevelRecords + 0x1ac * level_number + 0x48) != 0) {   // a contest: the whole event is the day
+                run.heat = static_cast<int>(global_byte(m_, kCompetitionHeat));
+                run.heats = 3;
+            }
+        }
+        const bool paused = global_word(m_, kPausedWord) != 0;
+        const float step = paused ? 0.0f : static_cast<float>(framepacing::pacing().period_ticks / 60.0);
+        const bool fresh = surface_level_ != static_cast<int>(level_number) || global_word(m_, kRunClock) < surface_clock_;
+        if (fresh) {
+            atmosphere::state().hour_offset = 0.0f;   // a restart is a new morning
+        }
+        atmosphere::pass_hour(atmosphere::day_progress(run, day_clock_, step, fresh, state.day_seconds));
+    }
     atmosphere::Scene scene = atmosphere::evaluate(state, static_cast<int>(level_number), clear & 0x00ffffffu, fog, scale);
     atmosphere_active_ = true;
     clear = scene.clear | (clear & 0xff000000u);

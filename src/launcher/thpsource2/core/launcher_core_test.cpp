@@ -181,6 +181,7 @@ void test_settings() {
     game.weather_wind = -4;
     game.wet_ground = 7;
     game.snow_cover = 2;
+    game.day_length = 17;
     game.show_fps = true;
     game.hide_hud = true;
     game.directinput_pads = true;
@@ -301,6 +302,14 @@ void test_settings() {
         quick.time_of_day = 0;
         quick.weather = 0;
         CHECK(time_of_day_hour(0) < 0.0f && time_of_day_hour(2) == 12.5f && time_of_day_hour(99) < 0.0f);
+        // Day to Night: Morning's hour, the passing and the day length in seconds (a countdown's own length wins in the game)
+        CHECK(time_of_day_hour(kDayToNight) == 7.0f && std::string(kTimeOfDayNames[kDayToNight]) == "Day to Night");
+        quick.time_of_day = kDayToNight;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=600");
+        quick.day_length = 25;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=1500");
+        quick.time_of_day = 0;
+        quick.day_length = 10;
         // the speed run's levels: the five with goals of their own
         int levels = 0;
         for (int level = 0; level < 13; ++level) {
@@ -352,8 +361,8 @@ void test_settings() {
           std::any_of(old_env.begin(), old_env.end(), [](const auto& entry) { return entry.first == "OT_ASPECT" && entry.second == "window"; }));
     CHECK(reloaded.unlock_cheats && reloaded.unlock_movies && !reloaded.quick_start && reloaded.quick_level == 12 && reloaded.quick_skater == 19 &&
           reloaded.quick_mode == 1 && reloaded.quick_look == 3);
-    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && default_settings().time_of_day == 0 && default_settings().weather == 0);
-    CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 4 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
+    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && reloaded.day_length == 17 && default_settings().day_length == 10 && default_settings().time_of_day == 0 && default_settings().weather == 0);
+    CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 5 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
     // the Shuffle boxes: stored, off by default; each pick is in range, never a custom skater or Default, and every choice turns up; the boxes that are off keep the choice
     {
         Settings boxes = default_settings();
@@ -365,19 +374,19 @@ void test_settings() {
         CHECK(box_back.shuffle_level && box_back.shuffle_skater && box_back.shuffle_time_of_day && box_back.shuffle_weather && box_back.weather_advanced);
         bool seen_skater[kSkaterNames.size()] = {};
         bool seen_level[kLevelNames.size()] = {};
-        bool seen_hour[5] = {};
+        bool seen_hour[kTimeOfDayNames.size()] = {};
         bool seen_weather[4] = {};
         bool picks_ok = true;
         for (std::uint32_t k = 0; k < 2000; ++k) {
             Settings pick = boxes;
             shuffle_quick_start(pick, k * 2654435761u);
             picks_ok = picks_ok && !skater_is_custom(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
-                       pick.time_of_day >= 0 && pick.time_of_day <= 4 && pick.weather >= 0 && pick.weather <= 3 && pick.quick_level >= 0 && pick.quick_level <= 12;
+                       pick.time_of_day >= 0 && pick.time_of_day <= kDayToNight && pick.weather >= 0 && pick.weather <= 3 && pick.quick_level >= 0 && pick.quick_level <= 12;
             seen_skater[pick.quick_skater] = seen_hour[pick.time_of_day] = seen_weather[pick.weather] = seen_level[pick.quick_level] = true;
         }
         CHECK(picks_ok);
         for (bool seen : seen_hour) {
-            CHECK(seen);   // Default too
+            CHECK(seen);   // Default and Day to Night too
         }
         for (bool seen : seen_weather) {
             CHECK(seen);

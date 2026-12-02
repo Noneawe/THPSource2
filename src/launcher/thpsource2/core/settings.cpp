@@ -101,7 +101,7 @@ const std::array<const char*, 3> kAmbientOcclusionOptions = {"Off", "Low", "High
 const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
-const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night"};
+const std::array<const char*, 6> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night", "Day to Night"};
 const std::array<const char*, 4> kWeatherNames = {"Default", "Overcast", "Rainy", "Snowy"};
 void shuffle_quick_start(Settings& s, std::uint32_t random) {
     // a small mixer of its own (splitmix32): every pick its own draw from the one number
@@ -143,8 +143,8 @@ void shuffle_quick_start(Settings& s, std::uint32_t random) {
 }
 
 float time_of_day_hour(int time_of_day) {
-    static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
-    return time_of_day >= 0 && time_of_day < 5 ? kHours[time_of_day] : -1.0f;
+    static constexpr float kHours[6] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f, 7.0f};   // between the stops of runtime/atmosphere.cpp; Day to Night starts at Morning
+    return time_of_day >= 0 && time_of_day < 6 ? kHours[time_of_day] : -1.0f;
 }
 const std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", "Steve Caballero", "Kareem Campbell", "Rune Glifberg", "Eric Koston", "Bucky Lasek",
                                                   "Rodney Mullen", "Chad Muska", "Andrew Reynolds", "Geoff Rowley", "Elissa Steamer", "Jamie Thomas",
@@ -480,6 +480,7 @@ Settings read_settings(const IniFile& ini) {
     s.snow_cover = std::clamp(ini.get_int(kAtmosphere, "SnowCover", d.snow_cover), 0, 10);
     s.weather_sound = std::clamp(ini.get_int(kAtmosphere, "WeatherSound", d.weather_sound), 0, 10);
     s.crickets = ini.get_bool(kAtmosphere, "Crickets", d.crickets);
+    s.day_length = std::clamp(ini.get_int(kAtmosphere, "DayLength", d.day_length), 2, 30);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
     s.speed_run_cash = ini.get_bool(kGame, "SpeedRunCash", d.speed_run_cash);
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
@@ -611,6 +612,7 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kAtmosphere, "SnowCover", s.snow_cover);
     ini.set_int(kAtmosphere, "WeatherSound", s.weather_sound);
     ini.set_bool(kAtmosphere, "Crickets", s.crickets);
+    ini.set_int(kAtmosphere, "DayLength", s.day_length);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
     ini.set_bool(kGame, "SpeedRunCash", s.speed_run_cash);
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
@@ -742,6 +744,10 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
             static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "rain", "snow"};
             atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
                          kWeatherKeys[std::clamp(s.weather, 0, 3)];
+            // Day to Night: the hour passes from Morning over the run (a countdown's own length; else the day length, in seconds)
+            if (s.time_of_day == kDayToNight) {
+                atmosphere += ",pass=day,day=" + std::to_string(std::clamp(s.day_length, 2, 30) * 60);
+            }
             // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
             const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };
             // the weather's rows: with that weather, or when they are not the engine's defaults (the Next weather key can bring any weather in during the run)

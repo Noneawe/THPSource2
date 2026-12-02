@@ -214,6 +214,7 @@ private:
     atmosphere::Surface surface_{};
     int surface_level_ = -1;
     std::uint32_t surface_clock_ = 0;      // the run's clock last scene: it falls back to 0 when a run starts (a retry, a replay), and the ground starts bare again
+    atmosphere::DayClock day_clock_{};     // Day to Night: how far the run has gone (atmosphere::day_progress)
     int cover_sent_level_ = -1;
     std::vector<std::int16_t> cover_top_;
     void precipitation_pass();

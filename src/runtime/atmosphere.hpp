@@ -26,6 +26,9 @@ struct State {
     bool rare = true;         // W3: a shooting star at night (OT_ATMOSPHERE rare=off is the plain sky)
     float sound = 1.0f;       // W7: the weather's sound, 0..1 under the game's effects level (OT_ATMOSPHERE sound=; 0: none)
     bool crickets = true;     // W7: crickets on a clear night in an open level (OT_ATMOSPHERE crickets=off)
+    bool passing = false;     // Day to Night: the hour passes from morning to night over the run (OT_ATMOSPHERE pass=day; day_progress, pass_hour)
+    float day_seconds = 600.0f;   // its morning to night where the run has no clock that counts down (free skate, a speed run): OT_ATMOSPHERE day=<seconds>
+    float hour_offset = 0.0f; // the hour keys' nudge while it passes (step_hour), kept over the run's own hour
     std::uint32_t revision = 0;   // incremented by every change: a look is worked out again when it differs
 };
 
@@ -38,6 +41,28 @@ bool parse(const char* text, State& out);
 void set_hour(float hour);          // wraps into 0..24; a negative value is "the level's own"
 void step_hour(float delta);        // from the level's own hour, steps from the clock's noon
 void set_weather(int weather);
+
+// ---- Day to Night: the hour that passes ------------------------------------------------------------------------------------------------------------------------------
+// A run that counts down (a single session's two minutes, the competition's heats) goes from the morning stop to the night stop over its clock; a run without one (free
+// skate, a speed run's clock that counts up) takes `day_seconds` of the game's time (a pause holds it) and goes on round through the small hours to the morning at that pace.
+constexpr float kDayStart = 7.0f;    // Morning (the launcher's stop)
+constexpr float kDayEnd = 23.5f;     // Night
+struct DayRun {
+    bool counts_down = false;   // the run has a time limit the HUD counts down
+    std::int32_t remaining = 0; // its time left, 60 a second (the skater's +0x2cc8 less the animation clock)
+    int heat = 0;               // the competition: which heat of `heats` (one run elsewhere)
+    int heats = 1;
+};
+struct DayClock {
+    double seconds = 0.0;       // the game's time since the run began (a run without a time limit)
+    std::int32_t span = 0;      // the most time left seen in this heat: its length
+    int heat = -1;
+};
+// 0 at the morning, 1 at night (a timed run stops there; past it the hour goes round). `step` is the game's seconds since the last scene, `fresh` a new run or level.
+[[nodiscard]] float day_progress(const DayRun& run, DayClock& clock, float step, bool fresh, float day_seconds);
+[[nodiscard]] float passing_hour(float progress);   // 0..24
+// The scene's hour from a progress, with the hour keys' nudge; the revision moves only when the hour does. Nothing when the state is not passing.
+void pass_hour(float progress);
 
 [[nodiscard]] const char* weather_name(int weather);
 

@@ -157,6 +157,18 @@ bool parse(const char* text, State& out) {
                     any = true;
                 }
             }
+        } else if (key == "pass") {
+            if (value == "day" || value == "off") {
+                s.passing = value == "day";
+                any = true;
+            }
+        } else if (key == "day") {
+            char* stop = nullptr;
+            const float seconds = std::strtof(value.c_str(), &stop);
+            if (stop != value.c_str() && seconds == seconds) {
+                s.day_seconds = clampf(seconds, 30.0f, 7200.0f);
+                any = true;
+            }
         } else if (key == "moon") {
             if (value == "full" || value == "real") {
                 s.moon_full = value == "full";
@@ -197,12 +209,52 @@ void set_hour(float hour) {
 
 void step_hour(float delta) {
     State& s = state();
+    if (s.passing) {
+        s.hour_offset = std::fmod(s.hour_offset + delta, 24.0f);   // the next scene's pass_hour keeps it; the step shows at once too
+    }
     const float from = s.hour < 0.0f ? 12.0f : s.hour;
     float hour = std::fmod(from + delta, 24.0f);
     if (hour < 0.0f) {
         hour += 24.0f;
     }
     set_hour(hour);
+}
+
+float day_progress(const DayRun& run, DayClock& clock, float step, bool fresh, float day_seconds) {
+    if (fresh) {
+        clock = DayClock{};
+    }
+    if (run.counts_down) {
+        const int heats = run.heats > 0 ? run.heats : 1;
+        const int heat = run.heat < 0 ? 0 : (run.heat >= heats ? heats - 1 : run.heat);
+        if (heat != clock.heat) {
+            clock.heat = heat;
+            clock.span = 0;
+        }
+        clock.span = run.remaining > clock.span ? run.remaining : clock.span;   // first seen at the run's start, so the longest time left is its length
+        const float left = clock.span > 0 ? clampf(static_cast<float>(run.remaining) / static_cast<float>(clock.span), 0.0f, 1.0f) : 1.0f;
+        return (static_cast<float>(heat) + 1.0f - left) / static_cast<float>(heats);
+    }
+    clock.seconds += step > 0.0f ? step : 0.0f;
+    return static_cast<float>(clock.seconds / static_cast<double>(day_seconds > 1.0f ? day_seconds : 1.0f));
+}
+
+float passing_hour(float progress) {
+    float hour = std::fmod(kDayStart + (kDayEnd - kDayStart) * (progress > 0.0f ? progress : 0.0f), 24.0f);
+    return hour < 0.0f ? hour + 24.0f : hour;
+}
+
+void pass_hour(float progress) {
+    State& s = state();
+    if (!s.passing) {
+        return;
+    }
+    float hour = std::fmod(passing_hour(progress) + s.hour_offset, 24.0f);
+    hour = hour < 0.0f ? hour + 24.0f : hour;
+    if (hour != s.hour) {
+        s.hour = hour;
+        ++s.revision;
+    }
 }
 
 void set_weather(int weather) {
