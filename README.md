@@ -113,7 +113,8 @@ Then:
 The first run takes a moment to unpack your game files. After that, your settings and saves stay in the THPSource2 folder. Other
 distributions, and running the game without the launcher, are in [docs/LINUX.md](docs/LINUX.md).
 
-**Not on Linux yet:** the launcher cannot update itself (download the new release, or pull this branch and build again), and the Debug mode's diagnostics and profiler
+**Not on Linux yet:** the launcher cannot update itself: it tells you when this fork has a newer Linux release, and you download it (or pull
+this branch and build again), and the Debug mode's diagnostics and profiler
 (`OT_DIAG`, `OT_PROFILE`) are off. The texture upscaler needs a Vulkan driver.
 
 **Which copy of the game?** The PC version of Tony Hawk's Pro Skater 2: the Activision Value re-release, or the original 2000 release with its
@@ -136,9 +137,8 @@ If the game crashes, the launcher's **Report on GitHub** button zips the logs (w
 zip in. Nothing is sent for you. The logs are in `Logs/runs` in the THPSource2 folder. By default the last two runs and the last three crashes
 are kept; turn on System > Debug logging to keep up to 100.
 
-The button opens [upstream's bug report form](https://github.com/afcurtis/THPSource2/issues/new?template=bug.md), which is for the Windows build: report a problem there
-only if it also happens on Windows. A problem that only happens on Linux goes to [this fork's issues](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md),
-with the same zip.
+The button opens [this fork's bug report form](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md). A problem that also happens on
+Windows belongs [upstream](https://github.com/afcurtis/THPSource2/issues/new?template=bug.md), with the same zip.
 
 ## For developers
 

@@ -21,7 +21,8 @@ struct Version {
 };
 
 // "v0.8", "V1.2.3", "0.10": a leading v or V, then one to four numbers of at most six digits, separated by single dots. Anything else (a suffix such as "-rc1", a space, an
-// empty part, a fifth number) is not a version: nullopt
+// empty part, a fifth number) is not a version: nullopt. The one suffix read is the Linux fork's "-linux.N" after at most three numbers: its build N of that version, the
+// fourth part ("v0.8.0-linux.2" is 0.8.0.2, so a new upstream version is newer than every Linux build of the last one)
 std::optional<Version> parse_version(std::string_view text);
 
 // -1, 0 or 1: numeric, part by part, so 0.10 is newer than 0.9

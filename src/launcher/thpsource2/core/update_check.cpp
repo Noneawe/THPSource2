@@ -28,6 +28,22 @@ std::optional<Version> parse_version(std::string_view text) {
     if (!text.empty() && (text.front() == 'v' || text.front() == 'V')) {
         text.remove_prefix(1);
     }
+    // the Linux fork's tags: "<version>-linux.<build>", the build the fourth part
+    constexpr std::string_view kLinux = "-linux.";
+    if (const std::size_t suffix = text.find(kLinux); suffix != std::string_view::npos) {
+        const std::optional<Version> base = parse_version(text.substr(0, suffix));
+        const std::optional<Version> build = parse_version(text.substr(suffix + kLinux.size()));
+        const std::string_view base_text = text.substr(0, suffix);
+        const std::string_view build_text = text.substr(suffix + kLinux.size());
+        if (!base || !build || base_text.empty() || !std::isdigit(static_cast<unsigned char>(base_text.front())) ||
+            std::count(base_text.begin(), base_text.end(), '.') > 2 || build_text.find('.') != std::string_view::npos ||
+            !std::isdigit(static_cast<unsigned char>(build_text.front()))) {
+            return std::nullopt;
+        }
+        Version version = *base;
+        version.part[3] = build->part[0];
+        return version;
+    }
     Version version;
     std::size_t count = 0;
     std::size_t at = 0;

@@ -97,7 +97,9 @@ def test_launcher_links_and_update_check_agree_with_the_repository() -> None:
     readme = (ROOT / "README.md").read_text()
     assert f"{repo}/issues/new?template=bug.md" in readme and f"{repo}/releases/latest" in readme
     # the notice's version is the one the release workflow tags: "v" and numbers only, as core/update_check.hpp reads it
-    assert re.fullmatch(r"v\d{1,6}(\.\d{1,6}){0,3}", re.search(r'kVersion = "([^"]+)"', app).group(1))
+    # (the Linux build's, first in the file, adds the fork's "-linux.<build>")
+    assert re.fullmatch(r"v\d{1,6}(\.\d{1,6}){0,2}-linux\.\d{1,6}", re.search(r'kVersion = "([^"]+)"', app).group(1))
+    assert all(re.fullmatch(r"v\d{1,6}(\.\d{1,6}){0,3}(-linux\.\d{1,6})?", v) for v in re.findall(r'kVersion = "([^"]+)"', app))
     # the request: HEAD of <repo>/releases/latest, HTTPS only, not followed, with a time limit
     task = (ROOT / "src/launcher/thpsource2/app/update_task.cpp").read_text()
     for flag in ('"--head"', '"--proto"', '"=https"', '"--max-time"', '"%{redirect_url}"', '"/releases/latest"'):

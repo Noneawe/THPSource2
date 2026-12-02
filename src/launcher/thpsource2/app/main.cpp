@@ -59,12 +59,20 @@ using namespace thpsource2;
 namespace {
 
 constexpr const char* kTitle = "THPSource2";
-constexpr const char* kVersion = "v0.8.0";
-constexpr const char* kRepoUrl = "https://github.com/afcurtis/THPSource2";
 // the pages the launcher sends the player to, all under kRepoUrl (tests/test_launcher.py checks that): the bug report form (.github/ISSUE_TEMPLATE/bug.md) and
 // the newest release. The update notice opens the second and never an address that came over the network (core/update_check.hpp)
+#ifndef _WIN32
+// the Linux build: the Linux fork's releases ("<upstream version>-linux.<build>", core/update_check.hpp) and its issues
+constexpr const char* kVersion = "v0.8.0-linux.2";
+constexpr const char* kRepoUrl = "https://github.com/ellisgl/THPSource2";
+constexpr const char* kIssueUrl = "https://github.com/ellisgl/THPSource2/issues/new?template=bug.md";
+constexpr const char* kLatestReleaseUrl = "https://github.com/ellisgl/THPSource2/releases/latest";
+#else
+constexpr const char* kVersion = "v0.8.0";
+constexpr const char* kRepoUrl = "https://github.com/afcurtis/THPSource2";
 constexpr const char* kIssueUrl = "https://github.com/afcurtis/THPSource2/issues/new?template=bug.md";
 constexpr const char* kLatestReleaseUrl = "https://github.com/afcurtis/THPSource2/releases/latest";
+#endif
 
 // the text colours that differ between the dark and the light theme (set_theme_colours)
 ImVec4 kGood = ImVec4(0.45f, 0.85f, 0.45f, 1.0f);

@@ -1959,6 +1959,12 @@ void test_update_check() {
     CHECK(up::is_newer("v0.8", "v0.7") && up::is_newer("v0.10", "v0.9") && up::is_newer("v1.0", "v0.99") && up::is_newer("v0.7.1", "v0.7") && up::is_newer("v0.7.0.1", "v0.7"));
     CHECK(!up::is_newer("v0.7", "v0.7") && !up::is_newer("v0.7.0", "v0.7") && !up::is_newer("v0.6", "v0.7") && !up::is_newer("v0.9", "v0.10"));
     CHECK(!up::is_newer("nightly", "v0.7") && !up::is_newer("v0.8", "dev") && !up::is_newer("", "") && !up::is_newer("v0.8-beta", "v0.7"));
+    // the Linux fork's tags: <version>-linux.<build>, the build the fourth part
+    CHECK(up::parse_version("v0.8.0-linux.1") && *up::parse_version("v0.8.0-linux.2") == *up::parse_version("0.8.0.2"));
+    CHECK(up::is_newer("v0.8.0-linux.2", "v0.8.0-linux.1") && up::is_newer("v0.8.1-linux.1", "v0.8.0-linux.9") && up::is_newer("v0.9-linux.1", "v0.8.0-linux.3"));
+    CHECK(!up::is_newer("v0.8.0-linux.1", "v0.8.0-linux.1") && !up::is_newer("v0.8.0", "v0.8.0-linux.1"));
+    CHECK(!up::parse_version("v0.8.0-linux.") && !up::parse_version("v0.8.0-linux.1.2") && !up::parse_version("v0.8.0.1-linux.1") && !up::parse_version("-linux.1") &&
+          !up::parse_version("v0.8-linux.v1") && !up::parse_version("vv0.8-linux.1") && !up::parse_version("v0.8-linux.1/../x") && !up::parse_version("v0.8-linux.1-linux.2"));
     // the redirect: this repository's release page, a version for a tag, nothing else is believed
     CHECK(up::tag_from_redirect(repo + "/releases/tag/v0.8", repo) == std::optional<std::string>("v0.8"));
     CHECK(up::tag_from_redirect(repo + "/releases/tag/v0.8\r\n", repo) == std::optional<std::string>("v0.8"));   // as curl's write-out and the pipe leave it
