@@ -67,6 +67,8 @@ struct State {
     bool hidden = false;
 } g;
 
+void split_keep_scores();   // below: the new modes' score words
+
 bool parse_pad(const char* text, int& pad) {
     if (std::strcmp(text, "pad1") == 0) {
         pad = 0;
@@ -205,6 +207,9 @@ void read() {
     }
     runtime::HostOptions& host = runtime::host_options();
     host.split_screen = true;
+    if (o.variant != SplitVariant::none) {
+        host.before_level_draw = &split_keep_scores;   // the score word set again after the frame's play, before the draw
+    }
     host.split_layout = o.layout;
     host.split_time = o.time_ticks;
     host.split_word = o.word;
@@ -489,28 +494,22 @@ void write_round(const SplitOptions& o, std::uint32_t one, std::uint32_t two) {
     }
 }
 
-}  // namespace
+// The two skaters while a round of this Split Screen's mode is in play (the level loop running), else false
+bool round_skaters(const SplitOptions& o, std::uint32_t (&skaters)[2]) {
+    skaters[0] = retail<std::uint32_t>(kPlayerSkaters);
+    skaters[1] = retail<std::uint32_t>(kPlayerSkaters + 4);
+    return retail<std::uint32_t>(kLoopExit) == 0 && retail<std::uint32_t>(kGameMode) == o.mode && plausible(skaters[0]) && plausible(skaters[1]);
+}
 
-void split_each_poll() {
+// The new modes: the score word is the mode's measure, written when it differs. At every poll, and again just before each frame's draw (HostOptions::
+// before_level_draw): the frame's play comes after the poll and adds a landed line's points to the word, which the HUD would otherwise show for that one frame.
+void split_keep_scores() {
     const SplitOptions& o = split_options();
-    if (!o.active) {
+    std::uint32_t skaters[2];
+    if (!o.active || o.variant == SplitVariant::none || !round_skaters(o, skaters)) {
         return;
     }
-    const std::uint32_t loop = retail<std::uint32_t>(kLoopExit);
-    if (loop == 7) {   // a level loads (the first, or a Retry's): a new round
-        g_round_written = false;
-        g_gaps[0].reset();
-        g_gaps[1].reset();
-        return;
-    }
-    const std::uint32_t one = retail<std::uint32_t>(kPlayerSkaters);
-    const std::uint32_t two = retail<std::uint32_t>(kPlayerSkaters + 4);
-    if (loop != 0 || retail<std::uint32_t>(kGameMode) != o.mode || !plausible(one) || !plausible(two)) {
-        return;
-    }
-    const std::uint32_t skaters[2] = {one, two};
-    // the new modes: the score word is the mode's measure (written only when it differs, so the game's own adding is undone at the poll after a landing)
-    for (int p = 0; p < 2 && o.variant != SplitVariant::none; ++p) {
+    for (int p = 0; p < 2; ++p) {
         const std::uint32_t skater = skaters[p];
         std::int32_t measure = 0;
         if (o.variant == SplitVariant::combo) {
@@ -524,6 +523,27 @@ void split_each_poll() {
             retail<std::int32_t>(skater + kSkScore) = measure;
         }
     }
+}
+
+}  // namespace
+
+void split_each_poll() {
+    const SplitOptions& o = split_options();
+    if (!o.active) {
+        return;
+    }
+    if (retail<std::uint32_t>(kLoopExit) == 7) {   // a level loads (the first, or a Retry's): a new round
+        g_round_written = false;
+        g_gaps[0].reset();
+        g_gaps[1].reset();
+        return;
+    }
+    std::uint32_t skaters[2];
+    if (!round_skaters(o, skaters)) {
+        return;
+    }
+    const std::uint32_t one = skaters[0], two = skaters[1];
+    split_keep_scores();
     // the round's end on the game's results (Free Skate has none; Horse's results come between turns, and its game's end is its own screen)
     if (!g_round_written && retail<std::uint32_t>(kGStatus) == 0xd && (o.mode == 5 || o.mode == 8 || o.mode == 9)) {
         g_round_written = true;

@@ -701,32 +701,96 @@ inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
     return out;
 }
 
-// A session: the visits that share a game start (the `session` counter), in the order of the file. A visit without the counter is a session of its own.
+// Days as numbers (days since 1970-01-01, the proleptic Gregorian calendar: H. Hinnant's days_from_civil) so a streak crosses a month or a year end
+inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d) {
+    y -= m <= 2 ? 1 : 0;
+    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
+}
+
+// "2026-11-26 21:04:33" (or "2026-11-26") as its day; nothing when it is not a date
+inline std::optional<std::int64_t> day_number(std::string_view date) {
+    if (date.size() < 10 || date[4] != '-' || date[7] != '-') {
+        return std::nullopt;
+    }
+    const auto y = detail::number(date.substr(0, 4));
+    const auto m = detail::number(date.substr(5, 2));
+    const auto d = detail::number(date.substr(8, 2));
+    if (!y || !m || !d || *m < 1 || *m > 12 || *d < 1 || *d > 31) {
+        return std::nullopt;
+    }
+    return days_from_civil(*y, static_cast<unsigned>(*m), static_cast<unsigned>(*d));
+}
+
+// "2026-11-26 21:04:33" as seconds on one scale (the day's number x 86,400 plus the time: only differences are used); nothing when it has no time
+inline std::optional<std::int64_t> date_seconds(std::string_view date) {
+    const auto day = day_number(date);
+    if (!day || date.size() < 19 || date[10] != ' ' || date[13] != ':' || date[16] != ':') {
+        return std::nullopt;
+    }
+    const auto h = detail::number(date.substr(11, 2));
+    const auto m = detail::number(date.substr(14, 2));
+    const auto s = detail::number(date.substr(17, 2));
+    if (!h || !m || !s || *h > 23 || *m > 59 || *s > 60) {
+        return std::nullopt;
+    }
+    return *day * 86400 + *h * 3600 + *m * 60 + *s;
+}
+
+// A session: one sitting at the game. The visits that share a game start (the `session` counter), and those of the game starts that follow it within
+// kSittingGapSeconds of its end: every Quick Start, Retry aside, is a game start of its own, so an evening of quick starts is one session, not thirty. A game start's
+// end is the latest of its visits' starts plus their skating time (menus and pauses are not in it, which the gap covers). A visit without the counter is a game
+// start of its own. In the order of the file; a game start that begins before the one before it (a clock put back, two games at once) begins a new session.
+inline constexpr std::int64_t kSittingGapSeconds = 30 * 60;
 struct Session {
-    std::int64_t key = 0;               // the `session` value, 0 when the visit had none
-    std::vector<std::size_t> visits;    // indices into the visits given
+    std::int64_t key = 0;               // the first game start's `session` value, 0 when its visit had none
+    std::vector<std::size_t> visits;    // indices into the visits given, in the file's order
 };
 
 inline std::vector<Session> sessions(const std::vector<Visit>& visits) {
-    std::vector<Session> out;
+    std::vector<Session> starts;   // the game starts
     std::map<std::int64_t, std::size_t> at;
     for (std::size_t i = 0; i < visits.size(); ++i) {
         const auto found = visits[i].counters.find(kSessionKey);
         if (found == visits[i].counters.end() || found->second == 0) {
-            out.push_back(Session{0, {i}});
+            starts.push_back(Session{0, {i}});
             continue;
         }
         const auto known = at.find(found->second);
         if (known == at.end()) {
-            at[found->second] = out.size();
-            out.push_back(Session{found->second, {i}});
+            at[found->second] = starts.size();
+            starts.push_back(Session{found->second, {i}});
         } else {
-            out[known->second].visits.push_back(i);
+            starts[known->second].visits.push_back(i);
         }
+    }
+    std::vector<Session> out;
+    std::optional<std::int64_t> last_begin, last_end;   // of the session being built
+    for (Session& start : starts) {
+        std::optional<std::int64_t> begin, end;
+        for (const std::size_t i : start.visits) {
+            if (const auto when = date_seconds(visits[i].date)) {
+                begin = begin ? std::min(*begin, *when) : *when;
+                const std::int64_t done = *when + std::max<std::int64_t>(visits[i].millis, 0) / 1000;
+                end = end ? std::max(*end, done) : done;
+            }
+        }
+        if (!out.empty() && begin && last_begin && last_end && *begin >= *last_begin && *begin - *last_end <= kSittingGapSeconds) {
+            Session& joined = out.back();
+            joined.visits.insert(joined.visits.end(), start.visits.begin(), start.visits.end());
+            std::sort(joined.visits.begin(), joined.visits.end());
+            last_end = std::max(*last_end, *end);
+            continue;
+        }
+        last_begin = begin;
+        last_end = end;
+        out.push_back(std::move(start));
     }
     return out;
 }
-
 
 // ------------------------------------------------------------ what the launcher's Stats page shows (S6)
 
@@ -874,7 +938,17 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
     for (const char* key : kFirst) {
         const auto found = t.counters.find(key);
         if (found != t.counters.end()) {
-            rows.push_back({key_label(key), counter_text(key, found->second, u)});
+            std::int64_t value = found->second;
+            if (std::string_view(key) == "gaps") {
+                // a file from before S11 counted a gap the game pushes as an ordinary entry ("[TABLE TRANSFER]") as a trick, not in `gaps`: its trick lines
+                // say so, and the Tricks page's gap list (gaps_found) counts them, so this total does too (the collector has not written such a line since)
+                for (const Visit& v : visits) {
+                    for (const Trick& tr : v.tricks) {
+                        value += is_gap_name(tr.name) ? std::max<std::int64_t>(tr.landed, 0) : 0;
+                    }
+                }
+            }
+            rows.push_back({key_label(key), counter_text(key, value, u)});
             done.insert(key);
         }
         if (std::string_view(key) == "lines_landed") {
@@ -905,7 +979,7 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
     return rows;
 }
 
-// The newest session (the visits of the last game start): what it added, and the records it holds now ("new record": the best of all the visits is one of its own)
+// The newest session (the last sitting: sessions()): what it added, and the records it holds now ("new record": the best of all the visits is one of its own)
 struct SessionSummary {
     bool any = false;
     std::int64_t millis = 0;
@@ -1799,10 +1873,12 @@ inline Heat heat_map(const std::vector<Visit>& visits) {
     return out;
 }
 
-// The cell with most bails ("Bail hotspot"): at least three there; a tie to the cell first in (cx, cz) order
+// The bail hotspot: the patch of three by three cells (about 6 m across) with most bails, at least three; named by its middle cell, a tie to the cell first in
+// (cx, cz) order. One cell (2 m) is too small a target: the same rail bailed off three times rarely lands in one.
+inline constexpr std::int32_t kHotspotReach = 1;   // cells each way from the middle
 struct Hotspot {
     bool any = false;
-    std::int32_t cx = 0, cz = 0;
+    std::int32_t cx = 0, cz = 0;   // the middle cell
     std::int64_t bails = 0;
     char doing = '-';   // what most of them were doing
 };
@@ -1815,17 +1891,30 @@ inline Hotspot bail_hotspot(const Heat& heat) {
     for (const Spot& s : heat.bails) {
         ++at[{cell_of(s.x, heat.cell_size), cell_of(s.z, heat.cell_size)}][s.doing];
     }
-    for (const auto& [cell, doing] : at) {
-        std::int64_t n = 0, most = 0;
-        char what = '-';
-        for (const auto& [d, count] : doing) {
-            n += count;
-            if (count > most) {
-                most = count;
-                what = d;
+    for (const auto& [cell, unused] : at) {
+        std::map<char, std::int64_t> doing;
+        std::int64_t n = 0;
+        for (std::int32_t dx = -kHotspotReach; dx <= kHotspotReach; ++dx) {
+            for (std::int32_t dz = -kHotspotReach; dz <= kHotspotReach; ++dz) {
+                const auto near = at.find({cell.first + dx, cell.second + dz});
+                if (near == at.end()) {
+                    continue;
+                }
+                for (const auto& [d, count] : near->second) {
+                    doing[d] += count;
+                    n += count;
+                }
             }
         }
         if (n >= 3 && n > out.bails) {
+            std::int64_t most = 0;
+            char what = '-';
+            for (const auto& [d, count] : doing) {
+                if (count > most) {
+                    most = count;
+                    what = d;
+                }
+            }
             out = Hotspot{true, cell.first, cell.second, n, what};
         }
     }
@@ -1846,16 +1935,6 @@ inline const char* doing_text(char d) {
 
 // ------------------------------------------------------------ the Records and History sub-pages (S10)
 
-// Days as numbers (days since 1970-01-01, the proleptic Gregorian calendar: H. Hinnant's days_from_civil) so a streak crosses a month or a year end
-inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d) {
-    y -= m <= 2 ? 1 : 0;
-    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
-}
-
 struct CivilDate {
     std::int64_t year = 1970;
     unsigned month = 1;
@@ -1871,20 +1950,6 @@ inline CivilDate civil_from_days(std::int64_t z) {
     const unsigned d = doy - (153 * mp + 2) / 5 + 1;
     const unsigned m = mp < 10 ? mp + 3 : mp - 9;
     return CivilDate{static_cast<std::int64_t>(yoe) + era * 400 + (m <= 2 ? 1 : 0), m, d};
-}
-
-// "2026-11-26 21:04:33" (or "2026-11-26") as its day; nothing when it is not a date
-inline std::optional<std::int64_t> day_number(std::string_view date) {
-    if (date.size() < 10 || date[4] != '-' || date[7] != '-') {
-        return std::nullopt;
-    }
-    const auto y = detail::number(date.substr(0, 4));
-    const auto m = detail::number(date.substr(5, 2));
-    const auto d = detail::number(date.substr(8, 2));
-    if (!y || !m || !d || *m < 1 || *m > 12 || *d < 1 || *d > 31) {
-        return std::nullopt;
-    }
-    return days_from_civil(*y, static_cast<unsigned>(*m), static_cast<unsigned>(*d));
 }
 
 // 0 Monday .. 6 Sunday (1970-01-01 was a Thursday)

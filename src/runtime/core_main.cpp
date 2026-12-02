@@ -1,6 +1,7 @@
 #include "core_views.hpp"
 #include "seam_addresses_generated.hpp"
 #include "frame_pacing.hpp"
+#include "host_options.hpp"
 
 #include <bit>
 #include <cstring>
@@ -712,6 +713,9 @@ void CoreKit::game_gameplay_update() {
 // 0x0046a0f0
 void CoreKit::game_display() {
     animation_clock_update();
+    if (host_options().before_level_draw != nullptr) {   // (the host's, never retail's: host_options.hpp)
+        host_options().before_level_draw();
+    }
     display();
     if (global_word(m_, 0x0056a868) != 0) {
         engine(0x0048b620, {0x12, 0x12, 0x6e, global_word(m_, 0x0056a938) + 3, 0, 0, 0, 0});

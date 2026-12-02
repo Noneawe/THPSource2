@@ -3332,15 +3332,19 @@ private:
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextColored(kDim, "%s", ("Played: " + levels).c_str());
                 ImGui::PopTextWrapPos();
+                std::string records;   // the records it holds now, on one wrapped line (a sitting of many visits may set most of them)
+                int count = 0;
                 for (const auto& [key, best] : last.new_records) {
                     if (!st::shown_record(key)) {
                         continue;   // the biggest combo is High Scores' (its Combos board)
                     }
-                    std::string text = st::key_label(key) + ": " + st::counter_text(key, best.value, units);
-                    if (!best.text.empty()) {
-                        text += " (" + best.text + ")";
-                    }
-                    ImGui::TextColored(kAccent, "New record  %s", text.c_str());
+                    records += (records.empty() ? "" : ", ") + st::key_label(key) + " " + st::counter_text(key, best.value, units);
+                    ++count;
+                }
+                if (count > 0) {
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextColored(kAccent, "%s %s", count == 1 ? "New record:" : "New records:", records.c_str());
+                    ImGui::PopTextWrapPos();
                 }
             });
         }
@@ -3411,18 +3415,19 @@ private:
         return opentony::scores::thousands(n) + " " + (n == 1 ? one : many);
     }
 
-    // A small tag beside a name: "Home Turf", "Nemesis"
+    // A small tag beside a name: "Home Turf", "Nemesis". Drawn centred on the item before it (a heading is taller than the tag), and it takes that item's height,
+    // so a second tag beside it lines up the same way
     void stats_tag(const char* text, ImVec4 colour) {
-        const float beside = ImGui::GetItemRectSize().y;   // centred on the item before it (a heading is taller than the tag)
+        const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
         ImGui::SameLine(0.0f, px(8.0f));
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(0.0f, (beside - ImGui::GetTextLineHeight()) * 0.5f));
         const ImVec2 size = ImGui::CalcTextSize(text);
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const float pad = px(5.0f), dy = (ImGui::GetTextLineHeight() - size.y) * 0.5f;
-        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y + dy - px(1.0f)), ImVec2(at.x + size.x + pad * 2.0f, at.y + dy + size.y + px(1.0f)),
-                                                  ImGui::GetColorU32(ImVec4(colour.x, colour.y, colour.z, 0.25f)), px(4.0f));
-        ImGui::SetCursorScreenPos(ImVec2(at.x + pad, at.y));
-        ImGui::TextColored(colour, "%s", text);
+        const float pad = px(5.0f), x = ImGui::GetCursorScreenPos().x, y = std::floor((lo.y + hi.y - size.y) * 0.5f);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(ImVec2(x, y - px(1.0f)), ImVec2(x + size.x + pad * 2.0f, y + size.y + px(1.0f)), ImGui::GetColorU32(ImVec4(colour.x, colour.y, colour.z, 0.25f)),
+                            px(4.0f));
+        draw->AddText(ImVec2(x + pad, y), ImGui::GetColorU32(colour), text);
+        ImGui::SetCursorScreenPos(ImVec2(x, lo.y));
+        ImGui::Dummy(ImVec2(size.x + pad * 2.0f, hi.y - lo.y));
     }
 
     // A horizontal bar of `share` (0..1) of the width, with text over it
@@ -3765,7 +3770,7 @@ private:
         if (hot.any) {
             ImGui::TextColored(kBad, "Bail hotspot");
             ImGui::SameLine();
-            ImGui::Text("%s in one spot, mostly %s (the ringed square)", count_text(hot.bails, "bail", "bails").c_str(), st::doing_text(hot.doing));
+            ImGui::Text("%s within a few metres, mostly %s (the ringed patch)", count_text(hot.bails, "bail", "bails").c_str(), st::doing_text(hot.doing));
         }
         const int wide = heat.max_cx - heat.min_cx + 1, deep = heat.max_cz - heat.min_cz + 1;
         const float avail = ImGui::GetContentRegionAvail().x;
@@ -3796,8 +3801,9 @@ private:
             draw->AddCircleFilled(p, std::max(px(2.5f), cell * 0.3f), ImGui::GetColorU32(ImVec4(kBad.x, kBad.y, kBad.z, 0.85f)));
         }
         if (hot.any) {
-            const ImVec2 a = corner(hot.cx, hot.cz);
-            draw->AddRect(ImVec2(a.x - px(2.0f), a.y - px(2.0f)), ImVec2(a.x + cell + px(2.0f), a.y + cell + px(2.0f)), ImGui::GetColorU32(kNote), 0.0f, px(2.0f));
+            const ImVec2 a = corner(hot.cx - st::kHotspotReach, hot.cz + st::kHotspotReach);   // the patch's top-left cell (z grows up)
+            const float side = cell * static_cast<float>(2 * st::kHotspotReach + 1);
+            draw->AddRect(ImVec2(a.x - px(2.0f), a.y - px(2.0f)), ImVec2(a.x + side + px(2.0f), a.y + side + px(2.0f)), ImGui::GetColorU32(kNote), 0.0f, px(2.0f));
         }
         ImGui::Dummy(size);
         if (ImGui::IsItemHovered() && hovered_ms >= 0) {
@@ -4025,7 +4031,9 @@ private:
                 if (steps.size() > 1) {   // the first mark, and how often it moved since
                     const std::string line = "First " + st::counter_text(key, steps.front().value, units) + " on " + date_short(steps.front().date) + ", beaten " +
                                              count_text(static_cast<std::int64_t>(steps.size() - 1), "time", "times") + " since";
+                    ImGui::PushTextWrapPos(0.0f);
                     ImGui::TextColored(kDim, "%s", line.c_str());
+                    ImGui::PopTextWrapPos();
                     if (ImGui::IsItemHovered()) {
                         std::string all;
                         for (const st::RecordStep& step : steps) {
@@ -4099,8 +4107,9 @@ private:
                 if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
                     hovered = day;
                 }
-                if (d == 0 && st::civil_from_days(day).day <= 7) {   // the month's name above its first week
-                    draw->AddText(ImVec2(a.x, at.y + 7.0f * (box + gap)), ImGui::GetColorU32(kDim), st::kMonthNames[st::civil_from_days(day).month - 1]);
+                if (st::civil_from_days(day).day == 1) {   // the month's name under the week that holds its first day
+                    draw->AddText(ImVec2(at.x + label_w + static_cast<float>(w) * (box + gap), at.y + 7.0f * (box + gap)), ImGui::GetColorU32(kDim),
+                                  st::kMonthNames[st::civil_from_days(day).month - 1]);
                 }
             }
         }
@@ -4182,12 +4191,18 @@ private:
         for (std::size_t r = 0; r < limit; ++r) {
             const st::SessionRow& s = rows[r];
             ImGui::PushID((std::to_string(s.key) + ":" + std::to_string(s.visits.front())).c_str());   // stable as new sessions come in on top
-            std::string levels;
+            std::vector<std::string> names;   // the levels, in the order first skated: three named, the rest counted (a row does not wrap)
             for (const std::size_t i : s.visits) {
-                const std::string& name = visits[i].level_name;
-                if (levels.find(name) == std::string::npos) {
-                    levels += (levels.empty() ? "" : ", ") + name;
+                if (std::find(names.begin(), names.end(), visits[i].level_name) == names.end()) {
+                    names.push_back(visits[i].level_name);
                 }
+            }
+            std::string levels;
+            for (std::size_t k = 0; k < names.size() && k < 3; ++k) {
+                levels += (k == 0 ? "" : ", ") + names[k];
+            }
+            if (names.size() > 3) {
+                levels += " and " + std::to_string(names.size() - 3) + " more";
             }
             const std::string head = date_short(s.date) + " " + (s.date.size() >= 16 ? s.date.substr(11, 5) : std::string()) + "   " + st::duration_text(s.millis) + ", " +
                                      count_text(s.tricks, "trick", "tricks") + ", " + count_text(s.bails, "bail", "bails") + "   " + levels + "###session";
@@ -5123,7 +5138,7 @@ private:
         row("Level", nullptr);
         shuffle_combo("splitlevel", settings.split_level, kLevelNames.data(), kLevelNames.size(), settings.split_shuffle_level, nullptr);
         shuffle_box("splitlevel", settings.split_shuffle_level, "A different level at every Start. Retry in the game keeps it.");
-        row("Layout", "Top / bottom fills a wide screen; side by side keeps each view 4:3 in the middle of a wide one.");
+        row("Layout", "Top / bottom: one view above the other, each the screen's full width. Side by side: each player has half the width, with their own HUD in it.");
         ImGui::BeginDisabled(horse);
         segmented("##layout", settings.split_layout, kSplitLayoutNames.data(), kSplitLayoutNames.size());
         ImGui::EndDisabled();

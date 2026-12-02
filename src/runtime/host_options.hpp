@@ -38,6 +38,9 @@ struct HostOptions {
     int split_layout = 1;
     std::uint32_t split_time = 0;
     std::string split_word;
+    // Called once a frame by CoreKit::game_display just before the level is drawn, when set (the Split Screen's new modes, standalone_split.cpp): the input poll comes
+    // before the frame's play, so a score word the host keeps would otherwise be drawn for one frame as the play left it (a landed line's points added). Null: nothing.
+    void (*before_level_draw)() = nullptr;
     // The goals screen (the career's level checklist, GoalScreens::goals_run) is up and waiting for the player. A Goals Speed Run waits there for Play instead of passing
     // the screen by itself (standalone_options.cpp); its clock starts once the screen is gone. In a quick start the screen's Back goes to the launcher, not to the shell.
     bool goals_screen_up = false;

@@ -1302,7 +1302,7 @@ void test_stats(const fs::path& scratch) {
     c.counters = {{"tricks", 10}, {"bails", 1}, {"session", 150}};
     c.tricks = {{"KICKFLIP", 3, 1}, {"ollie", 9, 0}};
     c.records = {{"top_speed", 2300, ""}, {"longest_air", 640, "later"}};
-    st::Visit d = make(103, "2026-11-27 09:30:00", "free", 12, 0, 30000);   // no session counter
+    st::Visit d = make(103, "2026-11-27 09:40:00", "free", 12, 0, 30000);   // no session counter (38 minutes after c ended: a sitting of its own)
     d.records = {{"longest_air", 900, ""}};
     std::vector<st::Visit> all = {a2, b, c, d};
     const st::Totals life = st::lifetime(all);
@@ -1336,6 +1336,27 @@ void test_stats(const fs::path& scratch) {
     CHECK(sessions.size() == 3 && sessions[0].key == 99 && sessions[0].visits == std::vector<std::size_t>({0, 1}) && sessions[1].key == 150 && sessions[1].visits.size() == 1 &&
           sessions[2].key == 0 && sessions[2].visits == std::vector<std::size_t>({3}));
     CHECK(st::lifetime({}).visits == 0 && st::best_records({}).empty() && st::sessions({}).empty() && st::visits_per_day({}).empty() && st::trick_counts({}).empty());
+    // a sitting: game starts within 30 minutes of the one before's end (its start plus its skating) are one session; a start earlier than the one before is not joined
+    {
+        const auto start = [&make](std::int64_t id, const char* date, std::int64_t millis, std::int64_t session) {
+            st::Visit v = make(id, date, "single", 0, 0, millis);
+            v.counters = {{"session", session}};
+            return v;
+        };
+        const std::vector<st::Visit> evening = {start(1, "2026-12-01 20:00:00", 120000, 500), start(2, "2026-12-01 20:03:00", 120000, 600),
+                                                start(3, "2026-12-01 20:35:00", 60000, 700),    // 30 minutes after 20:05: still the sitting
+                                                start(4, "2026-12-01 21:06:01", 60000, 800),    // 30 min 1 s after 20:36: a new one
+                                                start(5, "2026-12-01 21:10:00", 60000, 800),    // the same game start as 4
+                                                start(6, "2026-12-01 20:50:00", 60000, 900),    // before the start before it: a new one
+                                                start(7, "bad date", 60000, 1000)};
+        const auto sit = st::sessions(evening);
+        CHECK(sit.size() == 4 && sit[0].key == 500 && sit[0].visits == std::vector<std::size_t>({0, 1, 2}) && sit[1].key == 800 &&
+              sit[1].visits == std::vector<std::size_t>({3, 4}) && sit[2].key == 900 && sit[3].key == 1000);
+        CHECK(st::last_session(evening).visits == 1 && st::last_session({evening[0], evening[1], evening[2]}).visits == 3 &&
+              st::last_session({evening[0], evening[1], evening[2]}).millis == 300000);
+        CHECK(st::date_seconds("2026-12-02 00:00:01").value() - st::date_seconds("2026-12-01 23:59:59").value() == 2 && !st::date_seconds("2026-12-01") &&
+              !st::date_seconds("2026-12-01 24:00:00"));
+    }
 
     // the Stats page: durations, distances, the lifetime rows and the newest session
     CHECK(st::duration_text(0) == "0 s" && st::duration_text(45999) == "45 s" && st::duration_text(60000) == "1 min" && st::duration_text(3599000) == "59 min" &&
@@ -1389,6 +1410,12 @@ void test_stats(const fs::path& scratch) {
         };
         CHECK(row("Trick lines landed") == "8" && row("Trick lines that ended in a bail") == "20 %" && row("Gaps landed") == "4" && row("Different gaps found") == "3");
         CHECK(st::gaps_found({}).empty() && row("Bails") == "52");
+        // a gap in a trick line (an older file's "[TABLE TRANSFER]") counts in Gaps landed as on the Tricks page's list
+        st::Visit g4 = make(204, "2026-11-30 10:20:00", "free", 1, 0, 60000);
+        g4.counters = {{"gaps", 0}};
+        g4.tricks = {{"[TABLE TRANSFER]", 3, 0}};
+        const std::vector<st::Row> rows4 = st::lifetime_rows({g1, g2, g3, g4});
+        CHECK(std::any_of(rows4.begin(), rows4.end(), [](const st::Row& r) { return r.label == "Gaps landed" && r.value == "7"; }));   // 3 + 1 + the 3 of the trick line
     }
     {
         const std::vector<st::Row> rows = st::lifetime_rows(all);
@@ -1626,7 +1653,8 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::bail_trend(st::weekly_bails(worse)).title == "More bails lately");
         // the sessions, newest first
         const auto rows = st::session_rows(run);
-        CHECK(rows.size() == 6 && rows[0].key == 6 && rows[0].millis == 60000 && rows.back().key == 1 && st::session_rows({}).empty());
+        CHECK(rows.size() == 5 && rows[0].key == 6 && rows[0].millis == 60000 && rows.back().key == 1 && st::session_rows({}).empty());
+        CHECK(rows[3].key == 2 && rows[3].visits == std::vector<std::size_t>({1, 2}) && rows[3].millis == 120000);   // 23:59 and 00:01: one sitting across midnight
     }
     // bailed lines' tricks (S11): the trick lines' 6th and 7th columns; an S5 line of 5 columns still reads
     {
@@ -1690,6 +1718,14 @@ void test_stats(const fs::path& scratch) {
               heat.max_cz == 3 && heat.min_cz == 0);
         const st::Hotspot hot = st::bail_hotspot(heat);
         CHECK(hot.any && hot.cx == 0 && hot.cz == 0 && hot.bails == 3 && hot.doing == 'r' && !st::bail_hotspot(st::heat_map({v})).any && !st::heat_map({}).any());
+        // the hotspot is a patch of three by three cells: bails in neighbouring cells count together, the busiest patch wins
+        st::Visit p = v;
+        p.id = 82;
+        p.bail_spots = {{10, 10, 'a'}, {600, 10, 'a'}, {10, 600, 'g'}, {5000, 5000, 'r'}, {5010, 5010, 'r'}};
+        const st::Hotspot patch = st::bail_hotspot(st::heat_map({p}));
+        CHECK(patch.any && patch.bails == 3 && patch.doing == 'a' && (patch.cx == 0 || patch.cx == 1) && (patch.cz == 0 || patch.cz == 1));
+        p.bail_spots = {{10, 10, 'a'}, {1800, 10, 'a'}, {10, 1800, 'g'}};   // three cells apart: no patch holds three
+        CHECK(!st::bail_hotspot(st::heat_map({p})).any);
         CHECK(st::cell_of(581, 582) == 0 && st::cell_of(582, 582) == 1 && st::cell_of(-1, 582) == -1 && st::cell_of(-582, 582) == -1 && st::cell_of(-583, 582) == -2);
     }
 

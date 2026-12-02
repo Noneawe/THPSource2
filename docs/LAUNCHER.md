@@ -411,8 +411,9 @@ Multiplayer goes to the network lobby, which stays as it is). The plan and the f
   as the game does. Horse's results are its own, between turns. On the end menu Retry plays again (same mode, rules, skaters and level) and Quit comes back to the
   launcher's page; Level Select and Main Menu are greyed.
 - **The new modes** (`mode=combo`, `mode=gaps` in `OT_SPLIT_SCREEN`; `split_each_poll` in `standalone_split.cpp`; the plan's SS5 and SS6) are Trick Attack (the
-  game's mode 5: its clock, HUD, GAME OVER and end menu) with another measure in each skater's score word (`+0x16c`), written at each poll when it differs, so the
-  game's own HUD shows it and its GAME OVER judges it. **Combo Duel:** the score is the skater's best combo (`+0x178`, the game's own BEST COMBO), so the biggest single
+  game's mode 5: its clock, HUD, GAME OVER and end menu) with another measure in each skater's score word (`+0x16c`), written at each poll when it differs and
+  again just before each frame's draw (`HostOptions::before_level_draw`, called by `CoreKit::game_display`: the frame's play comes after the poll and adds a landed
+  line's points, which the HUD would otherwise show for one frame), so the game's own HUD shows it and its GAME OVER judges it. **Combo Duel:** the score is the skater's best combo (`+0x178`, the game's own BEST COMBO), so the biggest single
   combo wins. **Gap Hunt:** the score is the number of different gaps the player has landed (`splitrounds::GapCounter`, `src/launcher/split_rounds.hpp`: a gap counts when
   its line lands, as the stats collector reads the trick stack; the same gap twice counts once; a bailed line's gap is lost). A Retry starts both over.
 - **The rounds** (`src/launcher/split_rounds.hpp`): each round that reaches the game's results (Trick Attack, Graffiti, Tag and the new modes; not Free Skate, and
@@ -644,7 +645,9 @@ The Stats plan (`plans\stats.md`, in the person's plans folder). One file, `Save
 
 **A checkpoint** is the same visit id written again: the last `visit` line of an id wins, and the `trick` and `record` lines after it replace the earlier ones, so the game can save its
 progress during play without rewriting the file. `cells` and `bails` are long, so they come only at the close and every fifth checkpoint: the last line of each kind for an id wins, and a later `visit` line
-without them keeps them. The counter `session` is the game start's unix time, shared by the visits of one start. A line that cannot be read is skipped and counted
+without them keeps them. The counter `session` is the game start's unix time, shared by the visits of one start. **A session on the page is a sitting** (`sessions`): the visits of one
+game start and of the game starts that follow it within 30 minutes of its end (its latest visit's start plus its skating time); every Quick Start is a game start of its own, so an evening of quick
+starts is one session. A game start that begins before the one before it begins a new session. A line that cannot be read is skipped and counted
 (`File::bad_lines`; a later version's kinds in `unknown_lines`), never fatal. Names are compared without case (`trick_counts`). The code is `src/launcher/stats.hpp`, standard library only, shared by the
 launcher and the game's DLL: `parse_text`/`load`, `append` (one checkpoint in one write), and the pure totals (`lifetime`, `by_level`, `by_skater`, `by_mode`, `trick_counts`, `best_records`
 with marked visits left out, `visits_per_day`, `sessions`), tested in `core/launcher_core_test.cpp` (`test_stats`). The name `stats.tsv` is not a `*.SAV`, so the memory card's scan passes it by.
@@ -676,8 +679,8 @@ fails logs one `stats:` line in `run.txt` and the game carries on. `run.txt` sho
 **The Stats page** (S6; `stats_page` in `main.cpp`). A "Stats" button in the header, left of High Scores (at the right edge on the High Scores page, where that button is hidden; hidden on its own page; the back arrow, the header's icon and Esc leave it), opens a page of its own,
 like High Scores. The file is read each time the page opens and when the game returns. From the top: a **Metric / Imperial** switch (distances and speeds in m, km and km/h or ft, mi and mph; `[Launcher] StatsUnits`, remembered; recording is always on, no checkbox), with "N unreadable lines skipped" at its right when the
 file has any; a missing or empty file says "No stats yet: go skate."; **four big numbers** (time skating, distance, tricks landed, bails; distance is a dash until a file has a `dist` counter, as files written before S4 do not); **Last session**
-(the visits of the newest `session` value: time, visits, tricks, bails, the levels played, and a "New record" line for each record whose best of all visits is one of its own); **Lifetime**, a two-column table of
-every total in the order of the plan (time, visits, sessions, days played, then the counters it knows (motion, tricks and bails, trick lines and the share that ended in a bail, landings, switch, gaps and different gaps found, cash), then any other counter by its key, so a later milestone's counter shows with no launcher change). The words and formats are pure functions in `stats.hpp` (`duration_text` "12 h 34 min", `distance_text` at 291 units a metre, `speed_text` (km/h), `moment_text` ("3.4 s", a record's time), `counter_text` (a key's number as words: `_ms` milliseconds), `key_label`, `lifetime_rows`, `last_session`), tested
+(the visits of the newest sitting (`sessions`): time, visits, tricks, bails, the levels played, and one wrapped "New records:" line naming each record whose best of all visits is one of its own); **Lifetime**, a two-column table of
+every total in the order of the plan (time, visits, sessions, days played, then the counters it knows (motion, tricks and bails, trick lines and the share that ended in a bail, landings, switch, gaps and different gaps found, cash; Gaps landed adds the gaps an older file kept as trick lines, `[TABLE TRANSFER]`, so it matches the Tricks page), then any other counter by its key, so a later milestone's counter shows with no launcher change). The words and formats are pure functions in `stats.hpp` (`duration_text` "12 h 34 min", `distance_text` at 291 units a metre, `speed_text` (km/h), `moment_text` ("3.4 s", a record's time), `counter_text` (a key's number as words: `_ms` milliseconds), `key_label`, `lifetime_rows`, `last_session`), tested
 in `test_stats`. `THPSource2.exe --page stats --screenshot x.bmp` draws it.
 
 **Sub-pages and the Overview** (S7). A row at the top, made with `segmented()` as the High Scores boards are: **Overview, Levels, Skaters, Tricks, Records, History** (remembered while the launcher runs;
@@ -697,7 +700,7 @@ that opens its page, and "Who you take where", the skater by level grid (a cell'
 `< All levels` (Back and Esc too) back to the grid; time, visits, sessions, distance; the archetype and style bar of its visits; the top five tricks, Kryptonite (S11), the skaters used (a skater's page: their
 specials), the gaps found there; its records (from `record_list`, the visit's skater or level and date in a tooltip), "Worst day at the office" (most bails in one visit) and "Marathon" (the longest visit);
 on a level, the career goals with the fastest time to each (S12) and "Where you ride and bail" (S13): the ride cells seen from above (x to the right, z up), brighter for more time, the bails as red dots and a
-ringed "Bail hotspot" (three bails or more in one cell). **Skaters**: "Crew: N of 20 skaters played" and a card each (time, visits, distance, archetype, signature trick). **Tricks**: four cards (Signature Trick, the
+ringed "Bail hotspot" (the patch of three by three cells, about 6 m, with most bails: three or more). **Skaters**: "Crew: N of 20 skaters played" and a card each (time, visits, distance, archetype, signature trick). **Tricks**: four cards (Signature Trick, the
 One-Trick Pony index: the top trick's share of every landing, a third or more a One-Trick Pony, a sixth a Creature of Habit, else a Mixed Bag; Kryptonite: the trick bailed on most, five times or more; Most
 attempted: landed plus bailed, with its landing share), "What you land" (one bar of the landings by kind: air, grinds, manuals, lip tricks, wall rides, bonuses such as BIG DROP, gaps; and how many were
 specials), the top ten with their switch share and (S11 on) landing share, the gaps (different and times), **Vocabulary** (different tricks landed) and how many of the game's flip, grab and lip tricks and manuals
@@ -706,7 +709,7 @@ the meter full, the list, the ones never landed folded away). The game's list is
 prefix, a list word cut short with a full stop ("impos.") being the start of the landed one. **Records**: a card per record (value, "standing for N days", level, skater, date, the line's names for the longest line,
 "First X on D, beaten N times since" with every step in a tooltip). **History**: the title for when you play (Weekend Warrior, Night Owl, Early Bird, Lunch Break Legend, Prime Time; ten minutes first), the current
 and longest streak of days played, a calendar of the last 26 weeks (a day's shade its time), the time by the hour a visit starts and by the day of the week, bails a minute by week as a line with its trend (over
-the weeks with five minutes, three of them first: Getting better, Steady, More bails lately), and the sessions, newest first (60 shown), each opening to its visits. Every rule is a pure function in `stats.hpp`
+the weeks with five minutes, three of them first: Getting better, Steady, More bails lately), and the sessions (sittings), newest first (60 shown; a row names three levels and counts the rest), each opening to its visits. Every rule is a pure function in `stats.hpp`
 (`level_places`, `skater_places`, `record_list`, `worst_day`, `marathon`, `skaters_used`, `levels_skated`, `skater_level_grid`, `trick_kind`, `trick_split`, `vocabulary`, `one_trick_pony`, `catalog_matches`,
 `never_landed`, `catalog_reach`, `specials_landed`, `kryptonite`, `most_attempted`, `landing_rate`, `goal_times`, `heat_map`, `bail_hotspot`, `days_from_civil`, `streaks`, `when_profile`, `when_title`, `weekly_bails`,
 `bail_trend`, `record_timeline`, `session_rows`), tested in `test_stats`.
