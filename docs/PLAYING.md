@@ -52,8 +52,8 @@ The Session tab has four ways in: **Free Skate**, **Single Session**, **Goals Sp
 New York City, Venice Beach or Philadelphia with no goals done and no time limit: the clock counts up (it stops while paused). Clicking it shows how the clock
 stops, and the button you click there starts the run: **All goals** (every goal but the 100% one) or **Goals and cash** (100%: every goal and every cash icon). The
 level loads to its goals screen and waits there, so you can read the goals first: **Play** starts the run (the clock starts then), **Back** returns to the launcher. A
-Competition is three one-minute heats on any level, judged as hard as The
-Bullring, with that level's goals and cash hidden. Neither touches your save.
+Competition is three one-minute heats on any level, with that level's goals and cash hidden. Marseille, Skate Street and The Bullring are judged by their own
+rules, as in the career; every other level is judged as hard as The Bullring. Neither touches your save.
 
 The game's Edit Tricks cannot be reached from a quick start, so Quick Start has its own: the Session tab's **Tricks** row chooses a trick set (or each skater's own), and
 **Edit Tricks...** (or the Tricks tab) opens the editor. A set is the trick on every button combination (Flip tricks, Grab tricks, Lip tricks, Grinds) and up to five specials, any trick of
@@ -61,8 +61,8 @@ the game on any skater; "Start from" fills it with a skater's own tricks. Whoeve
 `Config\TrickSets.ini`; PLAY and your career never use them.
 
 Scores: every career level, single session, speed run and competition you finish is written to `Saves\highscores.tsv` the moment it ends, with no save needed
-(quick starts too; not free skate, and not a run with a cheat on). The High Scores page has three boards: Scores (career levels and single sessions), Speed Runs
-(the fastest times; All goals and 100% apart) and Competitions (the judges' total and your medal). Each shows the best run of every level (click one for that
+(quick starts too, and the career's own contests on Marseille, Skate Street and The Bullring; not free skate, and not a run with a cheat on). The High Scores page has three boards: Scores (career levels and single sessions), Speed Runs
+(the fastest times; All goals and 100% apart) and Competitions (the judges' total and the medal of your place; career contests and quick starts together). Each shows the best run of every level (click one for that
 level's best 20). "Scores in the game" puts your best career and single runs into the
 game's own high score tables (Options > High Scores) as well. The file is plain text: open it in a spreadsheet, or edit it.
 
@@ -73,7 +73,7 @@ Upscaled textures: Graphics > "Upscale textures..." downloads an AI upscaler (ab
 sharper ones on your PC (a graphics card with Vulkan is needed; 15 to 30 minutes the first time). Then tick "Upscaled textures". The world gets the AI model's
 version, the HUD and menus their own pixels at 4x.
 
-Presets (bottom left, beside Save as... and Delete...): **Enhanced** (the default) turns everything up, including 4x supersampling, at 60 fps by default for broad compatibility (raise it to 120 on the **Display** tab if your PC can handle it); on a slower GPU,
+Presets (bottom left, beside Save as... and Delete...): **Enhanced** (the default) turns everything up, including 2x supersampling, 4x anti-aliasing, at 60 fps by default for broad compatibility (raise it to 120 on the **Display** tab if your PC can handle it); on a slower GPU,
 lower Supersampling first. **Original PC** is the game as it ran on a PC; **Original PlayStation** is the console on a TV (its own textures, dither and a CRT picture on a curved screen).
 A preset sets the picture, HUD, frame rate, graphics and a few gameplay options (camera stick, autokick, vibration, intro movies), never your window, V-Sync, sound,
 controls or unlocks. Change anything and Save as... keeps it as a preset of your own.
@@ -92,14 +92,14 @@ songs as well as your own.
 
 ## Updating
 
-When it opens, the launcher asks GitHub whether a newer release exists (System > Updates; **Check now** asks at once) and, if there is one, shows a notice with a
-link to its page. **Dismiss** hides the notice until a newer release comes out. To update, close the launcher, unzip the new release and copy everything in its
-folder over this one, replacing files when asked. `Build\`, `Licenses\`, `README.md` and `THPSource2.exe` are replaced; `Config\`, `Data\`, `Saves\`, `Mods\`,
-`Screenshots\` and `Logs\` are not in the zip, so your settings, saves, imported game files and screenshots are kept.
+When it opens, the launcher checks GitHub for the latest release (System > Updates; **Check now** checks at once). If there is a newer one, a notice at the top shows what
+is new in it, with three buttons: **Update now** downloads the release and checks it (nothing changes yet), then **Restart and install** closes the launcher, puts the new
+files over this folder and opens it again; **Release page** opens the release on GitHub; **Dismiss** hides the notice until a newer release comes out. `Config\`, `Data\`,
+`Saves\`, `Mods\`, `Screenshots\` and `Logs\` are not touched, so your settings, saves, imported game files and screenshots are kept. `Logs\update.txt` says what the
+update did. To update by hand instead, close the launcher, unzip the new release and copy everything in its folder over this one, replacing files when asked.
 
-The check is one request to github.com (`<project page>/releases/latest`, with Windows' own `curl.exe`): it shows your IP address and nothing else. Nothing is
-downloaded or installed for you, and the launcher opens only its own project page. Untick **Check for updates** and it never touches the network on its own;
-`--no-update-check` on the command line skips it for one start.
+The check is two requests to github.com (the release's page, and its notes) made with Windows' own `curl.exe`; they show your IP address and nothing else. Untick **Check
+for updates** and the launcher never touches the network on its own; `--no-update-check` on the command line skips it for one start.
 
 ## Reporting a problem
 
@@ -145,7 +145,8 @@ Inside a run folder:
 
 - `run.txt`: everything the game printed
 - `input.txt`: every key, pad button and window event with its time in seconds and the input poll it fell in (the evidence of what was pressed; `scripts/input_log_to_script.py` turns it into a headless replay)
-- `build.txt`: date and size of the program files that ran
+- `build.txt`: date and size of the program files that ran, the commit they were built from, and the game's settings as it read them (the `OT_` variables)
+- `profile.txt`: (Debug mode) where the game's time went, level by level; `run.txt` then also has the frame times by level, every slow frame and a summary of each level (docs/LAUNCHER.md, "Diagnostics")
 - `result.txt`: this run's `sessions.txt` line
 - `watchdog.txt`, `hang.dmp`: only after a hang (the game pumped no events for 60 s); `hang.dmp` (a minidump) holds every thread's stack. The game is left running.
 

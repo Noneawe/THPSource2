@@ -45,6 +45,10 @@ struct HostOptions {
     // number, which names a disc track the playlist has replaced. The line still skips songs
     bool custom_soundtrack = false;
     bool hide_hud = false;        // the in-level HUD (Panel::display) is not drawn: its code still runs, only its draws are dropped (screenshots and video)
+    // The game's own pointer (the arrow NetGame::mouse_draw_cursor draws in the menus) is not drawn: a pad was the last device used. The host sets it on a pad button or a
+    // stick or trigger pushed, and clears it when the mouse moves or a mouse button goes down (standalone_platform.cpp). Only the draw is dropped: the pointer's position, its
+    // drag state and the menus' hit tests go on as retail's.
+    bool pointer_hidden = false;
     bool grind_meter = false;     // a horizontal balance bar is drawn while a skater grinds (CoreKit::display): the PlayStation game's, which the PC game's panel code has but never calls
     bool draws_muted = false;    // DrawKit::walk sets it while it takes a hidden packet: the packet is walked as usual (its state carries on) but DrawKit::emit draws nothing
     // The HUD's polygons are packets written to the polygon arena and drawn later, when the frame's ordering table is walked: the arena range Panel::display wrote with hide_hud
@@ -90,6 +94,16 @@ struct HostOptions {
     // the roof). Cleared at each level clean-up (CoreKit::init_cleanup).
     bool draw_hidden_areas = false;
     std::unordered_map<std::uint32_t, std::uint16_t> area_hidden;
+    // A traffic car's road can leave the level where the game's fog hid it: New York's two elevated trains run off the far end of the track, climb to a node 6600 units
+    // above anything in the level and dive back to the start of the track. With hide_traffic_sky_legs (set with the player's fog distance) a car is not drawn while the
+    // segment it drives (its node, +0x1dc, to the node that names) has an end above the level's ceiling: kSkyLegMargin over the highest restart or rail point of the TRG
+    // (traffic_on_sky_leg). Only the drawing changes: the car moves, sounds and records its position as the game's. `sky_records` / `sky_count` are the TRG the ceiling
+    // was taken from (its record table and count; 0: none yet), cleared at each level clean-up (CoreKit::init_cleanup).
+    bool hide_traffic_sky_legs = false;
+    std::uint32_t sky_records = 0;
+    std::uint32_t sky_count = 0;
+    bool sky_has_ceiling = false;
+    std::int32_t sky_ceiling = 0;
     // The polygon arena (RenderKit::db_init): each of its two buffers is poly_buffer_scale times the game's size, so the far scenery the options above add does not reach
     // the three-quarters guards of render_objects and cull_objects_to_view (School II with fog off filled 94% of retail's). At 1, retail: the area comes from the game's
     // heap. Above 1 it comes from the guest heap (the C runtime's operator new), outside the game's heap, kPolyBufferPad bytes longer. The standalone sets it once at its
@@ -209,6 +223,93 @@ inline bool hidden_only_by_area(std::uint32_t object, std::uint16_t flags, std::
     }
     const auto found = o.area_hidden.find(object);
     return found != o.area_hidden.end() && found->second == (flags & 0x7fff);
+}
+
+// HostOptions::hide_traffic_sky_legs. The TRG's record table and count are at kTrgRecords and kTrgRecordCount; a record starts with its type (a short). Height is y,
+// whole units, and smaller is higher (the game's y points down). Every level's TRG (2026-11): only New York's trains have a node above the ceiling, 9770 up against
+// its highest rail point at 3116; every other car's road (School II, Marseille, Philadelphia, the Bullring) stays below its level's highest restart or rail point.
+inline constexpr std::uint32_t kTrgRecords = 0x0056e210;
+inline constexpr std::uint32_t kTrgRecordCount = 0x0056e214;
+inline constexpr std::int32_t kSkyLegMargin = 2048;
+inline constexpr std::uint32_t kSkyMaxRecords = 0x10000;
+
+// The y of record `index` (as TRG_DecodeNodePosition, 0x004c8650, finds it, for the types a road or the ceiling uses: a baddy (1), a point (3), a restart (8), a rail
+// point (10, and 11 once the level has built its rails from it), a road point (0x3e8, 0x3e9)); false for any other type or index. `read(address, bytes)` answers 1, 2 or 4 bytes of guest memory, zero-extended.
+template <class Read>
+bool trg_record_height(const Read& read, std::uint32_t records, std::uint32_t count, std::uint32_t index, std::int32_t& y) {
+    if (index >= count) {
+        return false;
+    }
+    const std::uint32_t record = read(records + 4 * index, 4);
+    const std::uint32_t type = read(record, 2);
+    std::uint32_t at = 0;
+    if (type == 1) {
+        at = record + 2 * read(record + 6, 2) + 8;
+        for (int guard = 0; read(at, 1) != 0xff; ++at) {
+            if (++guard > 0x400) {
+                return false;
+            }
+        }
+        at = (at + 4) & ~3u;
+    } else if (type == 3 || type == 8 || type == 10 || type == 11 || type == 0x3e8 || type == 0x3e9) {
+        at = (record + 2 * read(record + 2, 2) + 7) & ~3u;
+    } else {
+        return false;
+    }
+    y = static_cast<std::int32_t>(read(at + 4, 4));
+    return true;
+}
+
+// The first link of record `index` (TRG_GetNodeLinks, 0x004c8550: after the baddy's six bytes, a point's or road point's two), when it has one.
+template <class Read>
+bool trg_first_link(const Read& read, std::uint32_t records, std::uint32_t count, std::uint32_t index, std::uint32_t& next) {
+    if (index >= count) {
+        return false;
+    }
+    const std::uint32_t record = read(records + 4 * index, 4);
+    const std::uint32_t type = read(record, 2);
+    const std::uint32_t links = type == 1 ? record + 6 : (type == 3 || type == 0x3e8 || type == 0x3e9) ? record + 2 : 0;
+    if (links == 0 || read(links, 2) == 0) {
+        return false;
+    }
+    next = read(links + 2, 2);
+    return next < count;
+}
+
+// The car whose road node (+0x1dc) is `node` drives a segment with an end above the level's ceiling (HostOptions::hide_traffic_sky_legs). The ceiling is taken from the
+// TRG the first time a level asks.
+template <class Read>
+bool traffic_on_sky_leg(const Read& read, std::uint32_t node) {
+    HostOptions& o = host_options();
+    if (!o.hide_traffic_sky_legs) {
+        return false;
+    }
+    const std::uint32_t records = read(kTrgRecords, 4);
+    const std::uint32_t count = read(kTrgRecordCount, 4);
+    if (records == 0 || count == 0 || count > kSkyMaxRecords) {
+        return false;
+    }
+    if (o.sky_records != records || o.sky_count != count) {
+        o.sky_records = records;
+        o.sky_count = count;
+        o.sky_has_ceiling = false;
+        for (std::uint32_t index = 0; index < count; ++index) {
+            const std::uint32_t type = read(read(records + 4 * index, 4), 2);
+            std::int32_t y = 0;
+            if ((type == 8 || type == 10 || type == 11) && trg_record_height(read, records, count, index, y) && (!o.sky_has_ceiling || y < o.sky_ceiling)) {
+                o.sky_ceiling = y;
+                o.sky_has_ceiling = true;
+            }
+        }
+        if (o.sky_has_ceiling) {
+            o.sky_ceiling -= kSkyLegMargin;
+        }
+    }
+    std::uint32_t next = 0;
+    std::int32_t from = 0;
+    std::int32_t to = 0;
+    return o.sky_has_ceiling && trg_first_link(read, records, count, node, next) && trg_record_height(read, records, count, node, from) &&
+           trg_record_height(read, records, count, next, to) && (from < o.sky_ceiling || to < o.sky_ceiling);
 }
 
 }  // namespace opentony::runtime

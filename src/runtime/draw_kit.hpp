@@ -1,9 +1,12 @@
 #pragma once
 
 #include "../hal/video.h"
+#include "atmosphere.hpp"
 #include "host_options.hpp"
 #include "retail_memory.hpp"
 #include "retail_services.hpp"
+#include "weather.hpp"
+#include "weather_sound.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -60,6 +63,11 @@ constexpr std::uint32_t kViewportEdges = 0x00563a38;      // RenderViewportEdges
 constexpr std::uint32_t kMovieRecord = 0x006a69f8;        // the movie's texture record (Bink's surface, set by CreateBinkSurface; audio_movie.cpp's draw_movie_window queues a quad with it)
 constexpr std::uint32_t kUnitScale = 0x00518d70;         // RenderProjectionUnitScale (float, 1.0)
 constexpr std::uint32_t kVideoFogYonScale = 0x005485a0;   // float
+constexpr std::uint32_t kCurrentLevel = 0x0056a898;       // the level in play (0 Hangar .. 12 Warehouse); set at once by a quick start, so it says nothing alone
+constexpr std::uint32_t kViewRecord = 0x005620e0;         // the view record (a pointer): its position at +4, its matrix, nine shorts, at +0x74
+constexpr std::uint32_t kBackgroundYScale = 0x00549d60;   // float (1.15): the sky models' camera-space y is multiplied by it before the projection (render_model.cpp, state bit 0x10)
+constexpr std::uint32_t kPausedWord = 0x00561c04;         // 1 in the pause menu
+constexpr std::uint32_t kSkaterCamera = 0x0056a960;       // the skater camera's record: 0 while a level loads and in the shells, a pointer in play
 constexpr std::uint32_t kTextureMode = 0x006a6964;        // D3DTextureMode
 constexpr std::uint32_t kSoftwareRenderer = 0x029da3a0;   // D3DSoftwareRenderer
 constexpr std::uint32_t kStagingTextured = 0x00549dc0;    // the D3DTLVERTEX staging buffers of the PSX handlers: four 28-byte entries, then four 20-byte ones
@@ -76,8 +84,16 @@ struct Output {
     void (*on_present)(std::uint32_t frame, void* user) = nullptr;   // after the HAL presented frame `frame` (0 first)
     void* user = nullptr;
     std::uint32_t (*movie_texture)() = nullptr;                // the HAL texture of the open in-game clip, current, or 0: what the quad of the movie's record (0x006a69f8) shows
+    void (*atmosphere)(const OtHalAtmosphere* look) = nullptr; // the video's atmosphere program takes the grade of the scene about to be drawn (atmosphere.hpp); null: it has none
+    void (*cover)(const OtHalCover* cover) = nullptr;          // W6: ... and the level's cover map, once a level, for wet ground and settled snow; null: no surface
+    // The HAL texture of a game surface, asked once a textured draw: the program's surface layer answers it directly (the same answer as the service
+    // `ddraw_hal_texture_for`, without the named call's strings and copies). Null: the draw asks the service (a test's host, a program that sets none).
+    std::uint32_t (*texture_for)(std::uint32_t surface) = nullptr;
 };
 void set_output(const Output& output);
+// W7: the weather's sound. The program's player (standalone_ambience.cpp) takes the mix once a scene while the atmosphere is on: in a level what to play, out of one (the
+// menus, a load) silence. Null (the default, and with the option off): nothing is worked out or called.
+void set_ambience(void (*ambience)(const weather_sound::Mix* mix));
 
 // What the program changes of the game's picture on its way to the video (the launcher's options, standalone_options.cpp). The default changes nothing: the draws are
 // retail's. None of it touches the game's memory.
@@ -164,6 +180,45 @@ private:
     bool scene_projected_ = false;  // the scene being drawn has had a draw that is not of the 2D layer (a level, a model): the next scene's clear keeps the game's colour across a wide screen
     bool double_colour_ = false;  // Presentation::psx_colour: the draw being emitted is a PlayStation texture, texel x colour x 2
     std::uint32_t plain_[64]{};    // its vertex colours before the PC port's colour levels
+    // The atmosphere (atmosphere.hpp): a level's world draws carry the light before the fog, the fog amount and their class to the video, which grades them per pixel. Only the
+    // copy sent to the video differs (the packet, the recorded stream and the caches are retail's); with the option off none of this is touched.
+    bool atmosphere_active_ = false;       // this scene is a level's and the atmosphere is on
+    int atmosphere_class_ = -1;            // the draw about to be emitted: an OtHalAtmosphereClass, or -1 (not graded: 2D, effects, the shadow)
+    std::uint32_t light_[64]{};            // its vertex colours as the light: the levels applied, the fog not mixed in (alpha as retail's chain leaves it)
+    std::uint32_t light_plain_[64]{};      // ... with Presentation::psx_colour, the light before the levels as well
+    std::uint8_t fog_amount_[64]{};        // retail's fog level of each vertex, 0 none .. 255 all of the fog colour
+    // W3: the sky (sun, moon, stars, the glow of the horizon) is drawn once a scene, additive, just before the first draw of the level's own world; the skater's shadow fades with the sun
+    bool sky_pending_ = false;             // this scene has a sky pass still to draw
+    atmosphere::SkyView sky_view_{};
+    double sky_seconds_ = 0.0;             // the game's time with a pause held (a shooting star runs on it)
+    float shadow_fade_ = 1.0f;             // the shadow's strength this scene
+    bool shadow_next_ = false;             // the draw about to be emitted is the skater's shadow
+    std::vector<OtHalVertex> sky_vertices_;
+    bool backdrop_pending_ = false;        // W3 follow-up: this scene's sky gradient is drawn after the clear
+    OtHalAtmosphere backdrop_look_{};      // the look it is worked out from (the camera and the two colours)
+    // W10: at a chosen hour a level whose sky class is only its sky models has them left out of what the video gets; the program's clouds are drawn with the sky pass instead
+    bool own_sky_hidden_ = false;
+    atmosphere::Clouds clouds_{};
+    std::vector<OtHalVertex> cloud_vertices_;
+    // W5: rain and snow, drawn once a scene just before the first draw of the 2D layer (after the world, before the HUD), depth-tested against the world; the cover map of the level is read
+    // from the game's memory once (when the environment list changes)
+    bool precipitation_pending_ = false;
+    weather::Precipitation precipitation_{};
+    weather::Camera precipitation_camera_{};
+    weather::Cover cover_;
+    std::uint32_t cover_head_ = 0;
+    int cover_level_ = -1;
+    std::vector<OtHalVertex> precipitation_vertices_;
+    // W6: how wet the open ground is and how much snow lies on it (stepped on the game's time), and whether the video has this level's cover map
+    atmosphere::Surface surface_{};
+    int surface_level_ = -1;
+    int cover_sent_level_ = -1;
+    std::vector<std::int16_t> cover_top_;
+    void precipitation_pass();
+    void backdrop_pass();
+    void sky_pass();
+    void atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear);   // start_scene: the grade of this scene, handed to the video; the clear colour graded
+    void ambience_scene(int level, std::uint32_t view);   // W7: the weather's sound for this scene (level -1: not in a level)
     [[nodiscard]] bool psx_texture(std::uint32_t descriptor) const;   // Presentation::psx_colour and the texture record is not one of the PC port's bitmaps
 };
 

@@ -20,7 +20,7 @@ the system's code page (`C:\Users\Дмитрий\...` on a Western Windows): `op
 | `Data\TrueColour\` | the PC port's 24-bit bitmaps in all 8 bits a channel, `<key>.png` + `stamp.txt`: safe to delete | the launcher makes it at the first PLAY after an import (seconds); the game reads it (`OT_TEXTURE_PACK`) |
 | `Data\Upscaled\` | the upscaled set, `<key>.png` + `stamp.txt`: safe to delete | the upscaler writes it; the game reads it (`OT_TEXTURE_PACK`) |
 | `Data\Upscaler\` | `upscayl-bin.exe`, `models\`, `texture_classes.tsv` (downloaded, not shipped: `re/config/upscaler.yml`) | the upscaler |
-| `Saves\` | `*.SAV`, `*.PRK`; `highscores.tsv` (every finished run, "Scores" below) | the game (`OPENTONY_SAVES_DIR`; `OT_SCORES_FILE`); the launcher reads `highscores.tsv` |
+| `Saves\` | `*.SAV`, `*.PRK`; `highscores.tsv` (every finished run, "Scores" below); `stats.tsv` (what the game collects as you skate, "Stats" below) | the game (`OPENTONY_SAVES_DIR`; `OT_SCORES_FILE`; `OT_STATS_FILE`); the launcher reads both |
 | `Mods\` | loose files that replace the game's (docs/HOOKS.md) | the game (`OPENTONY_MODS`) |
 | `Screenshots\` | screenshot hotkey (F8) pictures | the game (`OT_SCREENSHOTS`) |
 | `Logs\` | `runs\`, `sessions.txt`, `reports\`; with Debug mode also `notes.txt`, `crashes.txt` | `opentony.exe`; the launcher (`reports\`) |
@@ -65,7 +65,7 @@ ImGui window, and the Windows process and Explorer calls. The launcher is built 
 ## What the game reads
 
 Every setting is wired. Every run sets every variable in the list; an empty value unsets it, so nothing leaks from one run into the next. The
-standalone logs what it made in `run.txt` (`video: window ...`, `video: picture 1280 x 720, rendered at ...`, `options: ...`).
+standalone logs what it made in `run.txt` (`video: window ...`, `video: picture 1280 x 720, rendered at ...`, `options: ...`), including one `video: GPU <vendor> | <renderer> | OpenGL <version>` line (with the video memory where the driver reports it: NVIDIA's and AMD's extensions only) that names the GPU a crash report's DLL belongs to.
 
 | Launcher setting | `THPSource2.ini` | Environment | Done in |
 |---|---|---|---|
@@ -88,7 +88,7 @@ standalone logs what it made in `run.txt` (`video: window ...`, `video: picture 
 | PlayStation dither | `[Graphics] PSXDither` (default off, on in the Original PlayStation preset only; greyed unless the resolution is PlayStation) | `OT_PSX_DITHER` = `1` or `0` (`0` unless the resolution is PlayStation): the 4 x 4 matrix and 5 bits a channel over the whole finished picture before scaling | sdl_video_gl.cpp |
 | Ambient occlusion | `[Graphics] AmbientOcclusion` (0 off, 1 low, 2 high; default High, High in Enhanced and off in the originals; a launcher file from before the key reads off) | `OT_AMBIENT_OCCLUSION` = `off`, `low`, `high` | sdl_video_gl.cpp |
 | Smooth cut-out edges | `[Graphics] SmoothCutouts` (default on; greyed without multisampling) | `OT_ALPHA_TO_COVERAGE` = `1` or `0` (`0` without multisampling) | sdl_video_gl.cpp |
-| Supersampling | `[Graphics] Supersample` (100 off, 150, 200, 300, 400; default 400, a value that is not an option is off; greyed for PSX and PC) | `OT_SUPERSAMPLE` = `1`, `1.5`, `2`, `3`, `4` (`1` for PSX and PC) | sdl_video_gl.cpp |
+| Supersampling | `[Graphics] Supersample` (100 off, 150, 200, 300, 400; default 200, a value that is not an option is off; greyed for PSX and PC) | `OT_SUPERSAMPLE` = `1`, `1.5`, `2`, `3`, `4` (`1` for PSX and PC) | sdl_video_gl.cpp |
 | PSX colour | `[Graphics] PSXColor` | `OT_PSX_COLOR` = `0` or `1` | draw_kit.cpp (`Presentation`) |
 | PSX textures | `[Graphics] UsePSXTextures` | `OT_PSX_TEXTURES` = `0` or `1` | standalone_files.cpp |
 | Fog distance | `[Graphics] FogDistance` (100 / 150 / 275 / 500 / 1000 = off; the launcher shows them as multiples of the level's own: PlayStation (1x), PC (1.5x), Dreamcast (2.75x), Far (5x), Off) | `OT_FOG_DISTANCE` = percent or `off` | standalone_options.cpp |
@@ -105,16 +105,20 @@ standalone logs what it made in `run.txt` (`video: window ...`, `video: picture 
 | Sound levels (Audio) | `[Sound] MusicLevel` (0..10, default 5, the game's stock), `SfxLevel` (0..10, default 10) | `OT_MUSIC_LEVEL`, `OT_SFX_LEVEL`: the game's own Options > Sound levels start there every launch, after Options_Init and after a loaded save (the save image's copies too, which the pause menu's Sound screen reads and sets the music from as it closes); the movies' sound follows the music level | standalone_options.cpp, standalone_movie.cpp |
 | Custom soundtrack (Audio) | `[Sound] CustomMusic`, `MusicShuffle`, `MusicIncludeDefault` (all default 0), `MusicFoldersOff` (the packs switched off, `\|` between their names) | `OT_CUSTOM_MUSIC` = `1`, `OT_MUSIC_DIR` = `<install>\Mods\Music`, `OT_MUSIC_FOLDERS_OFF`, `OT_MUSIC_SHUFFLE` = `1`, `OT_MUSIC_DEFAULT` = `1`; all unset when it is off = retail, which is how every gate runs | standalone_music.cpp, standalone_movie.cpp (`start_movie`), kit_dll.cpp (the level loop's mark); the folder scan: src/launcher/music_library.hpp |
 | Song title (Display > HUD) | `[Sound] MusicNowPlaying` (default 0, off; the key stays in `[Sound]` for saved settings) | `OT_MUSIC_NOW_PLAYING` = `1` (unset = off = retail and every gate), whether or not the custom soundtrack is on | standalone_music.cpp (`kGameSongs`, `music_choice`) |
-| Quick start (Quick Start) | `[Game] QuickMode` (0 free skate, 1 single session, 2 goals speed run, 3 competition), `QuickLevel`, `QuickSkater`, `QuickLook` (0 A .. 3 D), `MaxStats`, `SpeedRunCash`, `QuickTrickSet` (a set of `Config\TrickSets.ini`, empty: each skater's own; "Trick sets" below); the Quick Start page's Free Skate, Single Session, Goals Speed Run and Competition buttons start the game (PLAY never does, and no quick start is stored) | `OT_QUICK_START` = `level[,skater]`; `OT_QUICK_MODE` = `single`, `speedrun`, `competition` (else free skate); `OT_QUICK_LOOK` = `0`..`3`; `OT_MAX_STATS` = `1`; `OT_SPEED_RUN_CASH` = `1` (a speed run only: to 100%); `OT_QUICK_TRICKS` = the set's binding block in 106 hex digits (all only with a quick start). The two career sessions: "Goals Speed Run and Competition" below. A quick start also opens every level and skater (`OT_UNLOCK` levels and skaters) and is kept away from the save file and the shell (see "Quick start" below) | standalone_options.cpp; the menus: runtime/host_options.hpp (`quick_play`), front_screens.cpp, front_update.cpp, front_update_late.cpp; the save file: standalone_userdata.hpp (`user_file_locked`) |
+| Quick start (Quick Start) | `[Game] QuickMode` (0 free skate, 1 single session, 2 goals speed run, 3 competition), `QuickLevel`, `QuickSkater`, `QuickLook` (0 A .. 3 D), `ShuffleLevel` (the Level row's Shuffle box: any level; a Goals Speed Run picks among the levels with goals), `ShuffleSkater` (the Skater row's Shuffle box: any skater but the four custom rows and any of that skater's styles, the Skater and Style dropdowns greyed), `SpeedRunCash`, `QuickTrickSet` (a set of `Config\TrickSets.ini`, empty: each skater's own; "Trick sets" below); the home page's Free Skate, Single Session, Goals Speed Run and Competition buttons start the game (Career never does, and no quick start is stored) | `OT_QUICK_START` = `level[,skater]`; `OT_QUICK_MODE` = `single`, `speedrun`, `competition` (else free skate); `OT_QUICK_LOOK` = `0`..`3`; `OT_MAX_STATS` = `1` (always with a quick start: every stat at 10); `OT_SPEED_RUN_CASH` = `1` (a speed run only: to 100%); `OT_QUICK_TRICKS` = the set's binding block in 106 hex digits (all only with a quick start). The two career sessions: "Goals Speed Run and Competition" below. A quick start also opens every level and skater (`OT_UNLOCK` levels and skaters) and is kept away from the save file and the shell (see "Quick start" below) | standalone_options.cpp; the menus: runtime/host_options.hpp (`quick_play`), front_screens.cpp, front_update.cpp, front_update_late.cpp; the save file: standalone_userdata.hpp (`user_file_locked`) |
+| Atmosphere (Quick Start, "Experimental") | `[Atmosphere] TimeOfDay` (0 Default: the game's own picture; 1 Morning 7.0 h, 2 Midday 12.5, 3 Sunset 18.5, 4 Night 23.5), `ShuffleTimeOfDay` and `ShuffleWeather` (the rows' Shuffle boxes: any of the choices, Default too, the dropdown greyed; each Quick Start button picks again from the launcher's own random number (`shuffle_quick_start`, on the launch's copy: the stored choices are kept), a restart in the game keeps the run's picks, and the page shows the last picks under the buttons), `Advanced` (once the home page's fold of the finer rows; still read and written, unused: they are on Settings > Advanced now), `Weather` (0 Default: no weather added, the sky as the game has it (the engine's `clear`), 1 Overcast, 2 Rainy, 3 Snowy: only weathers that work at any hour, so none contradicts the time of day; the engine knows the same four), `WeatherIntensity` (0..10, tenths, default 5: 0.5 is a little lighter than the scale's old 0.1, the drop count goes with the square) and `WeatherWind` (-10..10, tenths; both rows shown with Rainy or Snowy, for tuning the look before they are fixed), `WetGround` (0..10, tenths, default 10, the row shown with Rainy) and `SnowCover` (0..10, default 10, shown with Snowy): how strongly the open ground answers the weather, 0 off; `WeatherSound` (0..10, default 10, shown with a time of day or a weather) and `Crickets` (default on, shown with Default weather and a time of day): W7's sound; the two dropdowns sit under the Quick Start page's "Experimental" heading and reach the game only for a Quick Start button, never for PLAY or Career | `OT_ATMOSPHERE` = `hour=19.5,weather=rain,intensity=0.5,wind=0.0` (`weather=` clear, overcast, rain or snow) (`hour=own` for the game's own picture, which any hour 0..24 replaces; `intensity=` 0..1 and `wind=` -1..1 are added by the launcher with a weather chosen, `wet=` 0..1 with rain and `cover=` 0..1 with snow (both 1 when absent); `moon=full|real` (the real date's phase by default), `rare=off` for a plain sky without the shooting star; `sound=` 0..1 and `crickets=off`, added only when not the default: W3 draws a sun, moon, stars and a horizon glow at an outdoor level with an hour set, and fades the skater's shadow with the sun), unset for "Default" with a clear sky and for every PLAY launch. In the game: the level's world draws carry the vertex light before the fog and a class (world, sky, skater) to the video, whose second shader program grades it per pixel by the clock (docs/plans weather.md, W2); the sky's clear colour and the fog colour follow the clock; the game's memory is read, never written. W5, weather: overcast, rain and snow grade the light (greyer, darker, snow a little brighter; Clear cannot clear a level's painted overcast sky, Philadelphia's), grey the clear colour and the sky, bring the fog nearer and hide the sun, moon and stars behind the clouds; rain and snow also fall (`runtime/weather.{hpp,cpp}`): 200 to 6,000 drops in a box around the camera, drawn as one alpha-blended list before the 2D layer, depth-tested against the world, each stopped by the first surface below it in the level's cover map (made once per level from the static collision faces in the game's memory, `weather_guest.cpp`: a grid of 128-unit cells with up to six surface heights each, so no drop falls under a roof or a bridge; rain gets splash rings on the ground near the camera). W6, the ground answers it: the video gets the cover map as a texture (`OtHalCover`, once a level) and, on the level's world draws, where no surface of the map is a roof's height (240 units) above a pixel, rain darkens and deepens the paint (walls less), adds the sky's colour at a grazing angle with puddles picked by a slow world-space noise on flat ground and rings where drops land near the camera, and makes the lamps' light shine on it at night; snow turns faces that point up (not steeper than about 40 degrees) white through a noise edge, capped so the paint shows a little, from patches when the level starts toward a blanket over two minutes. The ground under a roof or a bridge stays dry and bare, with a soft edge one cell wide. A level is entered already wet; after rain the ground drains over a minute. The skater, effects and additive glows are left alone. The drops are a function of the game's time and the camera alone (a pause holds them, 30 and 120 fps look the same). Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it. `wind` slants along the world's x axis. Live keys with the option on: the Hour back and Hour forward hotkeys (Controls > Hotkeys, `[` and `]` by default) step the hour by half an hour (held: repeat); the Next weather hotkey (`/` by default) steps the weather Default, Overcast, Rainy, Snowy and round, live (the drops, the ground and the sound follow; the launcher passes the weather's rows when they are not the defaults, so a weather brought in by the key has them). W4, night lights: with an atmosphere the video also knows the textures that are light sources (a built-in list in `src/hal/sdl/lit_textures.h`: New York's window grids, lamps, neon and shop signs, traffic lights, a car's lights; the player's `Config\Atmosphere\lit_textures.txt` adds a texture with a line `+<key>` and takes one off with `-<key>`, the key being the file name `OT_TEXTURE_DUMP` writes, `#` for a comment; `OT_LIT_TEXTURES` is that file's path, set only for a quick start with an atmosphere): at an hour set, their bright texels keep the art's light through the dark and gain a little, a car's headlights are dimmed off in daylight on a level whose art is not at that hour, and the lit faces light the ground and the skater near them (the nearest eight, a soft pool of 650 world units). W7, sound (`runtime/weather_sound.{hpp,cpp}`, `standalone_ambience.cpp`): five loops made by the program on a thread of its own when the atmosphere could make a sound (no files shipped; stereo 16-bit 32 kHz, 7 to 23 s each, of different lengths, made round a circle so each joins its own start): rain's hiss and patter in the open, rain on the roof (a dull rumble, thumps, a drip now and then) under a roof or a bridge (the cover map at nine places within 260 units of the camera) and in an indoor level, wind (some with any weather, more with the Wind row, the rain's or snow's strength; slower and muffled in snow), and a couple of crickets on a clear night in an outdoor level (not Chopper Drop). Skatepark Heaven hears nothing. Each layer follows the mix over 0.8 s (under a roof the rain crossfades), fades out in the menus, holds in the pause menu; the loudness is the mix's times the square of the game's effects level (Options > Sound, `OT_SFX_LEVEL`). The game's own voices are not touched. Log: `ambience:` lines for the loops made and each voice's start and stop; `OT_AMBIENCE_LOG=1` adds each layer's level once a second; `OT_AMBIENCE_DUMP=<folder>` writes the loops as WAV files (`scripts/play/w7/seam.py` draws their seams) | runtime/atmosphere.{hpp,cpp} (the stops, the grade), weather_sound.{hpp,cpp} (W7), standalone_ambience.cpp (W7), draw_kit.cpp (`atmosphere_scene`, `ambience_scene`, the class and the light in `general_polygon`/`emit`), sdl_video_gl.cpp (`kAtmosphereFragmentShader`, `lit_classify`, `lit_harvest`), standalone_video.cpp (`OT_LIT_TEXTURES`), standalone_options.cpp, standalone_platform.cpp (`run_hotkey`) |
 | Score initials (Gameplay) | `[Game] Initials` (three of A to Z or a space, stored in quotes so a trailing space survives; anything else, or empty, leaves the game alone) | `OT_INITIALS` = `XYZ` (empty when unset): written to the remembered initials (`0x0056a408`, the save image's, which the score tables take their letters from, and `0x0055fc5c`, the live C string) at every poll, so each entry starts from them and a letter changed on the entry screen applies to that score only | standalone_options.cpp (`write_initials`) |
 | True-colour textures (Graphics) | `[Graphics] TrueColour` (default 1; Enhanced 1, the two Original presets 0); "True-colour textures" below | `OT_TEXTURE_PACK` gets `<install>\Data\TrueColour` after the upscaled folder (a vertical bar between) when ticked and "Texture set" is PC | sdl_video_gl.cpp (several folders) |
 | Upscaled textures (Graphics) | `[Graphics] UpscaledTextures` (default 0); the set is made by "Upscale textures..." ("Upscaled textures" below) | `OT_TEXTURE_PACK` = `<install>\Data\Upscaled` when ticked, a set exists and textures are smooth with texture detail on; empty otherwise | sdl_video_gl.cpp (the backend's replacement, T2) |
 | Score file | n/a (always on) | `OT_SCORES_FILE` = `<install>\Saves\highscores.tsv`: the game appends every finished career level run, single session, speed run and competition session ("Scores" below); unset (every gate) records nothing | standalone_scores.cpp, score_recorder.hpp; runtime/score_hooks.hpp (front_states.cpp, front_update_late.cpp); the format: src/launcher/scores.hpp |
 | Scores in the game (no menu entry) | n/a, always on (an old file's `[Game] ScoresInGame` is ignored) | `OT_SCORES_IN_GAME` = `1` (with the score file): the game's 14 score tables (Options > High Scores, the table after a run) show the file's best runs, merged with what the tables hold | standalone_scores.cpp (`fill_tables`), score_recorder.hpp (`merge_table`) |
+| Stats file | not a setting (always on, like the scores file) | `OT_STATS_FILE` = `<install>\Saves\stats.tsv`: the game collects the player's stats and appends one line a visit to it ("Stats" below); unset (every gate) collects nothing and reads nothing | the format and reader: src/launcher/stats.hpp; the launcher: `launch_environment` (core/settings.cpp); the game: standalone_stats.cpp, stats_collector.hpp |
+| Stats units (the Stats page) | `[Launcher] StatsUnits` = `metric` (default: m, km, km/h) or `imperial` (ft, mi, mph); the page's Metric / Imperial switch, saved at once and kept by Reset all | n/a (the launcher's own: the file is always in the game's units) | `distance_text`, `speed_text`, `counter_text`, `lifetime_rows` in src/launcher/stats.hpp (`Units`) |
 | Trick tips (no menu entry) | n/a, always passed | `OT_TRICK_TIPS` = `0`: Options > Display Options > Trick Tips starts off at every launch, after retail's Options_Init (`0x00413f70`, which sets it on) and after a loaded save (`0x004165d0`): the live word `0x0055fcc0` (the menu's) and the save image's `0x0056a46c` (which `TrickTips_Show` reads). The in-game option still turns them on until the game closes; unset (every gate) leaves the game's | standalone_options.cpp (`options_after_options_reset`) |
 | Frame counter | `[Game] ShowFPS` | `OT_FPS` = `1` (drawn), `log` (to run.txt, with the shortest and longest frame of each half second) | standalone_video.cpp |
+| Diagnostics | Debug mode (`OPENTONY_DEBUG`) | `OT_DIAG` = `1`, set by `opentony.exe` only with Debug mode: the FPS log's lines without the counter, and "Diagnostics" below; `OT_DIAG_PROFILE=0` leaves the light profile out, `OT_DIAG_DRIVER=0` the driver's messages | standalone_diag.cpp, diag_frames.hpp |
 | Screenshots | always on, no setting (an old `[Game] Screenshots` is ignored); Display > Capture opens the folder | `OT_SCREENSHOTS` = `<install>\Screenshots`, always; the screenshot hotkey (F8) writes a PNG of the render target, resampled to the picture's shape when the target is of another one (the PlayStation preset's 512 x 240 is saved at 4:3, 512 x 384). With the CRT scaling, the curved screen or the dither on, it is the picture as the window shows it instead (`ot_hal_sdl_video_gl_capture_shown`: the present's own pass run once more, no swap, read back at the window's resolution: scanlines, curve and dither are in the file) | standalone_video.cpp |
-| Hotkeys (Controls > Hotkeys) | `[Hotkeys] <Name>Key`, `<Name>Mods`, `<Name>Pad`, `<Name>Hold` for Screenshot, Retry, Quit, Fullscreen; `PauseOnFocusLoss` | `OT_HOTKEY_SCREENSHOT`, `_RETRY`, `_QUIT`, `_FULLSCREEN` = `key,mods,pad,hold` (key a DirectInput code, mods 1 Ctrl / 2 Alt / 4 Shift, pad a mask of SDL gamepad buttons 0..14 and bit 15 / 16 the triggers, hold in ms; `0,0,0,0` unbound; a name not set keeps F8 for the screenshot and nothing else); `OT_PAUSE_ON_FOCUS_LOSS` = `1` | standalone_platform.cpp (`poll_hotkeys`), standalone_video.cpp; retry and pause: `HostOptions::request`, `FrontScreens::update` |
+| Hotkeys (Controls > Hotkeys) | `[Hotkeys] <Name>Key`, `<Name>Mods`, `<Name>Pad`, `<Name>Hold` for Screenshot, Retry, Quit, Fullscreen, HourBack, HourForward, Weather; `PauseOnFocusLoss` | `OT_HOTKEY_SCREENSHOT`, `_RETRY`, `_QUIT`, `_FULLSCREEN`, `_HOUR_BACK`, `_HOUR_FORWARD`, `_WEATHER` = `key,mods,pad,hold` (key a DirectInput code, mods 1 Ctrl / 2 Alt / 4 Shift, pad a mask of SDL gamepad buttons 0..14 and bit 15 / 16 the triggers, hold in ms; `0,0,0,0` unbound; a name not set keeps F8 for the screenshot, `[` and `]` for the hour, `\` for the weather and nothing else; the hour's two and the weather's act only with an atmosphere (a Quick Start with a time of day or a weather) and repeat every 0.2 s while held); `OT_PAUSE_ON_FOCUS_LOSS` = `1` | standalone_platform.cpp (`poll_hotkeys`), standalone_video.cpp; retry and pause: `HostOptions::request`, `FrontScreens::update` |
 | Window title | n/a | `OT_WINDOW_TITLE` = `THPSource2` | standalone_video.cpp |
 | Intro movies | `[Launcher] PlayMovies` (off in every preset) | `opentony.exe --movies` | opentony.exe |
 
@@ -122,7 +126,7 @@ Defaults of a new file: fullscreen, vertical sync off, pause on a lost focus on,
 ticks Upscaled textures when the set has been made). **Presets** (the footer's list at the bottom left, `apply_preset` in `core/settings.hpp`) set the look and feel
 at once: the Display tab's picture shape, field of view, HUD layout and size, balance meter, song title and frame rate; every Graphics option; the camera stick,
 autokick, vibration, starting camera and intro movies. The window's mode and size, V-Sync, the HUD's visibility, the FPS counter, sound, unlocks, initials, controls,
-hotkeys and trick sets are the player's, and no preset touches them. **Enhanced** is everything at its most: the window's resolution with 4x supersampling, 8x
+hotkeys and trick sets are the player's, and no preset touches them. **Enhanced** is everything turned up, short of what a driver may not hold: the window's resolution with 2x supersampling, 4x
 multisampling, smooth cut-out edges, smooth textures with 16x texture detail, sharp HUD, PSX colour, no fog, the most object detail, High ambient occlusion, true colour
 and the upscaled textures once made, on the PC's replacement bitmaps (the PlayStation textures are lower resolution); the window's own shape, the wide view, the HUD at
 the edges at the Auto size, 60 fps (every display holds it), the song title, the camera stick, autokick and vibration on. **Original PC** is the game as
@@ -135,18 +139,35 @@ the three in the list; **Delete...** (asks first) removes the player's preset th
 finished (a slider when it is let go, a box when it loses focus): the settings to `THPSource2.ini`, the trick sets to `TrickSets.ini`, and the bindings once no two
 conflict (the footer says so until then).
 
-The launcher's tabs: Display (the window, resolution, aspect, widescreen FOV, frame rate, vertical sync; the HUD's layout, size, visibility, the grind meter, the frame counter), Graphics, Audio, Controls (Controller, Keyboard, Hotkeys; the keypad's keys read "Numpad 2" for the game's PAD2), Gameplay (skating: autokick, starting camera, score initials; game: pause on a lost focus, intro movies; unlocks), System (game files, with the folder cut in the middle when it is long; Appearance: the Theme (Follow system by default, which takes Windows' light or dark mode, follows a change of it while the launcher is open, and is dark when the system cannot say; or Dark, or Light; `[Launcher] Theme` = `system`, `dark` or `light`); Diagnostics: Debug mode as "Debug logging", logs, Report on GitHub, the last session; Updates: the check, Check now, what it found; Reset; about). Reset all to defaults (asks first) puts every option of the six tabs and the controller, keyboard and hotkey bindings back to their defaults, as a new settings file has them (Upscaled textures on when the set has been made); the game's location, the Quick Start page's choices and trick sets, the update check's setting and the release whose notice was dismissed, and the hand-set `HudMargin` are kept. Like every change it is written at once and cannot be undone. Every row is a label and a control, under a semibold section heading. What an option does is a tooltip, shown while the pointer is on it; an option that cannot be used says why beside itself ("Needs anti-aliasing") instead of only greying out, so no row moves. The page is one column, at most 1180 points wide and centred. Fields, boxes and buttons have a border in both themes. The tabs inside a tab (the Controls pages, the trick pages) are pills; each Controls page has its own reset (Reset buttons, Reset keys, Reset hotkeys). Quick Start is apart from the settings: it is the green button at PLAY's left, the same size, and replaces the tabs
-with its own page of two tabs, Session and Tricks (the footer's button turns into Back to settings, in a button's neutral colour; Esc returns too; the footer's Presets, Save as... and Delete... are hidden there, as on High Scores,
-and PLAY stays). The gold High Scores button at the top right of the header opens the High Scores page (a page of its own, not a tab of Quick Start: the footer keeps Quick Start and PLAY where they are; on that page the gold button and the footer's Presets, Save as... and Delete... are hidden, and the back arrow or Esc return and bring them back). The icon and title at the top left also go back to the settings from any other page (a big round back arrow at the far left shows it, the logo and title shifting over, and the group highlights on hover). When the game returns after a run that set a
-new high score ("New high score! ... on <level>", or the speed run's or the competition's; "New high scores on N levels" for several; `scores.hpp` `new_bests`, a tie
-does not count), the High Scores button pulses with a ring around it and a gold callout names the score beside it, then fades out after about ten seconds; a click on
-the button opens that board, and opening the High Scores page or starting another run ends it. A run that was recorded without a new best gets the same pulse and a callout of where it stands ("Run recorded: 196,407 on Hangar (#2 of 3)", `scores.hpp` `placing`; "N runs recorded" for several); a run that was not recorded (no score, a cheat) shows nothing. The High Scores page lists the session's runs under its tabs ("This session": up to five, newest first, each with its place on its level) whether or not they made the board. The launcher always waits
+The launcher's tabs: Display (the window, resolution, aspect, widescreen FOV, frame rate, vertical sync; the HUD's layout, size, visibility, the grind meter, the frame counter), Graphics, Audio, Controls (Controller, Keyboard, Hotkeys; the keypad's keys read "Numpad 2" for the game's PAD2), Gameplay (skating: autokick, starting camera; game: pause on a lost focus, intro movies; unlocks), System (game files, with the folder cut in the middle when it is long; Appearance: the Theme (Follow system by default, which takes Windows' light or dark mode, follows a change of it while the launcher is open, and is dark when the system cannot say; or Dark, or Light; `[Launcher] Theme` = `system`, `dark` or `light`); Diagnostics: Debug mode as "Debug logging", logs, Report on GitHub, the last session; Updates: the check, Check now, what it found; Reset; about), Advanced (the Quick Start weather's finer settings, every row always shown: Rain and snow: Intensity, Wind; Rain: Wet ground; Snow: Snow cover; Sound: Weather sound, Crickets at night). Reset all to defaults (asks first) puts every option of the settings' tabs and the controller, keyboard and hotkey bindings back to their defaults, as a new settings file has them (Upscaled textures on when the set has been made); the game's location, the Quick Start page's choices and trick sets, the update check's setting and the release whose notice was dismissed, and the hand-set `HudMargin` are kept. Like every change it is written at once and cannot be undone. Every row is a label and a control, under a semibold section heading. What an option does is a tooltip, shown while the pointer is on it; an option that cannot be used says why beside itself ("Needs anti-aliasing") instead of only greying out, so no row moves. The page is one column, at most 1180 points wide and centred. Fields, boxes and buttons have a border in both themes. The tabs inside a tab (the Controls pages, the trick pages) are pills; each Controls page has its own reset (Reset buttons, Reset keys, Reset hotkeys). The settings are a page of their own:
+the cog at the far right of the header opens them, and the footer's Done (or Esc) goes back.
+
+**The home page (Quick Start)** is what the launcher opens on (`home_page` in `main.cpp`, `View::Home`), its main menu for everything but the career's own menus. Two
+columns (a table in one scrolling area, so the controller's left and right reach both; one column, the ways to start under the form, when it is narrower than 760 points):
+on the left the Player (Initials, Skater and Style with Shuffle, the Tricks row and Edit Tricks...), the Level with Shuffle, and the experimental Time of day and Weather
+(their finer rows are on Settings > Advanced); on the right the ways to start, as big buttons: **Career** first in steel blue ("The classic game with the original menus
+and saves": the game as it starts, at its title screen, with the save; what PLAY was), then the four quick starts in green, Free Skate, Single Session, Goals Speed Run (a
+click opens its All goals and Goals and cash under it) and Competition. Each quick start shows the chosen level's best at its right from the score file ("Hangar Best
+411,449  AFC": Free Skate the biggest combo, Single Session the score board, the speed run All goals and 100%, Competition the medal and judged total; nothing while the
+level is shuffled). After a game, a **Last run** card heads the column: how long it was played (from the run's `sessions.txt` line) and each run the session wrote (the
+last four) with "New best!" on those that are now their level's best. The whole card is one button (a click, or A on it, opens High Scores on the last run's board); the
+round x at its top right puts it away; starting again clears it. The home page has no footer unless there is a status to show (Console mode's hint bar is always there).
+**Controller moves on the home page** (`home_nav_fallback`): left from any way to start and right from the end of a form row (Shuffle, Edit Tricks, or the control
+when it is the row's only one) go to the other column: the menu's own move first, and when it finds nothing that way within two frames (a row with nothing level beside
+it), the item on the other side nearest in height. Up and down stay in their column, row to row by height (the speed run's pair is one row; down from the
+bottom row stays put; on the desktop the initials box is reached by the menu's own move, as the focus call would start typing in it). Up from the top row (Career,
+or the Last run card above it; Initials) reaches the header. The Edit Tricks page (the Tricks row's button) is a page of its own with a back
+arrow and Done. The header's buttons are, from the right: the cog (hidden on the settings), the TV (Console mode; its power menu there), High Scores and Stats (the same
+size and look) and Trophies (coming soon); High Scores and Stats are hidden on their own pages. The icon and title at the top left go back to the home page from any other
+page (a big round back arrow at the far left shows it, the logo and title shifting over, and the group highlights on hover); so do the footer's Done or Back and Esc.
+When the game returns after a session that set a new best (`scores.hpp` `new_bests`, a tie does not count), a small gold dot sits at the High Scores button's top right
+until the page is opened or another run starts, and the button opens that best's board. The High Scores page lists the session's runs under its tabs ("This session": up to five, newest first, each with its place on its level) whether or not they made the board. The launcher always waits
 for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ignored): that is when it reads the run's result, the crash panel and the new scores.
 
 ### Supersampling and the downsample
 
 - **Supersampling** multiplies the size of the render target (each side) when the render resolution is Native; PSX and PC ignore it. The factor is lowered
-  in steps of 5% until the target fits `GL_MAX_RENDERBUFFER_SIZE` and about 1 GB (width x height x 8 bytes x samples); `run.txt` says what it got
+  in steps of 5% until the target fits `GL_MAX_RENDERBUFFER_SIZE` and about 400 MB (width x height x 8 bytes x samples; a fixed budget, not the card's memory, and only the factor is lowered by it: a window-sized target is made whatever it costs); `run.txt` says what it got
   (`video: picture ... rendered at ...`, then `video: supersampling 150% of 1.5`). A target past the driver's limit with no supersampling is clamped to the largest of its shape.
 - **The downsample.** A target larger than the rectangle it is shown in is presented through a box filter over each output pixel's footprint (N x N bilinear taps, N the
   footprint rounded up, at most 6), not the bilinear blit, which skips texels above 2x. Smaller targets keep the old paths. The multisample resolve stays a blit and comes first.
@@ -159,7 +180,7 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
 
 - **Camera stick.** The stick that does not move the skater swings the camera round the skater (left and right, up and down) and springs back when let go; the
   skater's controls do not change. With the movement stick on the right, the left stick looks; with the left or none, the right one. The look stands down where the
-  game owns the camera (end-of-run swing, replays, level intros, bails). Plan and facts: THPS2 `docs/post_phase_5/camera.md`.
+  game owns the camera (end-of-run swing, replays, level intros, bails). Plan and facts: THPS2 `docs/plans/camera.md`.
 
 - **The picture's shape.** The game's screen words (`0x029da394` / `0x029da398`) are 640 x 480. For a wider picture the program raises the width
   (`ot_standalone_set_display`; 16:9 = 854 x 480) before the boot, and the game's own projection does the rest: `M3dInit_SetResolution`
@@ -202,24 +223,40 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   pause menu, nothing more (the pause also holds the sound).
 - **The crash panel.** A run that ends as a `CRASH` or a `HANG SUSPECTED` (its line of `sessions.txt`) puts a red panel over the tabs with the recorded reason, a box for what the player was doing
   (written into the run's folder as `what_happened.txt`) and a button that zips the run's folder (`Logs\reports\<run>.zip`, with Windows' `tar.exe`). Without Debug mode the zip is made before the
-  panel shows and the button adds the note to it; with Debug mode the button makes the zip, and `notes.txt` has its own button. **Report on GitHub** (the panel's first button, accent
-  coloured) makes the zip (`report_on_github`: the same `make_report`, in either mode), selects it in Explorer (`reveal_in_explorer`) and opens the bug form
+  panel shows; the note is added to it when the player clicks out of the box, on Dismiss and on either button. Three buttons: **Report on GitHub** (accent coloured), **Show Crash Zip** (re-zips with the
+  note and selects the zip in Explorer) and **Dismiss**. Report on GitHub makes the zip (`report_on_github`: the same `make_report`, in either mode), selects it in Explorer (`reveal_in_explorer`) and opens the bug form
   (`kIssueUrl` = `<project page>/issues/new?template=bug.md`, `.github/ISSUE_TEMPLATE/bug.md`) with `SDL_OpenURL`; the player drags the zip into the form. Nothing is uploaded
   from the launcher. System > Diagnostics > Problems opens the same form. `--page crash` shows the panel for a made-up crash (the screenshot mode of the tests).
 - **Updates** (`core/update_check.hpp`, `app/update_task.cpp`; System > Updates, `[Launcher] CheckForUpdates`, default on, and `SkippedUpdate`). When the launcher opens (not with
   `--no-update-check` or `--screenshot`) a detached thread runs Windows' `curl.exe --silent --head --proto =https --ssl-no-revoke --connect-timeout 5 --max-time 10
   --output NUL --write-out %{redirect_url} <project page>/releases/latest`: a HEAD request, not followed. GitHub answers 302 with the newest release's page as the address
   (`<project page>/releases/tag/v0.8`); a repository with no release answers `<project page>/releases`, a missing one 404 (an empty address). `tag_from_redirect` accepts only
-  an address under the project page whose tag is a plain version (`v` and one to four numbers; "v0.8-rc1" is not), `is_newer` compares it with `kVersion` number by number (0.10 is
-  after 0.9). The result is `Newer`, `Current`, `NoRelease` or `Failed` (offline, no `curl.exe`: silent, with no banner). `Newer` shows a banner above the page (Download opens
-  `kLatestReleaseUrl`, Dismiss stores the tag in `SkippedUpdate` so the next release shows its own); the System page's **Check now** asks at once, also with the check switched off.
-  The launcher never opens an address that came over the network, and downloads and installs nothing: the update is the player unzipping the new release over the install
-  folder (`Build\`, `Licenses\`, the launcher and `README.md` are in the zip; the player's folders are empty ones there, which a merge leaves alone). Reset all keeps the check's
-  setting. A release is found by the tag, so `kVersion` and the release's tag must agree ("Releasing", docs/BUILDING.md). `--page update` shows the banner and the section for a
-  made-up newer release (no request).
+  an address under the project page whose tag is a plain version (`v` and one to four numbers; "v0.8-rc1" is not), `is_newer` compares it with the running version number by
+  number (0.10 is after 0.9). The result is `Newer`, `Current`, `NoRelease` or `Failed` (offline, no `curl.exe`: silent, with no banner). A newer release asks the API once
+  more (`api.github.com/repos/<owner>/<repo>/releases/tags/<tag>`, unauthenticated: 60 an hour for an address, and only a newer release asks) for the release's text and the
+  package's size (`parse_release`; `plain_notes` takes the Markdown marks out); if that fails the banner just has no notes. `Newer` shows a banner above the page: the notes
+  ("What's new in v0.8", a box no taller than 150 points), **Update now**, **Release page** (`kLatestReleaseUrl`) and **Dismiss** (stores the tag in `SkippedUpdate` so the next
+  release shows its own); the System page has the same Update now and Release page beside **Check now**, which asks at once, also with the check switched off.
+  **Update now** (`UpdateInstall`, only for the launcher of an install folder: `THPSource2.exe` beside `Build\`; a launcher run from a build tree only offers the release page)
+  downloads `<project page>/releases/download/<tag>/thpsource2-win64.zip` and its `.sha256` into `Data\Update\` (`curl --location --fail --proto =https --proto-redir =https`;
+  a bar from the file's growing size, Cancel stops curl), then refuses the package unless its size is the API's and its SHA-256 is the `.sha256` file's, unpacks it with `tar.exe`,
+  and refuses it unless it holds `THPSource2.exe`, `Build\opentony.exe` and `Build\SDL3.dll`. Only then does the banner say it is ready: **Restart and install** saves, starts
+  `Data\Update\apply.cmd <pid>` (`update::apply_script`, `start_batch`: `cmd.exe /d /c` with a hidden console; a `DETACHED_PROCESS` start left the script hanging in its
+  first `tasklist`) and closes. The script waits for that process to end (60 s at most), mirrors `Build\` and `Licenses\` from the unpacked release (robocopy `/MIR`: the release
+  owns them, as `tony release install` does), copies `README.md` and `THPSource2.exe`, deletes the staging and starts the launcher again. `Config`, `Data`, `Saves`, `Mods`,
+  `Screenshots` and `Logs` are never named in it. It logs to `Logs\update.txt`; on a failure it writes `Data\Update\failed.txt` and starts whatever launcher is there, which says
+  "The last update did not finish" until OK is pressed (the install may be a mix of two versions: extract the release zip over it). A launcher that starts without a failure note
+  deletes what an earlier update left in `Data\Update\`. The addresses are built from the project page and a tag that is a version, never taken from an answer; the notes are
+  drawn as text and nothing in them is opened. Reset all keeps the check's setting. A release is found by the tag, so `kVersion` and the release's tag must agree, and the zip
+  and `.sha256` must be named as `tony release package` names them ("Releasing", docs/BUILDING.md). `--page update` shows the banner and the section for a made-up newer release
+  (no request).
+  **Testing an update** (nothing newer than the newest release exists to test with): `THPSource2.exe --pretend-version v0.1` compares the newest release with v0.1 instead of
+  the launcher's own version, so the real newest release counts as an update and the whole path (API, download, checks, restart) runs against GitHub; `--update-now` then
+  does the two clicks itself. Do it on a throwaway install (`tony release install --to DIR`), never the one you play: the update replaces `THPSource2.exe` and `Build\` with the
+  published ones. `Logs\update.txt` and the files' hashes against the zip's say what happened.
 - **Debug mode** (System > Debug logging, `[Launcher] DebugMode`, off by default; the launcher sets `OPENTONY_DEBUG=1`, `opentony.exe` reads it). On: every run is kept in `Logs\runs` (the newest 100 normal and 200 crashed
   folders) and listed in `sessions.txt`, `crashes.txt` gets the output of every stopped run, `notes.txt` gets a line at each start and end, and the game runs with `OT_TEXTURE_DUMP=Data\TextureDump`
-  (every texture it draws, and the census) and `OT_TEXTURE_PACK_LOG=1` (run.txt: which textures a pack replaced or missed). Off: only the active session is logged: `Logs\runs` keeps the session, the one
+  (every texture it draws, and the census), `OT_TEXTURE_PACK_LOG=1` (run.txt: which textures a pack replaced or missed) and `OT_DIAG=1` (the frame times by scene, slow frames, scene summaries, the driver's messages, the light profile: "Diagnostics" below). Off: only the active session is logged: `Logs\runs` keeps the session, the one
   before it (`OPENTONY_KEEP_LOGS` has no say) and the newest three crashed ones, `sessions.txt` holds the last run's line only, and there is no `notes.txt`, `crashes.txt` or texture dump. Both modes
   write `run.txt`, `opentony.log`, `input.txt`, `build.txt`, `result.txt` and, on a hang, `watchdog.txt` and `hang.dmp` to the run's folder. A variable already set in the environment (`OT_TEXTURE_DUMP`) still wins.
 - **Starting camera.** The in-level camera choice (`0x0056a860`, flipped by the view button in `CoreKit::display`) is reset to 0 as a level starts; with `OT_CAMERA=2` it is reset
@@ -228,7 +265,7 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   movie's sound master x movies (one Bink stream, `BinkSetVolume`). The game's own Options > Sound levels (`0x0055fb3c` / `0x0055fb40`, 0..12) and their mixer words (`0x0052be44` / `0x0052be48`) are set to the maximum once, after the options are read, so a player who never opens the menu hears the launcher's levels; the menu's sliders still move them and multiply with these.
 - **Quick start.** The scenario bootstrap's calls (`standalone_scenario.cpp`), with the free skate's mode (2; the single session's is 3, the timed one), the skater's slot, the
   skater's look (the slot's costume and the remembered one, 0 to 3: only a style the row has and has unlocked) and the rules screen's PLAY pressed. The main menu's answer (`0x26`, straight to the level select) sets the mode itself; set only at the level select it was read too late and every quick start was a single session. It watches calls only until the level has launched. Just before the level loads it also starts the CD music on a random level track (the group
-  and track words are set to the one before it, as the next-track step moves on from them) and, with Max stats, writes 10 into the ten stat bytes of every character's career record (`+0x38`; `SkaterKit::profile_value` reads those, the skater rows' base stats are only the career's starting point).
+  and track words are set to the one before it, as the next-track step moves on from them) and writes 10 into the ten stat bytes of every character's career record (`+0x38`; `SkaterKit::profile_value` reads those, the skater rows' base stats are only the career's starting point).
 - **Goals Speed Run and Competition** (`src/hooks/kits/standalone_challenge.cpp`; the runtime's side behind `host_options.hpp` `speed_run`, `judge_level`, `hold_intro`,
   all off in every gate). Both are the career (front mode 1) on the chosen level, through the same bootstrap and the same save lock as the other quick starts.
   The kit follows one call after the launch, `Game_PrepareVideoMasksWrapper` (`0x00469900`): every run's object set-up calls it just before it reads which goals
@@ -246,16 +283,22 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   ("100% ..." for the 100% run) comes up as a goal message (`Mess_AddMessage` with the career's style), the line is written (`speedrun` or `speedrun_cash`), and
   2.5 seconds later the word is set to 0 with the byte cleared, so the run ends the game's own way; the career run line that end makes is not written. Retry
   starts again with no goals. **The competition** takes any level 0..12: the level's contest byte (`+0x48`) is set for the session, which gives it the 60-second
-  heats, the competition object and its screens; `Competition::judge_score` judges it as The Bullring (`judge_level` 7: Bullring's thresholds 100000 / 70000 /
-  40000 and its deduction); on a level whose record has no opening shot (`+0x9c..+0xac` all 0: every level that is not a contest but Chopper Drop)
+  heats, the competition object and its screens; `Competition::judge_score` judges the three contests (Marseille, Skate Street, The Bullring) by their own
+  thresholds (`judge_level` -1, as the career does: 50000 / 35000 / 20000, 75000 / 50000 / 25000, 100000 / 70000 / 40000), so a level's board has one set of
+  rules, and every other level, Skate Park too (its contest byte is set, its thresholds 0), as The Bullring (`judge_level` 7); on a level whose record has no opening shot (`+0x9c..+0xac` all 0: every level that is not a contest but Chopper Drop)
   `CameraKit::point_mode` holds the shot where its first frame put it, behind the skater, instead of flying in from the world's origin; and
   `GoalScreens::loading_start`, which has a picture only for the three contests and otherwise leaves the screen's lines unset (the goals screen then read address 0:
   retail's own Skate Park contest would too), shows `loadingg.bmp` with the empty lines. Before each heat the record
   gets all ten goals and every cash icon of the level, so no letter, tape, pickup or cash icon appears and no goal message comes (score goals are not checked on a
   contest, count and gap goals test the goal first); at the first heat the level's medal bits are cleared. The kit reads each heat's trick score (`+0x16c`) when
   the judges' screen comes up (status `0x13` / `0x14`), and at the end screen of the third heat (status `0x17`) the player's three judged heats (`0x0055fe28 +
-  seat * 0x14 + 0x0e`): the total is the two best, the medal the bit the competition gives (or none when the screen is left without one, or the game quits), the
-  score the better trick score of the two counted heats. A cheat on at any poll of either keeps its line out of the file.
+  seat * 0x14 + 0x0e`): the total is the two best, the score the better trick score of the two counted heats, and the medal that of the player's place among the
+  eight (first gold, second silver, third bronze, else none: `GoalScreens::comp_results_display` gives it by place), read from the standings' order (`+0xec`)
+  once it runs highest total first (each rider's total the two best of their heats; the screen sorts it, and an order in place is one the sort leaves alone, so
+  ties come out as the game has them); left or quit before, the place is the number of better totals. A cheat on at any poll of either keeps its line out of the
+  file. **The career's own contests** (PLAY, game mode 1 on a level whose contest byte is set, one player) are followed the same way when no quick start session is
+  on and the score file is set, and only read: the line goes to the same board (`competition`), with the medal of this place whatever the save already holds. A new record starts at
+  another level, or back at the first heat after a written one.
 - **Quick play keeps the save file safe.** With `OT_QUICK_START` the player stays in the level and the save file is never written (`HostOptions::quick_play`, off for PLAY
   and for every gate). The end-of-run menu (`FrontScreens::init`, `0x0044be50`) shows Level Select, Update save file, Save Career and Spend Some Cash (a career's line: the speed run and the competition, which would leave for the shell's screens) greyed (CMenu's own "cannot be
   chosen" byte, `+0x26`: drawn at half brightness, the cursor passes over it), and the replay menus' Save Replay the same. The career's "Save Career?" questions after an
@@ -298,16 +341,48 @@ for the game and comes back when it ends (the old `[Launcher] CloseOnPlay` is ig
   frame's input and update: a high-resolution waitable timer, then a yield, to the deadline; the frame accumulator is set to it exactly and the clock resumes from it. The
   window's messages are taken after the wait, so the keyboard state the input poll reads is current (SDL's own message loop is off; pads are read at the poll). A loop that
   draws nothing (the menus' limiters, loading) waits for the next whole tick from its third delivery since a scene. 30 keeps retail's order and `Sleep(1)`. `OT_FPS=log`
-  prints the shortest and longest frame of each half second (`video: fps 120 (frames 7.10 to 9.60 ms)`) and the window line is followed by the desktop's refresh rate
+  prints the shortest and longest frame of each half second (`video: fps 120 (frames 7.10 to 9.60 ms)`) with the game's draws a frame and the GL calls they became (batched: `docs/HAL.md`; `OT_GL_BATCH=0` one call each), then where the frame's time went (`video: frame split`: the game's
+  update less the limiter's wait, the game's drawing, the backend's calls by kind, the present and swap, and the GPU's own time from timestamp queries read a few frames
+  late, idle gaps included) and the atmosphere's per-frame counts (`video: atmosphere per frame`: draws in its program, GL calls lit by the lamps, program switches, lamp searches, lamps), and the window line is followed by the desktop's refresh rate
   and the vertical sync setting. The launcher warns under the frame rate when vertical sync is not off and the display's refresh is not a whole multiple of the rate
   (`frame_rate_judders`: 120 or 60 on a 144 Hz display).
+  `OT_PROFILE=<file>` (diagnosis, not a launcher setting) samples the game's thread about every millisecond, with the stack, and writes the samples at exit;
+  `scripts/play/perf/profile.py` names them (`standalone_video.cpp`, `Sampler`). `OT_VIDEO_NORECORD=1` with `OT_VIDEO_DIR` starts the headless video without keeping the frame stream
+  (recording it cost a third of the game's update time in a timing run).
 - **Rumble.** `PCInput_ActuatorOn` / `Off` (the game's calls, which retail makes through DirectInput) go to the HAL's pad: PARTYMOD's mapping
   (both motors, duration x 66 ms).
 
+## Console mode
+
+The launcher as a full-screen front end for a TV, led by a controller (`set_console`, `rescale`, `hint_bar`, `pad_actions`, `arcade_initials` in `main.cpp`).
+
+- **On and off:** the header's TV button (left of the cog), F11, Alt+Enter, or the controller's View (Back) button held a second (`console_keys`; not while a binding is
+  being taken or a box typed in). The window goes full screen, borderless at the desktop's size (`SDL_SetWindowFullscreen` with no mode set); leaving full screen another
+  way (Windows' keys, a display change) is back to the desktop window. `[Launcher] ConsoleMode` remembers the mode it was left in, and the launcher opens in it;
+  System > Appearance > **Start in console mode** (`[Launcher] StartInConsole`) always opens in it. Reset all keeps the mode it is in.
+- **Size:** every size and the text are scaled by the screen's height over 720 lines (1080p 1.5, 1440p 2, 4K 3; never below the display's own scale): the style is made
+  again at the scale and Dear ImGui 1.92 draws the glyphs at the size (`style._NextFrameFontSizeBase`, as its own style editor sets it mid-frame).
+- **The game:** a game started in Console mode plays full screen: the Display tab's Fullscreen as it is, else fullscreen at the desktop's size (that launch only; the
+  saved Display setting is not changed). When it ends the launcher is shown full screen again and raised.
+- **The header:** the time (HH:MM) left of Trophies; the TV button becomes a power button with Desktop window and Quit THPSource2 (full screen has no close button).
+  B or Esc on the home page asks "Quit THPSource2?" (A or Enter quits, B or Esc stays).
+- **The hint bar** replaces the footer (always shown, the home page too): at the left the status, or else the focused item's tooltip text (hover tooltips are off
+  while a controller leads: `tooltip` writes the focused item's text instead), the settings' Presets on their page; at the right what the buttons do on the page, drawn
+  as the last controller labels them (`SDL_GetGamepadButtonLabelForType`: Xbox's coloured A B X Y, PlayStation's shapes, Nintendo's letters; LB/RB, L1/R1 or L/R; LT/RT,
+  L2/R2 or ZL/ZR; the menu and view buttons), or as key caps (Enter, Esc, F11) when the keyboard or mouse was used last. The pointer hides while a controller is in use
+  and comes back when the mouse moves more than a nudge.
+- **The controller's shortcuts** (`pad_actions`, in the desktop window too: the launcher had controller support before): B back to the home page (the quit question on
+  it, Console mode only), Y the High Scores, Start the settings (again: back), LB/RB the settings' previous or next tab (seven, Advanced the last) or the High Scores' board, LT/RT the home page's
+  level (not while it is shuffled). None while a list, a box, a popup or a binding's capture is open.
+- **Initials** are three letter buttons (as the game's own entry screen): A or a click on one begins, up and down change it (A to Z, then a space; held, it repeats),
+  left and right move, A, B, Enter or Esc end; a typed letter sets it and moves on. The menu's own D-pad and arrow-key moves are held off meanwhile.
+- **Focus:** the way last started (Career or a quick start) has the controller's focus when the home page comes back (after a game, a page, or entering Console mode), so
+  A starts it again.
+
 ## Trick sets
 
-The game's Edit Tricks is a screen of the career's skater select, which a quick start passes over, so the Quick Start page has its own: the Session tab's Tricks row chooses a set (or
-"Each skater's own", the default) and Edit Tricks... opens the page's Tricks tab, the editor. A set holds what the game's binding block holds
+The game's Edit Tricks is a screen of the career's skater select, which a quick start passes over, so the Quick Start page has its own: the home page's Tricks row chooses a set (or
+"Each skater's own", the default) and Edit Tricks... opens the editor, a page of its own. A set holds what the game's binding block holds
 (`re/evidence/functions/trick-database-runtime.md`): a trick for each of the 30 button combinations of the executable's table (`0x00540cb8`) and up to five specials,
 each one of the 36 special combinations (`0x00540e30`) with a special trick. One set is used for whichever skater the quick start has; PLAY never passes it and the
 career's records are never written in a quick start (the save lock above), so nothing outside the quick start changes.
@@ -333,7 +408,7 @@ career's records are never written in a quick start (the save lock above), so no
 
 ## Upscaled textures
 
-Plan: `docs/post_phase_5/textureupscale.md` (THPS2 docs). The game draws a larger picture for a texture whose key (a hash of its texels) has a PNG in
+Plan: `docs/plans/textureupscale.md` (THPS2 docs). The game draws a larger picture for a texture whose key (a hash of its texels) has a PNG in
 `OT_TEXTURE_PACK` (the GL backend, `sdl_video_gl.cpp`). The launcher makes that set from the dump, by each key's class in the class table (`world` or `2d`):
 
     THPSource2.exe --upscale-textures [--model3d NAME] [--model2d NAME] [--scale 2|4] [--alpha model|bicubic] [--keys FILE]
@@ -385,7 +460,7 @@ launcher's own environment (the test `.cmd` files of T2 to T4.5) still wins over
 
 ## True-colour textures
 
-Plan: `docs/post_phase_5/graphics2.md`, G5. The PC port's level textures (`newtex\`, 1,458 files) and some skater parts (`newbmp\`) are 24-bit bitmaps, but `TextureKit`
+Plan: `docs/plans/graphics2[complete].md`, G5. The PC port's level textures (`newtex\`, 1,458 files) and some skater parts (`newbmp\`) are 24-bit bitmaps, but `TextureKit`
 (`upload_rgb_pixels`, 0x004d9310) writes them into a 16-bit 1555 surface, five bits a channel, and the backend stores that as it is. `core/true_colour.{hpp,cpp}` reads each
 24-bit bitmap of `Data\Unpacked\data\newtex` and `\newbmp` (up to 256 a side, bottom row first, the key colour R > 0xf7, G = 0, B > 0xf7 written as black with alpha 0), builds the
 1555 surface the game builds, takes its key (`src/hal/texture_key_hash.h`: the same hash the dump and the pack use) and writes the bitmap's own 8-bit texels as
@@ -405,22 +480,24 @@ visible as mottling in smooth concrete and sky when the contrast is stretched.
 
 ## Scores
 
-Plan: `docs/post_phase_5/highscores.md` (THPS2 docs). The game keeps its score tables in the save image, so without a loaded save they are lost. The score file
+Plan: `docs/plans/highscores.md` (THPS2 docs). The game keeps its score tables in the save image, so without a loaded save they are lost. The score file
 keeps every finished run instead, with no save: `<install>\Saves\highscores.tsv`, UTF-8, tab separated, one line a run, appended by the game the moment a run
 ends and never rewritten. The format, the writer and the reader are one header, `src/launcher/scores.hpp` (standard library only: the launcher and the game's DLL
 include it):
 
     # THPSource2 scores v1
-    date	mode	level	level_name	skater	skater_name	initials	score	time_ms	judged	medal
+    date	mode	level	level_name	skater	skater_name	initials	score	time_ms	judged	medal	tricks
     2026-11-15 21:04:33	single	12	Warehouse	0	Tony Hawk	AFC	48210
     2026-11-20 18:02:10	speedrun	0	Hangar	0	Tony Hawk	AFC	912400	245320
     2026-11-20 18:20:41	competition	3	New York City	0	Tony Hawk	AFC	151230		1786	gold
+    2026-12-01 20:11:05	combo	12	Warehouse	0	Tony Hawk	AFC	24560				7
 
-`date` is local time; `mode` is `career`, `single`, `speedrun` (a Goals Speed Run to every goal but the 100% one), `speedrun_cash` (one to 100%) or
-`competition`; `level` 0 to 12, 13 for a park editor level ("Custom park"); `skater` is the game's character number; `initials` keep their spaces. A speed run's
+`date` is local time; `mode` is `career`, `single`, `speedrun` (a Goals Speed Run to every goal but the 100% one), `speedrun_cash` (one to 100%),
+`competition` or `combo`; `level` 0 to 12, 13 for a park editor level ("Custom park"); `skater` is the game's character number; `initials` keep their spaces. A speed run's
 `time_ms` is its game time and its `score` the trick score when it ended; a competition's `judged` is the judges' total in tenths (178.6), `medal` gold, silver,
-bronze or none, and `score` its better counted heat. Career and single lines stop at `score`. The column line is read by name, so later versions can add columns
-(unknown ones are passed by); a file whose column line has not the last three gets the column line again before its first speed run or competition. A line that
+bronze or none, and `score` its better counted heat. A combo's `score` is the points of a visit's biggest combo and `tricks` how many tricks it had (a line
+without the count still reads, shown "-"). Career and single lines stop at `score`. The column line is read by name, so later versions can add columns
+(unknown ones are passed by); a file whose column line has not the last four gets the column line again before its first speed run, competition or combo. A line that
 cannot be read (another mode, a level or score that is not a number in range, too few columns, a speed run without its time, a competition without its total) is
 skipped and counted; `#` lines are comments. The file is the player's: they may edit or delete it. The memory card's scan of `*.SAV` passes it by.
 
@@ -429,9 +506,13 @@ skipped and counted; `#` lines are comments. The file is the player's: they may 
 session) in the level's table of eight: the timer running out, End Run, a quick start's run too. A line is written when the run had one player, a score above 0
 (player `+0x16c` at the call, the number the table got), and no cheat on at any poll in a level (status 0 or 1) since the previous run ended: the cheat list
 `0x0056a374`, entries 3-6 and 9-16 on when `+2` is not 0, entry 8 (Weight) when it is not 100; STUD (max stats) and the skater unlocks are allowed. A second end with
-no play between is ignored (one run, one line). Free skate, contests, two players, the horse game and replays are never recorded. `run.txt` says why a run was not.
-The quick start's speed runs and competitions are written by the kit itself when they finish (`Recorder::session`, with the remembered initials: there is no
-entry screen), and a speed run's own career run ends are not.
+no play between is ignored (one run, one line). Free skate, contests (their judged result is a competition line instead), two players, the horse game and replays are never recorded here. `run.txt` says why a run was not.
+The quick start's speed runs and competitions, and the career's own competitions, are written by the kit itself when they finish (`Recorder::session`, with the
+remembered initials: there is no entry screen), and a speed run's own career run ends are not.
+**Combos** come from the stats collector (`stats_collector.hpp`, "Stats" below): when a visit to a level closes (the level left, a Retry, the program ending),
+its biggest combo (the skater's best line, `+0x178` points, `+0x176` tricks) is written as one `combo` line with the remembered initials (`Recorder::combo`, through
+`scores_combo` in `standalone_scores.cpp`), in any mode the collector counts (career, free skate, single session, the quick start's speed runs and competitions
+in those modes), unless a cheat was on at any poll of the visit. A checkpoint writes none, so one visit gives one line however long it is.
 
 **Initials.** A run that placed is held until the entry screen's accept (status `0x2e`, a second hook before the place `0x0052bf34` is reset), so the line has the
 letters the player chose. If the entry is left another way (the place reset without an accept, the next run ending, the program ending: the window closed, Quit,
@@ -447,12 +528,13 @@ saved now keeps the merged tables in its `.SAV` (loading it later matches them, 
 fewer runs do than against the game's random default names; those names stay below the player's runs until pushed out.
 
 **The High Scores page** (`app/main.cpp` `scores_page`, `View::Scores`; the header's gold "High Scores" button or `--page scores`) reads the file when it first opens and again when
-the game returns, and always opens on All. Three boards: Scores (career levels and single sessions together, by trick score; the mode is not shown), Speed Runs
+the game returns, and always opens on All. Four boards: Scores (career levels and single sessions together, by trick score; the mode is not shown), Speed Runs
 (by time, the fastest first; a second row chooses "All goals" or "100%", the two kept apart) and Competitions (by the judges' total, then the trick score; the
-medal and the best heat shown). A speed run's open-ended score and a competition's one-minute heats are not on Scores. On each board the level list shows All
+medal and the best heat shown; career contests and quick starts together, each level judged by one set of rules). Combos (each visit's biggest combo, by points, with its trick count; a new best on a level flashes the button like the
+others: "New combo record! 24,560 on Warehouse"). A speed run's open-ended score, a competition's one-minute heats and a combo are not on Scores. On each board the level list shows All
 (the best run of each level, best first; clicking a row shows that level's table and sets the level list to it) or one level's best 20 (the 13 levels, and Custom
 park when the file has one), with a "Back to All" button beside the list. There is no list of recent runs. The runs of the session that just ended are marked "New". "Open Saves folder" opens `Saves\`; there is no delete: the
-file is plain text. The initials are a setting, on the Gameplay tab.
+file is plain text. The initials are on the home page's Player rows.
 
 ## Not done
 
@@ -487,7 +569,94 @@ The launcher writes only what the game's reader accepts. That reader is `PadInpu
 
 - `ctest --test-dir build/native -R launcher_core` runs the core test (the trick catalog's checks with `build/assets/all-pkr/files/data/TRICKS.BIN`, or `OPENTONY_TRICKS_BIN`). Set `OPENTONY_THAWK2_EXE=<THawk2.exe>` and
   `OPENTONY_DISC_IMAGE=game/THPS2.img` to add the checks on the real exe and disc.
-- `THPSource2.exe [--size W,H] [--hover X,Y] --page display|graphics|audio|controls|gameplay|quickstart|speedrun|banner|session|scores|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
-  picture and quits (`gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's).
+- `THPSource2.exe [--size W,H] [--hover X,Y] --page home|settings|display|graphics|audio|controls|gameplay|advanced|quickstart|speedrun|banner|session|lastrun|scores|combos|stats|tricks|specials|system|reset|setup --screenshot shot.bmp` draws the page, saves the
+  picture and quits (`home` and `quickstart` the home page; `settings` the settings on Display; `banner` the High Scores button's new-best dot; `lastrun` the home page's Last run card with the file's last run taken as the session's; `console` the home page in Console mode's sizes in the window as it is (never full
+  screen, not remembered) and `consolepad` as a controller (Xbox) was used last, both with `:<page>` for another page (`consolepad:settings`); `gamepad`, `keyboard` and `hotkeys` open that page of Controls; `tricks` and `specials` Edit Tricks on its first tab and on Specials; the old `game`, `sound` and `files` still work; `--size W,H` is the window's size, `--hover X,Y` puts the pointer there, so a tooltip can be seen; `reset` shows the Reset all question; `session` the High Scores page with the file's last run taken as the session's; `combos` the High Scores page on its Combos board; `stats` the Stats page).
 - `THPSource2.exe --play` starts the game at once with the saved settings. It also works as a desktop shortcut that skips the
   launcher's page.
+
+## Stats
+
+The Stats plan (`plans\stats.md`, in the person's plans folder). One file, `Saves\stats.tsv`, UTF-8, tab separated, that the game only ever **appends** to and the launcher's Stats tab
+(S6 to S8) reads. Its first line is `# THPSource2 stats v1`; the first column of a line is its kind, and a reader skips a kind or a column it does not know.
+
+| Kind | Columns |
+|---|---|
+| `visit` | id, local date and time of the start, mode (`career`, `free`, `single`), level number and name, skater number and name, cheat mark (`1`: the visit adds to the totals and sets no record), seconds skated (to the millisecond), then `key=value` counters (whole numbers; an unknown key is kept) |
+| `trick` | visit id, name, times landed, times done switch |
+| `record` | visit id, key, value (a whole number, larger is better), optional text |
+
+**A checkpoint** is the same visit id written again: the last `visit` line of an id wins, and the `trick` and `record` lines after it replace the earlier ones, so the game can save its
+progress during play without rewriting the file. The counter `session` is the game start's unix time, shared by the visits of one start. A line that cannot be read is skipped and counted
+(`File::bad_lines`; a later version's kinds in `unknown_lines`), never fatal. Names are compared without case (`trick_counts`). The code is `src/launcher/stats.hpp`, standard library only, shared by the
+launcher and the game's DLL: `parse_text`/`load`, `append` (one checkpoint in one write), and the pure totals (`lifetime`, `by_level`, `by_skater`, `by_mode`, `trick_counts`, `best_records`
+with marked visits left out, `visits_per_day`, `sessions`), tested in `core/launcher_core_test.cpp` (`test_stats`). The name `stats.tsv` is not a `*.SAV`, so the memory card's scan passes it by.
+
+**The collector** (S3; `src/hooks/kits/standalone_stats.cpp`, rules in `stats_collector.hpp`, test `opentony_stats_collector_test`). With `OT_STATS_FILE` set, `options_each_poll` hands the game's words to a
+`Collector` at every input poll; unset, nothing is installed and nothing is read. It only reads guest memory and never calls a game function. A **visit** is one run of a level loop with one player in career, free
+skate or single session (no replay playing, no demo, no net game); a Retry closes one visit and opens another, so each career attempt is a visit. Its seconds are the game's own clock (`0x0056e320`) summed over the polls
+that are skating (status 0, both pause words 0), so a pause, a menu or the end screens add nothing and 30, 60 and 120 fps give the same seconds. Counters: `tricks` and `bails` (the growth of the skater's landed and
+bailed counters, the ones the game's statistics screen prints), `session`, and the motion (S4): `air_ms`, `grind_ms`, `manual_ms`, `wall_ms`, `lip_ms` (milliseconds in the air, on a rail, in a manual, on a wall, on a lip: each
+step of game time between two skating polls goes to what the skater was doing at the first; a bail, from the throw until the skater is up, is none of them), `dist` (the horizontal distance between skating polls,
+not bailing, in the game's units; a step faster than 6,000 units a second is a restart or a reset and left out) and `grind_dist` (the whole length on a rail). `record` lines: `longest_grind_ms`, `longest_grind_dist`,
+`longest_manual_ms`, `longest_air_ms` (one unbroken stay; a pause does not break it, a hop to the next rail does: each rail is its own grind), `highest_air` (how far an air rose above where it left the ground, units),
+`top_speed` (units a second, held for a quarter second of game time, so a collision's one-poll spike never wins) and `longest_clean_ms` (the most skating between two bails, or a bail and the visit's start or end).
+The tricks (S5), from the skater's trick stack (count `+0x2858`, entries of 0x28 bytes from `+0x918`: name, kind, switch), copied at each poll while it holds a line: a landing (the landed counter grew by the line's
+length) adds a `trick` line count for each of its tricks (names merged without case, the game's first spelling kept; grinds, manuals and wall rides are tricks too), `lines_landed`, `switch` (tricks done switch),
+`gaps` (the line's gap entries, and a `record` line `gap` per gap name: value the times, text the name, a list for `gaps_found`, never a record), and the record `longest_line` (most tricks in one landed line, its
+first three names as the text). A bailed line counts for nothing but `bails`. `perfect`, `sloppy` (the landing flags), the record `best_combo` (the game's own best line of the level loop: points, and
+"N tricks: names" from the statistics screen's text, the Perfect / Sloppy markup cut out) and, in career, `cash` (the growth of the character's all cash earned). Spins are not counted: the game keeps no entry for them.
+The page shows distances at 291 units a metre (an estimate from the game's gravity), the top speed in km/h. A visit is appended when it closes (leaving the level, Retry, the window or the Quit hotkey, the program ending) and, while it is open,
+as a checkpoint after each 60 seconds of skating, so a crash loses at most a minute. A visit under 5 seconds with no trick landed and no bail is not written. A cheat on at any poll of a visit marks it. A write that
+fails logs one `stats:` line in `run.txt` and the game carries on. `run.txt` shows `options: stats: <file>` when the collector is installed.
+
+**The Stats page** (S6; `stats_page` in `main.cpp`). A "Stats" button in the header, left of High Scores (at the right edge on the High Scores page, where that button is hidden; hidden on its own page; the back arrow, the header's icon and Esc leave it), opens a page of its own,
+like High Scores. The file is read each time the page opens and when the game returns. From the top: a **Metric / Imperial** switch (distances and speeds in m, km and km/h or ft, mi and mph; `[Launcher] StatsUnits`, remembered; recording is always on, no checkbox), with "N unreadable lines skipped" at its right when the
+file has any; a missing or empty file says "No stats yet: go skate."; **four big numbers** (time skating, distance, tricks landed, bails; distance is a dash until a file has a `dist` counter, as files written before S4 do not); **Last session**
+(the visits of the newest `session` value: time, visits, tricks, bails, the levels played, and a "New record" line for each record whose best of all visits is one of its own); **Lifetime**, a two-column table of
+every total in the order of the plan (time, visits, sessions, days played, then the counters it knows (motion, tricks and bails, trick lines and the share that ended in a bail, landings, switch, gaps and different gaps found, cash), then any other counter by its key, so a later milestone's counter shows with no launcher change). The words and formats are pure functions in `stats.hpp` (`duration_text` "12 h 34 min", `distance_text` at 291 units a metre, `speed_text` (km/h), `moment_text` ("3.4 s", a record's time), `counter_text` (a key's number as words: `_ms` milliseconds), `key_label`, `lifetime_rows`, `last_session`), tested
+in `test_stats`. `THPSource2.exe --page stats --screenshot x.bmp` draws it.
+
+## Diagnostics
+
+With Debug mode on, `opentony.exe` sets `OT_DIAG=1` and the game writes what a performance or troubleshooting question needs into the run's folder, so one played
+session answers it without a second run with a timer added (`src/hooks/kits/standalone_diag.cpp`; the rules, testable on their own, `diag_frames.hpp` and
+`opentony_diag_frames_test`). It reads the game's words and never writes one, so the run is the same run. `scripts/play/perf/session_report.py <run folder>` sums it up.
+
+- **The FPS log** (the `video: fps` and `video: frame split` lines every half second, as `OT_FPS=log`; "Frame rate" above) without the counter drawn, each `video: fps`
+  line ending in `| scene <label>`.
+- **Scenes.** What a frame rate is judged against: `menu` (the front end, 30 fps by design), `loading`, a level being played (`School II single`, `Hangar career`,
+  `New York City free skate`, with `demo`, `replay` or `(2 players)` when so). From the stats collector's words (`0x0056a8d0` the loop's exit, `0x0056a858` the player,
+  `0x0056a898` the level, `0x00533f38` the mode; read through `ot_standalone_scene_words`). A pause is not a new scene: its frames are counted apart (the pause menu
+  runs at the menus' 30 fps). A `diag: scene N: <label>` line at each change gives the frame number, the seconds since the start, the scene's first frame (a load ends
+  in it) and the memory: the video memory where the driver says (`GL_NVX_gpu_memory_info`: free of total, evictions; `GL_ATI_meminfo`: free) and the process's commit
+  charge and peak working set. The video memory is a `glGet`, which waits for the driver's thread, and that thread is 50-120 ms behind just after a load, the very frame a scene changes in: it is read every 2 s in an ordinary frame at least 60 frames into a scene, and a scene line shows the last reading with its age (`read 1.2 s before`). (Asked at the scene change, it made the 50-60 ms "game update" the diagnostics reported after every level's load until 2026-12-01.)
+- **Slow frames.** A played frame that took at least twice the median of the last 64 played frames, and at least 16.7 ms (at 120 fps: 16.7 ms; in the menus 67 ms),
+  and every scene's first frame over 16.7 ms, gets a `diag: slow frame` line: the game's update (and the limiter's wait), its drawing, the backend's calls (the
+  texture calls, textures made and updated, draws), the present and the swap, **the backend call that took longest** (`texture_create`, `draw`, ...), what the
+  backend did in it (mip chains, pack pictures, shaders compiled, driver messages, with their times) and the 12 frames before it. At most 60 a scene; the rest are
+  counted in the summary.
+- **A scene's summary** when it ends and at exit (`diag: scene N end`): the frames and seconds (played, paused), the played frames' median, 95th and 99th percentile
+  and longest, how many took over 8.8 ms (a 120 fps frame and its jitter), 16.7 ms and 33 ms; the mean split of a played frame and the GPU's time; the first frame,
+  the slow frames, textures made and updated, mip chains, pack pictures, shaders and driver messages in the scene; the memory at its start and its end. A scene of
+  under 30 frames with nothing slow gets its first line only.
+- **The driver's messages** (`KHR_debug`, or `ARB_debug_output`, which speaks only in a debug context): asked for asynchronously, so the game never waits for them
+  (`GL_DEBUG_OUTPUT_SYNCHRONOUS` would take NVIDIA's threaded optimisation away), every severity but the notes (NVIDIA sends a note for each buffer it places). Each
+  is counted (errors and performance warnings apart); the first of each kind is printed as `diag: driver message (frame N, <scene>): <type> <severity> #<id>: <text>`.
+  The backend sends one message of its own at the start (`marker low #1: THPSource2: the driver's messages reach run.txt`), so a run shows the way works.
+  `glGetError` is never asked per frame: it waits for the driver too.
+- **The light profile.** The game's thread sampled every 10 ms (`OT_DIAG_PROFILE=<ms>`; the `OT_PROFILE` sampler, "Frame rate" above), each stack counted under the
+  scene it was taken in, and written to `profile.txt` in the run's folder as each scene ends (by the sampler's own thread), with a `profile:` line in run.txt giving
+  the time the sampling held the game's thread (its own cost) and the leaf's share by module (the game's DLL, the GL driver, ntdll). `scripts/play/perf/profile.py <run>\profile.txt --dir <the Build folder of the same build> --scene "School II"`
+  names the functions (the shipped DLLs keep their symbols). `OT_PROFILE=<file>` (every sample, 1 ms apart) replaces it.
+- **Which build.** `tony hooks build` writes `build_info.txt` beside the programs (the commit, how many tracked files had changes, the time); the release ships it in
+  `Build\`, and `opentony.exe` copies it into every run's `build.txt`, followed by the game's environment: every `OT_`, `OPENTONY_` and `XTR_` variable it ran with,
+  the user's profile folder written as `%USERPROFILE%`.
+
+The cost: every frame is timed (the FPS log's timers) and the scene's words are read; the times include it. Measured headless (School II at 120 fps under Wine
+and llvmpipe, `perf/compare.py` over the heavy half seconds, two rounds each): the FPS log alone 8.56 and 8.75 ms a frame; the diagnostics without the light profile
+8.52 and 8.66, without it and the driver's messages 8.69 and 8.82 (no cost that the noise shows); with the light profile every 4 ms 9.30 and 9.51 (a sample under
+Wine suspends the thread through the wineserver, about 0.3 ms), hence 10 ms. On the real GPU (Windows 11, RTX 5070 Ti, School II at 120 fps in a 1280 x 720
+window with the texture pack, `perf/windows_rig.sh`, the busy part of a frame by `perf/windows_compare.py`): the FPS log alone 2.72 and 2.72 ms of the 8.33, the
+diagnostics 2.96 and 2.76, with the profile every 4 ms 2.97; still 120 fps with 5.3 ms of the limiter's wait left. A sample holds the game's thread about 0.05 ms
+there: 0.46% of a scene at 10 ms, 0.95% at 4 ms. Numbers taken with Debug mode on are comparable with each other and with an `OT_FPS=log` run.

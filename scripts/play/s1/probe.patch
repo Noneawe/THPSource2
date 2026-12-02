@@ -1,0 +1,20 @@
+diff --git a/src/hooks/kits/standalone_options.cpp b/src/hooks/kits/standalone_options.cpp
+index 8f3369b..b6e01a5 100644
+--- a/src/hooks/kits/standalone_options.cpp
++++ b/src/hooks/kits/standalone_options.cpp
+@@ -12,6 +12,7 @@
+ #include "../../runtime/host_options.hpp"
+ #include "../../runtime/trick_database.hpp"
+ #include "guest_arena.hpp"
++#include "s1_probe.hpp"
+ 
+ #include <windows.h>
+ 
+@@ -642,6 +643,7 @@ void write_controller_options() {
+ }
+ 
+ void options_each_poll() {
++    s1probe::poll();   // Stats S1 probe (scripts/play/s1): not committed
+     const GameOptions& o = game_options();
+     if (runtime::host_options().quit_to_launcher) {   // the quick start's Quit, confirmed (FrontScreens::update): back to the launcher, as the Quit hotkey does
+         std::printf("options: quick start: quit to the launcher\n");

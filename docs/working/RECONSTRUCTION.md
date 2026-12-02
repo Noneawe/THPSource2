@@ -3,7 +3,7 @@
 For changes to `src/runtime/` ports and their fixtures, a standalone `FATAL` that names an unported function, and a recorded scenario that no
 longer matches retail. Read `docs/WORKING.md` and `docs/SLICE_WORKFLOW.md` first (`match/`, `re/`, `src/` rules). Script paths below are
 relative to `scripts/play/` unless they start with `build/` (outputs) or name a tracked file. Phase 4's long record of reverse-engineering gotchas is
-`phases\PHASE_4_SUMMARY.md` in the plans folder (`AGENTS.local.md`) "Lessons and gotchas": open it only for a probe problem not covered here.
+`Original Decomp Plans [complete].md\PHASE_4_SUMMARY.md` in the plans folder (`AGENTS.local.md`) "Lessons and gotchas": open it only for a probe problem not covered here.
 
 ## Playbook A: a scenario diverges
 
@@ -89,6 +89,9 @@ The standalone's `FATAL` names it. A flat function needs no probe over a level.
 ## Lessons
 
 **Live versus replay (the main source of standalone failures)**
+- A named service that is really a virtual call (`<object>_v<slot>`, a probe stub on a fake vtable entry) must be listed in `kit_dll.cpp`
+  `kVirtualServices`: otherwise the resolver takes the stub's address from `kServices` and calls whatever lives there. `dialog_v1` called
+  Audio_OpenLevelVab, so the stat page's yes / no box never drew and the page looked stuck (6 f10; `tests/test_kit_hooks.py` guards `*_v<N>`).
 - A Kit that reads `s_.value(...)` after a real call is a live bug: live, the callee wrote memory itself and EAX is something else. Guard with
   `if (s_.live())` and read memory. `OT_SERVICE_AUDIT=1` prints every `RetailServices::value()` read live: a bug until proven otherwise.
 - Calls in the probe's form (a pointer-to-local passed as a value or not at all, the name as text, missing arguments) must be made in full live: put

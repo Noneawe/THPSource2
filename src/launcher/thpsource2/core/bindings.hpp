@@ -54,6 +54,9 @@ Bindings default_bindings(const RetailTables& tables);
 Bindings read_bindings(const IniFile& ini, const RetailTables& tables, std::vector<std::string>* problems = nullptr);
 void write_bindings(IniFile& ini, const Bindings& bindings, const RetailTables& tables);
 
+// A key as the player knows it: the game names the keypad's keys PAD2, PAD+ ...; the launcher says "Numpad 2", "Numpad +" (in the editor and in the messages)
+std::string key_label(const std::string& retail_name);
+
 struct Conflict {
     std::string message;
     std::size_t action_a;

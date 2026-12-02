@@ -67,9 +67,17 @@ bool HalTextureCache::upload(const Surface& surface, std::uint32_t format, Entry
     return true;
 }
 
+void HalTextureCache::remember(std::uint32_t handle, const Surface& surface, OtHalHandle texture) {
+    recent_[handle % kRecent] = {handle, surface.version, store_.removals(), &surface, texture};
+}
+
 OtHalHandle HalTextureCache::texture_for(std::uint32_t handle) {
     if (handle == 0) {
         return OT_HAL_INVALID_HANDLE;
+    }
+    const Recent& recent = recent_[handle % kRecent];
+    if (recent.handle == handle && recent.removals == store_.removals() && recent.surface->version == recent.version) {
+        return recent.texture;
     }
     const Surface* surface = store_.find(handle);
     if (surface == nullptr) {
@@ -82,16 +90,22 @@ OtHalHandle HalTextureCache::texture_for(std::uint32_t handle) {
     }
     Entry& entry = entries_[handle];
     if (entry.texture != OT_HAL_INVALID_HANDLE && entry.version == surface->version) {
+        remember(handle, *surface, entry.texture);
         return entry.texture;
     }
     if (!upload(*surface, format, entry)) {
         entries_.erase(handle);
+        recent_[handle % kRecent] = Recent{};
         return OT_HAL_INVALID_HANDLE;
     }
+    remember(handle, *surface, entry.texture);
     return entry.texture;
 }
 
 void HalTextureCache::forget(std::uint32_t surface) {
+    if (recent_[surface % kRecent].handle == surface) {
+        recent_[surface % kRecent] = Recent{};
+    }
     const auto it = entries_.find(surface);
     if (it == entries_.end()) {
         return;
@@ -103,6 +117,7 @@ void HalTextureCache::forget(std::uint32_t surface) {
 }
 
 void HalTextureCache::forget_all() {
+    clear_recent();
     for (const auto& [handle, entry] : entries_) {
         (void)handle;
         if (entry.texture != OT_HAL_INVALID_HANDLE) {
@@ -118,6 +133,7 @@ void HalTextureCache::sweep() {
             if (it->second.texture != OT_HAL_INVALID_HANDLE) {
                 video_.texture_destroy(it->second.texture);
             }
+            clear_recent();   // (a kept answer for it already fails: the store's removals moved when it went)
             it = entries_.erase(it);
         } else {
             ++it;

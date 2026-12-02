@@ -35,7 +35,10 @@
 //                           target's lines, a soft blur across them, a faint aperture mask from four output pixels a line; a target larger than the window is box-filtered instead)
 //   OT_CRT_CURVE=1          the picture bent as on a curved tube (a barrel warp, rounded corners, black outside), with any OT_SCALING and any target size
 //   OT_PSX_DITHER=1         the PlayStation's 4 x 4 dither and 5 bits a channel over the finished picture, before the scaling (meant for OT_INTERNAL_RESOLUTION=psx)
-//   OT_FPS=1                a frame counter in the picture's top right corner
+//   OT_FPS=1                a frame counter in the picture's top right corner, and the FPS log's lines in run.txt (OT_FPS=log the same)
+//   OT_DIAG=1               the diagnostics (standalone_diag.cpp; the launcher's Debug mode sets it): the FPS log without the counter, scenes, slow frames, scene
+//                           summaries, the driver's messages and the light profile (profile.txt)
+//   OT_PROFILE=<file>       every sample of the game's thread's stack, about 1 ms apart, written at exit (scripts/play/perf/profile.py)
 //   OT_SCREENSHOTS=<dir>    F8 writes the frame as a PNG there
 //   OT_SCREENSHOT_AT=<n>    (tests) the n-th presented frame is saved too, as the key would
 //   OT_TEXTURE_DUMP=<dir>   write the game's textures there as PNGs named by key, with an index (standalone_texture_dump.hpp); needs no window
@@ -46,6 +49,7 @@
 #include "../../hal/movie.h"
 #include "../../hal/video.h"
 
+#include "standalone_diag.hpp"
 #include "standalone_png.hpp"
 #include "standalone_texture_dump.hpp"
 
@@ -62,6 +66,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+namespace diag = opentony::kitdll::diag;
 
 namespace {
 
@@ -87,6 +93,117 @@ int(__cdecl* g_surface)(std::uint32_t, std::uint32_t*, std::uint32_t*, std::uint
 std::uint32_t g_walk[7] = {};   // the walk's counts at the last present
 OtHalHandle g_next_texture = 1;   // the handles of a recording without a renderer
 
+// ---- OT_FPS: where a frame's time goes (the "frame split" line) ------------------------------------------------------------
+// A frame runs from the end of one present to the end of the next: the game's update (up to its first draw), the game's drawing (to the present; the draw kit walking the
+// ordering table), the present. The backend's calls made in between are timed by kind and taken out of the game's share. Only with the FPS log on (split_on).
+enum SplitKind { kSplitDraw, kSplitClear, kSplitTexture, kSplitOther, kSplitKinds };
+struct FrameSplit {
+    bool on = false;
+    LARGE_INTEGER frequency{};
+    std::int64_t video_total = 0;            // ticks inside the backend's calls, in all (present excluded)
+    std::int64_t frame_from = 0;             // the end of the last present
+    std::int64_t video_at_from = 0;
+    std::int64_t first_draw = 0;             // the frame's first draw, or 0
+    std::int64_t video_at_first = 0;
+    std::int64_t present_from = 0;
+    // over the half second being counted
+    std::int64_t update = 0, drawing = 0, present = 0, kinds[kSplitKinds] = {};
+    // this frame's, for the diagnostics (OT_DIAG): its update and drawing, its texture calls, the longest backend call and which it was
+    std::int64_t frame_update = 0, frame_drawing = 0, frame_texture = 0, longest = 0;
+    diag::Call longest_call = diag::kCallNone;
+    std::uint64_t wait_us_at_frame = 0;
+} g_split;
+std::uint64_t(__cdecl* g_limiter_wait_us)() = nullptr;   // the standalone DLL's frame limiter wait, in all
+
+std::int64_t split_now() {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+
+struct SplitTimer {
+    SplitKind kind;
+    diag::Call call;
+    std::int64_t from;
+    SplitTimer(SplitKind k, diag::Call c) : kind(k), call(c), from(g_split.on ? split_now() : 0) {}
+    ~SplitTimer() {
+        if (g_split.on) {
+            const std::int64_t spent = split_now() - from;
+            g_split.video_total += spent;
+            g_split.kinds[kind] += spent;
+            g_split.frame_texture += kind == kSplitTexture ? spent : 0;
+            if (spent > g_split.longest) {
+                g_split.longest = spent;
+                g_split.longest_call = call;
+            }
+        }
+    }
+};
+
+void split_first_draw() {
+    if (g_split.on && g_split.first_draw == 0 && g_split.frame_from != 0) {
+        g_split.first_draw = split_now();
+        g_split.video_at_first = g_split.video_total;
+    }
+}
+
+// at the present's start: the update and the drawing of this frame, less the backend's calls in each
+void split_present_start() {
+    if (!g_split.on) {
+        return;
+    }
+    const std::int64_t now = split_now();
+    g_split.frame_update = g_split.frame_drawing = 0;
+    if (g_split.frame_from != 0) {
+        if (g_split.first_draw != 0) {
+            g_split.frame_update = (g_split.first_draw - g_split.frame_from) - (g_split.video_at_first - g_split.video_at_from);
+            g_split.frame_drawing = (now - g_split.first_draw) - (g_split.video_total - g_split.video_at_first);
+        } else {
+            g_split.frame_update = (now - g_split.frame_from) - (g_split.video_total - g_split.video_at_from);
+        }
+    }
+    g_split.update += g_split.frame_update;
+    g_split.drawing += g_split.frame_drawing;
+    g_split.present_from = now;
+}
+
+void split_present_end() {
+    if (!g_split.on) {
+        return;
+    }
+    const std::int64_t now = split_now();
+    const std::int64_t present = g_split.present_from != 0 ? now - g_split.present_from : 0;
+    g_split.present += present;
+    if (diag::on() && g_split.frame_from != 0) {
+        // the frame, from the end of the last present to now, for the diagnostics (slow frames, the scene's summary)
+        const double tick_ms = 1000.0 / static_cast<double>(g_split.frequency.QuadPart);
+        const std::uint64_t wait_us = g_limiter_wait_us != nullptr ? g_limiter_wait_us() : 0;
+        diag::Frame f;
+        f.ms = static_cast<double>(now - g_split.frame_from) * tick_ms;
+        f.update_ms = static_cast<double>(g_split.frame_update) * tick_ms;
+        f.wait_ms = static_cast<double>(wait_us - g_split.wait_us_at_frame) / 1000.0;
+        f.drawing_ms = static_cast<double>(g_split.frame_drawing) * tick_ms;
+        f.video_ms = static_cast<double>(g_split.video_total - g_split.video_at_from) * tick_ms;
+        f.texture_ms = static_cast<double>(g_split.frame_texture) * tick_ms;
+        f.present_ms = static_cast<double>(present) * tick_ms;
+        f.longest_call_ms = static_cast<double>(g_split.longest) * tick_ms;
+        f.longest_call = g_split.longest_call;
+        f.draws = g_frame.draws + g_frame.sprites;
+        f.texture_creates = g_frame.texture_creates;
+        f.texture_updates = g_frame.texture_updates;
+        diag::frame(f);
+        g_split.wait_us_at_frame = wait_us;
+    } else if (diag::on() && g_limiter_wait_us != nullptr) {
+        g_split.wait_us_at_frame = g_limiter_wait_us();
+    }
+    g_split.frame_texture = 0;
+    g_split.longest = 0;
+    g_split.longest_call = diag::kCallNone;
+    g_split.frame_from = now;   // the diagnostics' own time above is in the next frame's update, as any other work between two presents
+    g_split.video_at_from = g_split.video_total;
+    g_split.first_draw = 0;
+}
+
 // ---- the recording layer -------------------------------------------------------------------------------------------------
 int OT_HAL_CALL rec_init(const OtHalVideoMode* mode) { return g_inner != nullptr ? g_inner->init(mode) : 1; }
 void OT_HAL_CALL rec_shutdown() {
@@ -98,21 +215,25 @@ std::uint32_t OT_HAL_CALL rec_enumerate_modes(OtHalVideoMode* modes, std::uint32
 }
 OtHalHandle OT_HAL_CALL rec_texture_create(const OtHalTextureDesc* desc) {
     ++g_frame.texture_creates;
+    const SplitTimer timed(kSplitTexture, diag::kCallTextureCreate);
     const OtHalHandle handle = g_inner != nullptr ? g_inner->texture_create(desc) : g_next_texture++;
     texdump::on_texture_create(handle, desc);   // OT_TEXTURE_DUMP: these and the draws below; a no-op when it is unset
     return handle;
 }
 void OT_HAL_CALL rec_texture_update(OtHalHandle texture, const OtHalRect* area, const void* pixels, std::int32_t pitch) {
     ++g_frame.texture_updates;
+    const SplitTimer timed(kSplitTexture, diag::kCallTextureUpdate);
     texdump::on_texture_update(texture, area, pixels, pitch);
     if (g_inner != nullptr) g_inner->texture_update(texture, area, pixels, pitch);
 }
 void OT_HAL_CALL rec_texture_destroy(OtHalHandle texture) {
+    const SplitTimer timed(kSplitTexture, diag::kCallTextureDestroy);
     texdump::on_texture_destroy(texture);
     if (g_inner != nullptr) g_inner->texture_destroy(texture);
 }
 OtHalHandle OT_HAL_CALL rec_palette_create(std::uint32_t count) { return g_inner != nullptr ? g_inner->palette_create(count) : g_next_texture++; }
 void OT_HAL_CALL rec_palette_update(OtHalHandle palette, std::uint32_t first, std::uint32_t count, const std::uint32_t* colors) {
+    const SplitTimer timed(kSplitTexture, diag::kCallPaletteUpdate);
     if (g_inner != nullptr) g_inner->palette_update(palette, first, count, colors);
 }
 void OT_HAL_CALL rec_palette_destroy(OtHalHandle palette) {
@@ -120,20 +241,26 @@ void OT_HAL_CALL rec_palette_destroy(OtHalHandle palette) {
 }
 void OT_HAL_CALL rec_begin_frame() {
     g_frame = FrameCounts{};
+    const SplitTimer timed(kSplitOther, diag::kCallBeginFrame);
     if (g_inner != nullptr) g_inner->begin_frame();
 }
 void OT_HAL_CALL rec_clear(std::uint32_t flags, std::uint32_t color, float depth, const OtHalRect* area) {
     ++g_frame.clears;
+    const SplitTimer timed(kSplitClear, diag::kCallClear);
     if (g_inner != nullptr) g_inner->clear(flags, color, depth, area);
 }
 void OT_HAL_CALL rec_set_viewport(const OtHalRect* area) {
     ++g_frame.viewports;
+    const SplitTimer timed(kSplitOther, diag::kCallViewport);
     if (g_inner != nullptr) g_inner->set_viewport(area);
 }
 void OT_HAL_CALL rec_set_scissor(const OtHalRect* area) {
+    const SplitTimer timed(kSplitOther, diag::kCallScissor);
     if (g_inner != nullptr) g_inner->set_scissor(area);
 }
 void OT_HAL_CALL rec_draw(const OtHalDrawState* state, std::uint32_t topology, const OtHalVertex* vertices, std::uint32_t count) {
+    split_first_draw();
+    const SplitTimer timed(kSplitDraw, diag::kCallDraw);
     ++g_frame.draws;
     g_frame.vertices += count;
     g_frame.textured_draws += state->texture != OT_HAL_INVALID_HANDLE ? 1u : 0u;
@@ -141,6 +268,8 @@ void OT_HAL_CALL rec_draw(const OtHalDrawState* state, std::uint32_t topology, c
     if (g_inner != nullptr) g_inner->draw(state, topology, vertices, count);
 }
 void OT_HAL_CALL rec_draw_sprite(const OtHalDrawState* state, const OtHalRect* source, const OtHalRect* target, std::uint32_t color) {
+    split_first_draw();
+    const SplitTimer timed(kSplitDraw, diag::kCallSprite);
     ++g_frame.sprites;
     texdump::on_sprite(state);
     if (g_inner != nullptr) g_inner->draw_sprite(state, source, target, color);
@@ -179,8 +308,8 @@ void put_rectangle(std::vector<OtHalVertex>& out, float x, float y, float w, flo
     }
 }
 
-// the frames presented in the last half second, as a number in the top right corner of the picture (mode pixels; a cell is 2 x 2)
-void draw_fps() {
+// the frames presented in the last half second, counted (and with the FPS log, logged) at every present; draw_fps shows the number
+void count_fps() {
     LARGE_INTEGER now, frequency;
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&frequency);
@@ -199,24 +328,80 @@ void draw_fps() {
         g_fps = static_cast<std::uint32_t>(static_cast<double>(g_frames_counted) / elapsed + 0.5);
         if (g_log_fps) {
             // G6: the backend's draws, vertices and the time in video_draw and in the swap, per frame over this half second
-            static std::uint64_t last_draws = 0, last_vertices = 0, last_draw_us = 0, last_swap_us = 0;
+            static std::uint64_t last_draws = 0, last_gl_draws = 0, last_vertices = 0, last_draw_us = 0, last_swap_us = 0;
             static std::uint32_t last_ao = 0, last_ao_late = 0;
             const OtHalVideoStats* stats = ot_hal_sdl_video_stats();
             const double frames = static_cast<double>(g_frames_counted);
             if (stats->draws < last_draws || stats->draw_us < last_draw_us) {
-                last_draws = last_vertices = last_draw_us = last_swap_us = 0;   // the backend was restarted (a mode change): its counters began again
+                last_draws = last_gl_draws = last_vertices = last_draw_us = last_swap_us = 0;   // the backend was restarted (a mode change): its counters began again
                 last_ao = last_ao_late = 0;
             }
-            std::printf("video: fps %u (frames %.2f to %.2f ms) | per frame: %.0f draws, %.0f vertices, %.3f ms in draw, %.3f ms in swap", static_cast<unsigned>(g_fps),
+            std::printf("video: fps %u (frames %.2f to %.2f ms) | per frame: %.0f draws (%.0f GL calls), %.0f vertices, %.3f ms in draw, %.3f ms in swap", static_cast<unsigned>(g_fps),
                         g_frame_shortest * 1000.0, g_frame_longest * 1000.0, static_cast<double>(stats->draws - last_draws) / frames,
+                        static_cast<double>(stats->gl_draws - last_gl_draws) / frames,
                         static_cast<double>(stats->vertices - last_vertices) / frames, static_cast<double>(stats->draw_us - last_draw_us) / 1000.0 / frames,
                         static_cast<double>(stats->swap_us - last_swap_us) / 1000.0 / frames);
             if (stats->ao_passes != 0) {   // ambient occlusion: the passes per frame, and how many of them were followed by more world draws in the same frame
                 std::printf(", %.2f occlusion passes (%.2f late)", static_cast<double>(stats->ao_passes - last_ao) / frames, static_cast<double>(stats->ao_late - last_ao_late) / frames);
             }
+            if (diag::on()) {
+                std::printf(" | scene %s", diag::scene());   // the diagnostics: which level (or the menus, a load) the half second was in
+            }
             std::printf("\n");
+            // where the frame's time went: the game (its update, less the frame limiter's wait, and its drawing), the backend's calls by kind, the present; then the GPU's
+            // own clock and the per-frame counts of the atmosphere's draws (the "frame split" lines; their parts add up to the frame, the time the timers take included)
+            static std::uint64_t last_present_us = 0, last_ao_us = 0, last_wait_us = 0, last_gpu_us = 0, last_gpu_ao_us = 0, last_gpu_present_us = 0;
+            static std::uint32_t last_gpu_frames = 0, last_gpu_dropped = 0, last_atmo = 0, last_atmo_lamp = 0, last_atmo_sky = 0, last_switches = 0, last_harvests = 0,
+                                 last_indexed = 0;
+            if (stats->present_us < last_present_us) {
+                last_present_us = last_ao_us = last_gpu_us = last_gpu_ao_us = last_gpu_present_us = 0;
+                last_gpu_frames = last_gpu_dropped = last_atmo = last_atmo_lamp = last_atmo_sky = last_switches = last_harvests = last_indexed = 0;
+            }
+            const std::uint64_t wait_us = g_limiter_wait_us != nullptr ? g_limiter_wait_us() : 0;
+            const double tick_ms = g_split.frequency.QuadPart != 0 ? 1000.0 / static_cast<double>(g_split.frequency.QuadPart) / frames : 0.0;
+            const double wait_ms = static_cast<double>(wait_us - last_wait_us) / 1000.0 / frames;
+            const double update_ms = static_cast<double>(g_split.update) * tick_ms;
+            const double swap_ms = static_cast<double>(stats->swap_us - last_swap_us) / 1000.0 / frames;
+            const std::uint32_t gpu_frames = stats->gpu_frames - last_gpu_frames;
+            const double per_gpu = gpu_frames != 0 ? 1000.0 * static_cast<double>(gpu_frames) : 0.0;
+            std::printf("video: frame split %.2f ms | game update %.2f (frame limiter wait %.2f), game drawing %.2f | video calls %.2f (draws %.2f, clears %.2f, textures %.2f, other %.2f)"
+                        " | present %.2f (swap %.2f, ambient occlusion %.2f) | GPU %.2f (ambient occlusion %.2f, present %.2f; %u frames timed, %u not ready)\n",
+                        elapsed * 1000.0 / frames, update_ms - wait_ms, wait_ms, static_cast<double>(g_split.drawing) * tick_ms,
+                        static_cast<double>(g_split.kinds[kSplitDraw] + g_split.kinds[kSplitClear] + g_split.kinds[kSplitTexture] + g_split.kinds[kSplitOther]) * tick_ms,
+                        static_cast<double>(g_split.kinds[kSplitDraw]) * tick_ms, static_cast<double>(g_split.kinds[kSplitClear]) * tick_ms,
+                        static_cast<double>(g_split.kinds[kSplitTexture]) * tick_ms, static_cast<double>(g_split.kinds[kSplitOther]) * tick_ms,
+                        static_cast<double>(g_split.present) * tick_ms, swap_ms, static_cast<double>(stats->ao_us - last_ao_us) / 1000.0 / frames,
+                        per_gpu != 0.0 ? static_cast<double>(stats->gpu_us - last_gpu_us) / per_gpu : 0.0,
+                        per_gpu != 0.0 ? static_cast<double>(stats->gpu_ao_us - last_gpu_ao_us) / per_gpu : 0.0,
+                        per_gpu != 0.0 ? static_cast<double>(stats->gpu_present_us - last_gpu_present_us) / per_gpu : 0.0, static_cast<unsigned>(gpu_frames),
+                        static_cast<unsigned>(stats->gpu_dropped - last_gpu_dropped));
+            std::printf("video: atmosphere per frame: %.0f draws in its program (%.0f GL calls lit by the lamps, %.0f with the sky band), %.0f program switches, %.1f lamp searches; "
+                        "%u lamps found, %u lighting the scene; %.1f paletted re-uploads\n",
+                        static_cast<double>(stats->atmo_draws - last_atmo) / frames, static_cast<double>(stats->atmo_lamp_draws - last_atmo_lamp) / frames,
+                        static_cast<double>(stats->atmo_sky_draws - last_atmo_sky) / frames, static_cast<double>(stats->program_switches - last_switches) / frames,
+                        static_cast<double>(stats->lit_harvests - last_harvests) / frames, static_cast<unsigned>(stats->lamps), static_cast<unsigned>(stats->lamps_shown),
+                        static_cast<double>(stats->indexed_uploads - last_indexed) / frames);
+            last_present_us = stats->present_us;
+            last_ao_us = stats->ao_us;
+            last_wait_us = wait_us;
+            last_gpu_us = stats->gpu_us;
+            last_gpu_ao_us = stats->gpu_ao_us;
+            last_gpu_present_us = stats->gpu_present_us;
+            last_gpu_frames = stats->gpu_frames;
+            last_gpu_dropped = stats->gpu_dropped;
+            last_atmo = stats->atmo_draws;
+            last_atmo_lamp = stats->atmo_lamp_draws;
+            last_atmo_sky = stats->atmo_sky_draws;
+            last_switches = stats->program_switches;
+            last_harvests = stats->lit_harvests;
+            last_indexed = stats->indexed_uploads;
+            g_split.update = g_split.drawing = g_split.present = 0;
+            for (std::int64_t& kind : g_split.kinds) {
+                kind = 0;
+            }
             std::fflush(stdout);
             last_draws = stats->draws;
+            last_gl_draws = stats->gl_draws;
             last_vertices = stats->vertices;
             last_draw_us = stats->draw_us;
             last_swap_us = stats->swap_us;
@@ -228,6 +413,10 @@ void draw_fps() {
         g_frame_shortest = 0.0;
         g_frame_longest = 0.0;
     }
+}
+
+// the number in the top right corner of the picture (mode pixels; a cell is 2 x 2)
+void draw_fps() {
     char text[16];
     const int length = std::snprintf(text, sizeof text, "%u", static_cast<unsigned>((std::min)(g_fps, 9999u)));
     const float cell = 2.0f;
@@ -370,6 +559,13 @@ void pack_report() {
 }
 
 void OT_HAL_CALL rec_present() {
+    split_present_start();
+    struct End {
+        ~End() {
+            split_present_end();
+            diag::profile_present();
+        }
+    } end;
     texdump::on_present();
     pack_report();
     if (g_inner == nullptr) {
@@ -378,6 +574,9 @@ void OT_HAL_CALL rec_present() {
     if (!g_screenshots.empty()) {
         ++g_presents;
         screenshot_key();   // before the counter is drawn: the picture is the game's
+    }
+    if (g_show_fps || g_log_fps) {
+        count_fps();
     }
     if (g_show_fps) {
         draw_fps();
@@ -729,9 +928,18 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
         if (const char* dither = std::getenv("OT_PSX_DITHER")) {
             options.psx_dither = std::atoi(dither) != 0 ? 1 : 0;
         }
-        g_show_fps = std::getenv("OT_FPS") != nullptr && std::strcmp(std::getenv("OT_FPS"), "0") != 0;
-        g_log_fps = g_show_fps;   // the launcher's FPS counter sets OT_FPS=1: its run.txt then carries the half-second lines too
+        if (const char* profile = std::getenv("OT_PROFILE"); profile != nullptr && *profile != '\0') {
+            diag::profile_raw(profile);
+        }
+        const bool diagnostics = diag::start(kits);   // OT_DIAG (the launcher's Debug mode): the FPS log's lines without the counter, and standalone_diag.cpp's
+        g_show_fps = std::getenv("OT_FPS") != nullptr && std::strcmp(std::getenv("OT_FPS"), "0") != 0 && *std::getenv("OT_FPS") != '\0';
+        g_log_fps = g_show_fps || diagnostics;   // the launcher's FPS counter sets OT_FPS=1: its run.txt then carries the half-second lines too
         options.time_draws = g_log_fps ? 1 : 0;   // OT_FPS=log also reports draws a frame and the time spent in the draw calls (G6)
+        g_split.on = g_log_fps;                    // ... and where each frame's time goes (the frame split lines)
+        const char* driver = std::getenv("OT_DIAG_DRIVER");   // 0: the diagnostics without the driver's debug messages
+        options.diagnostics = diagnostics && !(driver != nullptr && std::strcmp(driver, "0") == 0) ? 1 : 0;
+        QueryPerformanceFrequency(&g_split.frequency);
+        g_limiter_wait_us = reinterpret_cast<decltype(g_limiter_wait_us)>(GetProcAddress(kits, "ot_standalone_limiter_wait_us"));
         ot_hal_sdl_video_gl_options(&options);
         if (const char* shots = std::getenv("OT_SCREENSHOTS"); shots != nullptr && *shots != '\0') {
             g_screenshots = shots;
@@ -802,7 +1010,39 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
     }
     texdump::start(kits);
     set_video(&kRecording);
-    set_output(directory != nullptr ? 1 : 0, directory != nullptr ? &on_present : nullptr, nullptr);
+    // OT_VIDEO_NORECORD=1 (with OT_VIDEO_DIR, which a headless run needs to start the SDL video): no frame stream is kept, as in the player's run (perf/run.py times the game with it)
+    const bool record = directory != nullptr && std::getenv("OT_VIDEO_NORECORD") == nullptr;
+    set_output(record ? 1 : 0, record ? &on_present : nullptr, nullptr);
+    // OT_ATMOSPHERE: the draw path hands the GL backend the grade of each level scene (weather.md); without the option the backend is never asked for it
+    if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && *atmosphere != '\0' && g_inner != nullptr) {
+        if (const auto set_sink = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalAtmosphere*))>(GetProcAddress(kits, "ot_standalone_set_atmosphere_sink"))) {
+            set_sink(&ot_hal_sdl_video_gl_atmosphere);
+        }
+        if (const auto set_cover = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalCover*))>(GetProcAddress(kits, "ot_standalone_set_cover_sink"))) {
+            set_cover(&ot_hal_sdl_video_gl_cover);   // W6: the level's cover map, for the wet ground and the settled snow
+        }
+        // W4: the lit textures. OT_LIT_TEXTURES names the player's overrides file (`+<key>` / `-<key>` lines); the list itself is built into the backend
+        std::string lit_text;
+#ifdef _WIN32
+        wchar_t lit_path[1024] = {};
+        const DWORD lit_length = GetEnvironmentVariableW(L"OT_LIT_TEXTURES", lit_path, 1024);
+        if (lit_length != 0 && lit_length < 1024) {
+            if (FILE* file = _wfopen(lit_path, L"rb")) {
+#else
+        const char* lit_path = std::getenv("OT_LIT_TEXTURES");
+        if (lit_path != nullptr && *lit_path != '\0') {
+            if (FILE* file = std::fopen(lit_path, "rb")) {
+#endif
+                char chunk[4096];
+                std::size_t got;
+                while ((got = std::fread(chunk, 1, sizeof chunk, file)) > 0 && lit_text.size() < (1u << 20)) {
+                    lit_text.append(chunk, got);
+                }
+                std::fclose(file);
+            }
+        }
+        ot_hal_sdl_video_gl_lit_textures(lit_text.c_str());
+    }
     std::printf("video: %s, frames to %s; window %s, input %s, audio %s, clock %s\n", g_inner != nullptr ? "SDL GL (recorded)" : "recorded only (no renderer)",
                 directory != nullptr ? directory : "(not kept)", g_inner != nullptr ? (show ? "shown" : "hidden") : "none", input_state, audio_state,
                 realtime ? "realtime" : "lockstep");

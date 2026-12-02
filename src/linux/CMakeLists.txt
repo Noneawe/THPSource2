@@ -99,9 +99,11 @@ add_library(opentony_standalone SHARED
     "${KITS}/standalone_music.cpp"
     "${KITS}/standalone_options.cpp"
     "${KITS}/standalone_scores.cpp"
+    "${KITS}/standalone_stats.cpp"
     "${KITS}/standalone_challenge.cpp"
     "${KITS}/standalone_freelook.cpp"
     "${KITS}/standalone_audio.cpp"
+    "${KITS}/standalone_ambience.cpp"
     "${KITS}/standalone_host.cpp"
     "${KITS}/standalone_boot.cpp"
     "${KITS}/standalone_static_init_generated.cpp"
@@ -121,6 +123,7 @@ target_link_options(opentony_standalone PRIVATE -Wl,-Bsymbolic -Wl,--no-undefine
 # ---- opentony_spike_video.so: the window, input, sound and the draw path's GPU backend (SDL3, dlopen()ed) ----
 add_library(opentony_spike_video SHARED
     "${KITS}/standalone_video.cpp"
+    "${KITS}/standalone_diag_stub.cpp"
     "${KITS}/standalone_png.cpp"
     "${KITS}/standalone_texture_dump.cpp"
     "${HAL}/video.cpp"

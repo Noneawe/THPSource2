@@ -3,6 +3,7 @@
 #include "launcher/layout.hpp"
 #include "launcher/music_library.hpp"
 #include "launcher/scores.hpp"
+#include "launcher/stats.hpp"
 #include "bindings.hpp"
 #include "game_files.hpp"
 #include "ini.hpp"
@@ -156,7 +157,7 @@ void test_settings() {
     // the enhanced defaults of a new file, and what each reaches the game as
     const Settings enhanced = default_settings();
     CHECK(enhanced.aspect == 0 && enhanced.fov_adjust && !enhanced.use_psx_textures && enhanced.psx_colour && enhanced.fog_distance == kFogOffDistance && enhanced.texture_filter == 1 &&
-          enhanced.internal_resolution == 2 && enhanced.msaa == 8 && enhanced.supersample == 400 && preset_of(enhanced) == 0 && enhanced.scaling == 0 && enhanced.autokick == 1 && enhanced.vibration == 1 && !enhanced.quick_start &&
+          enhanced.internal_resolution == 2 && enhanced.msaa == 4 && enhanced.supersample == 200 && preset_of(enhanced) == 0 && enhanced.scaling == 0 && enhanced.autokick == 1 && enhanced.vibration == 1 && !enhanced.quick_start &&
           enhanced.music_now_playing && !enhanced.grind_meter && enhanced.frame_rate == 60 && enhanced.vsync == 0);
     Settings game = enhanced;
     game.aspect = 2;
@@ -174,6 +175,12 @@ void test_settings() {
     game.quick_skater = 19;
     game.quick_mode = 1;
     game.quick_look = 3;
+    game.time_of_day = 3;
+    game.weather = 2;
+    game.weather_intensity = 8;
+    game.weather_wind = -4;
+    game.wet_ground = 7;
+    game.snow_cover = 2;
     game.show_fps = true;
     game.hide_hud = true;
     game.directinput_pads = true;
@@ -239,6 +246,61 @@ void test_settings() {
         quick.quick_mode = 3;
         quick.speed_run_cash = true;
         CHECK(env_of(quick, "OT_QUICK_MODE") == "competition" && env_of(quick, "OT_SPEED_RUN_CASH").empty());
+        // the Experimental dropdowns: nothing for the level's own time and a clear sky, and nothing at all outside a quick start
+        CHECK(env_of(quick, "OT_ATMOSPHERE").empty());
+        quick.time_of_day = 4;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=23.5,weather=clear");
+        quick.time_of_day = 3;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=18.5,weather=clear");
+        quick.time_of_day = 1;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear");
+        quick.time_of_day = 0;
+        quick.weather = 2;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
+        quick.weather = 1;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=overcast,intensity=0.5,wind=0.0");
+        quick.weather = 3;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0,cover=1.0");
+        quick.snow_cover = 3;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0,cover=0.3");
+        quick.snow_cover = 10;
+        quick.weather = 2;
+        quick.weather_intensity = 10;
+        quick.weather_wind = -3;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=1.0,wind=-0.3,wet=1.0");
+        quick.wet_ground = 0;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=1.0,wind=-0.3,wet=0.0");
+        quick.wet_ground = 10;
+        quick.weather_intensity = 5;
+        quick.weather_wind = 0;
+        // W7: the weather's sound only when it is not the default
+        quick.weather_sound = 4;
+        quick.crickets = false;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0,sound=0.4,crickets=off");
+        quick.weather_sound = 10;
+        quick.crickets = true;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
+        {   // the lit textures' overrides file (W4): handed over with an atmosphere, never without one
+            const std::string lit = "C:\\Games\\THPS2\\Config\\Atmosphere\\lit_textures.txt";
+            const auto with_lit = [&](const Settings& value) {
+                for (const auto& [key, text] : launch_environment(value, "", 0, "", "", "", "", lit)) {
+                    if (key == "OT_LIT_TEXTURES") {
+                        return text;
+                    }
+                }
+                return std::string("(missing)");
+            };
+            CHECK(with_lit(quick) == lit);
+            Settings plain = quick;
+            plain.weather = 0;
+            CHECK(with_lit(plain).empty());   // the level's own time and a clear sky: today's launch
+        }
+        quick.quick_start = false;
+        CHECK(env_of(quick, "OT_ATMOSPHERE").empty());   // PLAY gets no atmosphere variable at all
+        quick.quick_start = true;
+        quick.time_of_day = 0;
+        quick.weather = 0;
+        CHECK(time_of_day_hour(0) < 0.0f && time_of_day_hour(2) == 12.5f && time_of_day_hour(99) < 0.0f);
         // the speed run's levels: the five with goals of their own
         int levels = 0;
         for (int level = 0; level < 13; ++level) {
@@ -290,6 +352,58 @@ void test_settings() {
           std::any_of(old_env.begin(), old_env.end(), [](const auto& entry) { return entry.first == "OT_ASPECT" && entry.second == "window"; }));
     CHECK(reloaded.unlock_cheats && reloaded.unlock_movies && !reloaded.quick_start && reloaded.quick_level == 12 && reloaded.quick_skater == 19 &&
           reloaded.quick_mode == 1 && reloaded.quick_look == 3);
+    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && default_settings().time_of_day == 0 && default_settings().weather == 0);
+    CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 4 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
+    // the Shuffle boxes: stored, off by default; each pick is in range, never a custom skater or Default, and every choice turns up; the boxes that are off keep the choice
+    {
+        Settings boxes = default_settings();
+        CHECK(!boxes.shuffle_level && !boxes.shuffle_skater && !boxes.shuffle_time_of_day && !boxes.shuffle_weather && !boxes.weather_advanced);
+        boxes.shuffle_level = boxes.shuffle_skater = boxes.shuffle_time_of_day = boxes.shuffle_weather = boxes.weather_advanced = true;
+        IniFile box_file;
+        write_settings(box_file, boxes);
+        const Settings box_back = read_settings(box_file);
+        CHECK(box_back.shuffle_level && box_back.shuffle_skater && box_back.shuffle_time_of_day && box_back.shuffle_weather && box_back.weather_advanced);
+        bool seen_skater[kSkaterNames.size()] = {};
+        bool seen_level[kLevelNames.size()] = {};
+        bool seen_hour[5] = {};
+        bool seen_weather[4] = {};
+        bool picks_ok = true;
+        for (std::uint32_t k = 0; k < 2000; ++k) {
+            Settings pick = boxes;
+            shuffle_quick_start(pick, k * 2654435761u);
+            picks_ok = picks_ok && !skater_is_custom(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
+                       pick.time_of_day >= 0 && pick.time_of_day <= 4 && pick.weather >= 0 && pick.weather <= 3 && pick.quick_level >= 0 && pick.quick_level <= 12;
+            seen_skater[pick.quick_skater] = seen_hour[pick.time_of_day] = seen_weather[pick.weather] = seen_level[pick.quick_level] = true;
+        }
+        CHECK(picks_ok);
+        for (bool seen : seen_hour) {
+            CHECK(seen);   // Default too
+        }
+        for (bool seen : seen_weather) {
+            CHECK(seen);
+        }
+        for (bool seen : seen_level) {
+            CHECK(seen);
+        }
+        // a Goals Speed Run picks only a level with goals of its own
+        bool speed_ok = true;
+        for (std::uint32_t k = 0; k < 500; ++k) {
+            Settings pick = boxes;
+            pick.quick_mode = 2;
+            shuffle_quick_start(pick, k * 40503u + 7u);
+            speed_ok = speed_ok && speed_run_level(pick.quick_level);
+        }
+        CHECK(speed_ok);
+        for (int k = 0; k < static_cast<int>(kSkaterNames.size()); ++k) {
+            CHECK(seen_skater[k] != skater_is_custom(k));
+        }
+        Settings kept = default_settings();
+        kept.quick_level = 4;
+        kept.quick_skater = 5;
+        kept.time_of_day = 2;
+        shuffle_quick_start(kept, 12345u);
+        CHECK(kept.quick_level == 4 && kept.quick_skater == 5 && kept.time_of_day == 2 && kept.weather == 0);
+    }
     CHECK(reloaded.hide_hud && !default_settings().hide_hud);
     CHECK(reloaded.directinput_pads && !default_settings().directinput_pads);
     {
@@ -329,6 +443,30 @@ void test_settings() {
         const Settings back = read_settings(IniFile::parse(file.text()));
         CHECK(!back.check_updates && back.skipped_update == "v0.8");
         CHECK(read_settings(IniFile::parse("[Launcher]\nCheckForUpdates=1\n")).check_updates && !read_settings(IniFile::parse("[Launcher]\nCheckForUpdates=0\n")).check_updates);
+    }
+    // the Stats page's units: metric for a new file or one without the key, imperial remembered
+    {
+        CHECK(!default_settings().stats_imperial && !read_settings(IniFile::parse("[Launcher]\n")).stats_imperial);
+        Settings chosen = default_settings();
+        chosen.stats_imperial = true;
+        IniFile file;
+        write_settings(file, chosen);
+        CHECK(file.get_string("Launcher", "StatsUnits", "") == "imperial" && read_settings(IniFile::parse(file.text())).stats_imperial);
+        CHECK(!read_settings(IniFile::parse("[Launcher]\nStatsUnits=metric\n")).stats_imperial && !read_settings(IniFile::parse("[Launcher]\nStatsUnits=junk\n")).stats_imperial);
+    }
+    // Console mode: off for a new file; the last mode and the System tab's "Start in console mode" both remembered
+    {
+        CHECK(!default_settings().console_mode && !default_settings().start_in_console);
+        CHECK(!read_settings(IniFile::parse("[Launcher]\n")).console_mode && !read_settings(IniFile::parse("[Launcher]\n")).start_in_console);
+        Settings chosen = default_settings();
+        chosen.console_mode = true;
+        chosen.start_in_console = true;
+        IniFile file;
+        write_settings(file, chosen);
+        const Settings back = read_settings(IniFile::parse(file.text()));
+        CHECK(back.console_mode && back.start_in_console);
+        CHECK(file.get_bool("Launcher", "ConsoleMode", false) && file.get_bool("Launcher", "StartInConsole", false));
+        CHECK(!read_settings(IniFile::parse("[Launcher]\nConsoleMode=0\nStartInConsole=0\n")).console_mode);
     }
     // score initials: three of A to Z or a space, upper-cased; anything else is empty and the variable stays set-but-empty so nothing leaks between runs
     {
@@ -378,6 +516,8 @@ void test_settings() {
         };
         CHECK(hotkey_env(enhanced, "OT_HOTKEY_SCREENSHOT") == "66,0,0,0" && hotkey_env(enhanced, "OT_HOTKEY_RETRY") == "63,0,0,0");
         CHECK(hotkey_env(enhanced, "OT_HOTKEY_QUIT") == "0,0,384,1000" && hotkey_env(enhanced, "OT_HOTKEY_FULLSCREEN") == "28,2,0,0");
+        CHECK(hotkey_env(enhanced, "OT_HOTKEY_HOUR_BACK") == "26,0,0,0" && hotkey_env(enhanced, "OT_HOTKEY_HOUR_FORWARD") == "27,0,0,0");   // [ and ]
+        CHECK(hotkey_env(enhanced, "OT_HOTKEY_WEATHER") == "53,0,0,0");   // slash
         CHECK(hotkey_env(enhanced, "OT_PAUSE_ON_FOCUS_LOSS") == "1");   // on for a new file
         CHECK(hotkey_pad_name(384) == "L3 + R3" && hotkey_pad_name(80) == "Back + Start" && hotkey_pad_name(0) == "None" && hotkey_pad_name((1u << 15) | (1u << 16)) == "LT + RT");
         Settings keys = enhanced;
@@ -437,7 +577,7 @@ void test_settings() {
 
     // supersampling and smooth cut-outs: off and on by default; env per option; PSX and PC sizes pass 1; keys round-trip and bad values fall back
     {
-        CHECK(enhanced.supersample == 400 && enhanced.smooth_cutouts);
+        CHECK(enhanced.supersample == 200 && enhanced.smooth_cutouts);
         const auto env_of = [](const Settings& s, const char* name) {
             for (const auto& [key, text] : launch_environment(s, "")) {
                 if (key == name) {
@@ -489,7 +629,7 @@ void test_settings() {
         apply_preset(preset, 2);
         CHECK(preset.supersample == 100 && !preset.smooth_cutouts);
         apply_preset(preset, 0);
-        CHECK(preset.supersample == 400 && preset.smooth_cutouts);
+        CHECK(preset.supersample == 200 && preset.smooth_cutouts);
     }
 
     // sharp menus and HUD: on by default, only with smooth textures; key round-trips; a file without it gets the default; presets
@@ -565,7 +705,7 @@ void test_settings() {
         apply_preset(preset, 2);
         CHECK(preset.anisotropy == 0 && preset.texture_filter == 0 && preset.use_psx_textures && preset.fog_distance == 100);
         apply_preset(preset, 0);
-        CHECK(preset.anisotropy == 16 && preset.texture_filter == 1 && preset.msaa == 8 && preset.supersample == 400 && preset.internal_resolution == 2);
+        CHECK(preset.anisotropy == 16 && preset.texture_filter == 1 && preset.msaa == 4 && preset.supersample == 200 && preset.internal_resolution == 2);
         CHECK(!preset.use_psx_textures && preset.psx_colour && preset.fog_distance == kFogOffDistance);   // Enhanced is everything at its most, with the PC's sharper textures
         // the preset the values match, or none; a setting no preset holds (the window, sound, unlocks) does not change the match
         for (int k = 0; k < kPresetCount; ++k) {
@@ -586,10 +726,9 @@ void test_settings() {
         }
         preset.msaa = 2;
         CHECK(preset_of(preset) == -1);
-        preset.msaa = 8;
+        preset.msaa = 4;
         preset.fog_distance = 900;   // shown as Off: still Enhanced
         CHECK(preset_of(preset) == 0);
-        game.max_stats = true;
         CHECK(launch_environment(game, "")[0].first == "OT_WINDOW_MODE");
         for (const auto& [key, text] : launch_environment(game, "")) {
             if (key == "OT_MAX_STATS") {
@@ -692,6 +831,12 @@ void test_bindings() {
     Bindings bad = defaults;
     bad.keys[1][0] = 80;
     CHECK(!find_conflicts(bad, t).empty());
+    CHECK(key_label("PAD2") == "Numpad 2" && key_label("PAD+") == "Numpad +" && key_label("SPACE") == "SPACE" && key_label("PAD") == "PAD");
+    // the conflict messages say it the way the keyboard page does (the game's retail name for code 80 is PAD2)
+    RetailTables named = t;
+    named.key_names[80] = "PAD2";
+    const auto named_conflicts = find_conflicts(bad, named);
+    CHECK(!named_conflicts.empty() && named_conflicts[0].message.find("Numpad 2 is bound to both") == 0 && named_conflicts[0].message.find("PAD2") == std::string::npos);
     bad = defaults;
     bad.keys[4] = {0, 0, 0};
     CHECK(!find_conflicts(bad, t).empty());
@@ -1033,6 +1178,241 @@ void test_music(const fs::path& scratch) {
     CHECK(value(launch_environment(s, ""), "OT_MUSIC_NOW_PLAYING").empty());
 }
 
+// The stats file (src/launcher/stats.hpp, stats plan S2): format, append, the reader's rules, the totals and OT_STATS_FILE
+void test_stats(const fs::path& scratch) {
+    namespace st = opentony::stats;
+    const fs::path dir = scratch / "stats";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto make = [](std::int64_t id, const char* date, const char* mode, int level, int skater, std::int64_t millis, bool cheat = false) {
+        st::Visit v;
+        v.id = id;
+        v.date = date;
+        v.mode = mode;
+        v.level = level;
+        v.level_name = opentony::scores::level_name(level);
+        v.skater = skater;
+        v.skater_name = opentony::scores::skater_name(skater);
+        v.millis = millis;
+        v.cheat = cheat;
+        return v;
+    };
+    // the names are the launcher's, and the file is not one the memory card's scan of *.SAV finds
+    CHECK(st::kLevelCount == static_cast<int>(kLevelNames.size()) + 1 && std::string(st::kFileName).find(".SAV") == std::string::npos);
+
+    // a round trip, with a trick, a record and an unknown counter
+    st::Visit a = make(100, "2026-11-26 21:04:33", "free", 12, 0, 312500);
+    a.counters = {{"tricks", 41}, {"bails", 7}, {"session", 99}, {"future_thing", 5}};
+    a.tricks = {{"kickflip", 12, 3}, {"BS Boardslide", 4, 0}};
+    a.records = {{"top_speed", 2110, "Warehouse"}, {"longest_air", 640, ""}};
+    const std::string text = st::header_text() + st::format_visit(a);
+    CHECK(text.find("# THPSource2 stats v1\nvisit\t100\t2026-11-26 21:04:33\tfree\t12\tWarehouse\t0\tTony Hawk\t0\t312.500\tbails=7\tfuture_thing=5\tsession=99\ttricks=41\n") == 0);
+    {
+        const st::File f = st::parse_text(text);
+        CHECK(f.visits.size() == 1 && f.bad_lines == 0 && f.unknown_lines == 0 && !f.missing);
+        const st::Visit& v = f.visits[0];
+        CHECK(v.id == 100 && v.date == "2026-11-26 21:04:33" && v.mode == "free" && v.level == 12 && v.level_name == "Warehouse" && v.skater == 0 &&
+              v.skater_name == "Tony Hawk" && !v.cheat && v.millis == 312500);
+        CHECK(v.counter("tricks") == 41 && v.counter("bails") == 7 && v.counter("future_thing") == 5 && v.counter("nothing") == 0);
+        CHECK(v.tricks.size() == 2 && v.tricks[0].name == "kickflip" && v.tricks[0].landed == 12 && v.tricks[0].switched == 3 && v.tricks[1].name == "BS Boardslide");
+        CHECK(v.records.size() == 2 && v.records[0].key == "top_speed" && v.records[0].value == 2110 && v.records[0].text == "Warehouse" && v.records[1].text.empty());
+    }
+
+    // append: the header once, a line end added after a hand edit, never a rewrite; a missing and an empty file
+    const fs::path file = dir / "stats.tsv";
+    CHECK(st::load(file).missing && st::load(file).visits.empty());
+    { std::ofstream(file, std::ios::binary); }
+    CHECK(!st::load(file).missing && st::load(file).visits.empty());
+    CHECK(st::append(file, a));
+    st::Visit b = make(101, "2026-11-26 22:10:00", "career", 3, 1, 90000, true);
+    b.counters = {{"tricks", 5}, {"session", 99}};
+    b.tricks = {{"Kickflip", 2, 0}, {"nollie", 1, 1}};
+    b.records = {{"top_speed", 2500, ""}};
+    { std::ofstream(file, std::ios::binary | std::ios::app) << "# a remark"; }   // no line end
+    CHECK(st::append(file, b));
+    {
+        std::ifstream in(file, std::ios::binary);
+        const std::string whole((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(whole.find("# THPSource2 stats v1") == 0 && whole.find("# THPSource2 stats v1", 1) == std::string::npos);
+        CHECK(whole.find("# a remark\nvisit\t101") != std::string::npos && whole.compare(0, text.size(), text) == 0);
+    }
+    st::File f = st::load(file);
+    CHECK(f.visits.size() == 2 && f.bad_lines == 0 && f.visits[1].cheat && f.visits[1].mode == "career");
+
+    // a checkpoint: the last visit line of an id wins, with its own trick and record lines; the visit keeps its place
+    st::Visit a2 = a;
+    a2.millis = 400000;
+    a2.counters["tricks"] = 60;
+    a2.tricks = {{"kickflip", 20, 0}};
+    a2.records = {};
+    CHECK(st::append(file, a2));
+    f = st::load(file);
+    CHECK(f.visits.size() == 2 && f.visits[0].id == 100 && f.visits[0].millis == 400000 && f.visits[0].counter("tricks") == 60 && f.visits[0].counter("bails") == 7);
+    CHECK(f.visits[0].tricks.size() == 1 && f.visits[0].tricks[0].landed == 20 && f.visits[0].records.empty() && f.visits[0].order == 0);
+    CHECK(f.visits[1].tricks.size() == 2 && f.visits[1].records.size() == 1);   // the other visit is untouched
+
+    // bad lines are skipped and counted, in the middle too; unknown kinds, columns and keys are kept out of the way; CRLF and a byte order mark
+    const std::string mixed =
+        "\xEF\xBB\xBF# THPSource2 stats v1\r\n"
+        "visit\t1\t2026-01-01 10:00:00\tsingle\t3\tNew York City\t0\tTony Hawk\t0\t60\ttricks=3\tweird\tbails=x\tmore=1\tnew_column_value\r\n"
+        "visit\tnope\t2026-01-01 10:00:00\tsingle\t3\tx\t0\tx\t0\t60\n"      // bad id
+        "visit\t2\t2026-01-01 10:00:00\tsingle\t99\tx\t0\tx\t0\t60\n"        // bad level
+        "visit\t3\t2026-01-01 10:00:00\tsingle\t3\tx\t0\tx\t0\t-4\n"         // bad seconds
+        "visit\t4\t2026-01-01\n"                                              // too short
+        "\n"
+        "trick\t1\tollie\t5\t0\n"
+        "trick\t1\tgrab\tmany\t0\n"                                          // bad number
+        "trick\t77\tollie\t5\t0\n"                                           // a visit the file does not have
+        "record\t1\tair\t300\n"
+        "record\t1\tair\tabc\n"                                              // bad value
+        "badge\t1\tfirst\t1\n"                                               // a later version's kind
+        "summary\t1\n"
+        "visit\t5\t2026-01-02 11:00:00\tfree\t0\t\t-1\t\t0\t1.5\tsession=7\n";
+    f = st::parse_text(mixed);
+    CHECK(f.visits.size() == 2 && f.bad_lines == 7 && f.unknown_lines == 2);
+    CHECK(f.visits[0].id == 1 && f.visits[0].counter("tricks") == 3 && f.visits[0].counter("more") == 1 && f.visits[0].counters.size() == 2 && f.visits[0].millis == 60000);
+    CHECK(f.visits[0].tricks.size() == 1 && f.visits[0].records.size() == 1 && f.visits[0].records[0].value == 300);
+    CHECK(f.visits[1].level_name == "Hangar" && f.visits[1].skater_name == "Unknown skater" && f.visits[1].millis == 1500);   // empty names come from the lists
+    CHECK(st::parse_text("").visits.empty() && st::parse_text("garbage without tabs\n").bad_lines == 0 && st::parse_text("garbage without tabs\n").unknown_lines == 1);
+    // seconds: whole and decimals; a value this writer never makes is refused
+    CHECK(st::format_visit_line(make(1, "d", "free", 0, 0, 5)).find("\t0.005") != std::string::npos && st::format_visit_line(make(1, "d", "free", 0, 0, 3600000)).find("\t3600.000") != std::string::npos);
+    CHECK(!st::parse_text("visit\t1\td\tfree\t0\tx\t0\tx\t0\t1.2345\n").visits.size() && !st::parse_text("visit\t1\td\tfree\t0\tx\t0\tx\t0\t.5\n").visits.size());
+    // a tab or a line end in a name never breaks the line
+    {
+        st::Visit odd = make(9, "d", "free", 0, 0, 1000);
+        odd.level_name = "a\tb\nc";
+        odd.counters = {{"k=ey", 1}};
+        odd.tricks = {{"two\twords", 1, 0}};
+        const st::File g = st::parse_text(st::format_visit(odd));
+        CHECK(g.visits.size() == 1 && g.bad_lines == 0 && g.visits[0].level_name == "a b c" && g.visits[0].counter("k_ey") == 1 && g.visits[0].tricks[0].name == "two words");
+    }
+
+    // the totals
+    st::Visit c = make(102, "2026-11-27 09:00:00", "single", 12, 0, 120000);
+    c.counters = {{"tricks", 10}, {"bails", 1}, {"session", 150}};
+    c.tricks = {{"KICKFLIP", 3, 1}, {"ollie", 9, 0}};
+    c.records = {{"top_speed", 2300, ""}, {"longest_air", 640, "later"}};
+    st::Visit d = make(103, "2026-11-27 09:30:00", "free", 12, 0, 30000);   // no session counter
+    d.records = {{"longest_air", 900, ""}};
+    std::vector<st::Visit> all = {a2, b, c, d};
+    const st::Totals life = st::lifetime(all);
+    CHECK(life.visits == 4 && life.millis == 400000 + 90000 + 120000 + 30000 && life.marked_visits == 1);
+    CHECK(life.counter("tricks") == 60 + 5 + 10 && life.counter("bails") == 7 + 1 && life.counter("session") == 0 && life.counter("future_thing") == 5);
+    const auto levels = st::by_level(all);
+    CHECK(levels.size() == 2 && levels.at(12).visits == 3 && levels.at(3).visits == 1 && levels.at(12).counter("tricks") == 70);
+    const auto skaters = st::by_skater(all);
+    CHECK(skaters.size() == 2 && skaters.at(0).visits == 3 && skaters.at(1).millis == 90000);
+    const auto modes = st::by_mode(all);
+    CHECK(modes.size() == 3 && modes.at("free").visits == 2 && modes.at("career").visits == 1 && modes.at("single").millis == 120000);
+    // the tricks: counted across visits without regard to case, the most landed first, the first spelling shown
+    const auto tricks = st::trick_counts(all);
+    CHECK(tricks.size() == 3 && tricks[0].name == "kickflip" && tricks[0].landed == 20 + 2 + 3 && tricks[0].switched == 1 && tricks[1].name == "ollie" && tricks[1].landed == 9 &&
+          tricks[2].name == "nollie");
+    // the records: the best value, the earlier visit on a tie, and a marked visit (b, 2500) sets none
+    const auto best = st::best_records(all);
+    CHECK(best.size() == 2 && best.at("top_speed").value == 2300 && best.at("top_speed").visit_id == 102 && best.at("longest_air").value == 900 &&
+          best.at("longest_air").visit_id == 103 && best.at("longest_air").level_name == "Warehouse");
+    {
+        st::Visit e = make(104, "2026-11-28 09:00:00", "free", 3, 1, 1000);
+        e.records = {{"longest_air", 900, "tie"}};
+        all.push_back(e);
+        CHECK(st::best_records(all).at("longest_air").visit_id == 103 && st::best_records(all).at("longest_air").text.empty());
+        all.pop_back();
+    }
+    // the days and the sessions
+    const auto days = st::visits_per_day(all);
+    CHECK(days.size() == 2 && days[0] == std::make_pair(std::string("2026-11-26"), 2) && days[1] == std::make_pair(std::string("2026-11-27"), 2));
+    const auto sessions = st::sessions(all);
+    CHECK(sessions.size() == 3 && sessions[0].key == 99 && sessions[0].visits == std::vector<std::size_t>({0, 1}) && sessions[1].key == 150 && sessions[1].visits.size() == 1 &&
+          sessions[2].key == 0 && sessions[2].visits == std::vector<std::size_t>({3}));
+    CHECK(st::lifetime({}).visits == 0 && st::best_records({}).empty() && st::sessions({}).empty() && st::visits_per_day({}).empty() && st::trick_counts({}).empty());
+
+    // the Stats page: durations, distances, the lifetime rows and the newest session
+    CHECK(st::duration_text(0) == "0 s" && st::duration_text(45999) == "45 s" && st::duration_text(60000) == "1 min" && st::duration_text(3599000) == "59 min" &&
+          st::duration_text(3600000) == "1 h 0 min" && st::duration_text(45240000) == "12 h 34 min" && st::duration_text(-5) == "0 s");
+    CHECK(st::distance_text(0) == "0 m" && st::distance_text(291 * 1234) == "1,234 m" && st::distance_text(291 * 12345) == "12.3 km");
+    CHECK(st::distance_text(5) == "0 m" && st::distance_text(700) == "2.4 m" && st::distance_text(291 * 99) == "99.0 m" && st::distance_text(291 * 100) == "100 m");
+    CHECK(st::speed_text(2110) == "26 km/h" && st::speed_text(0) == "0 km/h" && st::moment_text(3449) == "3.4 s" && st::moment_text(3450) == "3.5 s" && st::moment_text(61000) == "1 min");
+    CHECK(st::counter_text("air_ms", 90000) == "1 min" && st::counter_text("longest_grind_ms", 3400) == "3.4 s" && st::counter_text("longest_clean_ms", 125000) == "2 min" &&
+          st::counter_text("highest_air", 695) == "2.3 m" && st::counter_text("longest_grind_dist", 4571) == "15.7 m" && st::counter_text("top_speed", 2110) == "26 km/h" &&
+          st::counter_text("dist", 291 * 1234) == "1,234 m" && st::key_label("longest_grind_ms") == "Longest grind" && st::key_label("grind_ms") == "Time grinding");
+    CHECK(st::key_label("tricks") == "Tricks landed" && st::key_label("future_thing") == "future_thing" && st::counter_text("air_s", 90) == "1 min" && st::counter_text("tricks", 12345) == "12,345");
+    // imperial: 291 units a metre, 0.3048 m a foot, 5,280 ft a mile
+    {
+        const auto imp = st::Units::imperial;
+        CHECK(st::distance_text(0, imp) == "0 ft" && st::distance_text(2, imp) == "0 ft" && st::distance_text(695, imp) == "7.8 ft" && st::distance_text(8800, imp) == "99.2 ft");
+        CHECK(st::distance_text(8869, imp) == "99.9 ft" && st::distance_text(8870, imp) == "100 ft" && st::distance_text(291 * 1000, imp) == "3,280 ft" && st::distance_text(291 * 1609, imp) == "5,278 ft" &&
+              st::distance_text(291 * 1610, imp) == "1.0 mi" && st::distance_text(291 * 16093, imp) == "9.9 mi" && st::distance_text(291 * 1609344, imp) == "1,000.0 mi");
+        CHECK(st::speed_text(2110, imp) == "16 mph" && st::speed_text(0, imp) == "0 mph" && st::counter_text("top_speed", 2110, imp) == "16 mph" &&
+              st::counter_text("highest_air", 695, imp) == "7.8 ft" && st::counter_text("tricks", 5, imp) == "5" && st::counter_text("air_ms", 90000, imp) == "1 min");
+        CHECK(st::distance_text(291 * 1234, st::Units::metric) == "1,234 m" && st::speed_text(2110, st::Units::metric) == "26 km/h");
+    }
+    // S5's keys: labels and words
+    CHECK(st::key_label("best_combo") == "Biggest combo" && st::key_label("longest_line") == "Longest trick line" && st::key_label("gaps") == "Gaps landed" &&
+          st::counter_text("cash", 12500) == "$12,500" && st::counter_text("longest_line", 7) == "7 tricks" && st::counter_text("longest_line", 1) == "1 trick" &&
+          st::counter_text("best_combo", 12345) == "12,345 points" && st::counter_text("perfect", 3) == "3");
+    // gaps: a list per level, not a record; the share of lines bailed counts only visits that count lines
+    {
+        st::Visit g1 = make(201, "2026-11-30 10:00:00", "free", 0, 0, 60000);
+        g1.counters = {{"lines_landed", 6}, {"bails", 2}, {"gaps", 3}};
+        g1.records = {{"gap", 2, "Over the Pipe"}, {"gap", 1, "Kicker Gap"}, {"top_speed", 2000, ""}};
+        st::Visit g2 = make(202, "2026-11-30 10:05:00", "single", 0, 0, 60000);
+        g2.counters = {{"lines_landed", 2}, {"bails", 0}, {"gaps", 1}};
+        g2.records = {{"gap", 1, "OVER THE PIPE"}};
+        st::Visit g3 = make(203, "2026-11-30 10:10:00", "free", 12, 0, 60000);
+        g3.counters = {{"bails", 50}};   // before S5: no lines counted, left out of the share
+        g3.records = {{"gap", 4, "Over the Pipe"}};
+        const std::vector<st::Visit> gv = {g1, g2, g3};
+        const auto gaps = st::gaps_found(gv);
+        CHECK(gaps.size() == 3 && gaps[0].level == 0 && gaps[0].name == "Kicker Gap" && gaps[0].times == 1 && gaps[1].name == "Over the Pipe" && gaps[1].times == 3 &&
+              gaps[2].level == 12 && gaps[2].times == 4);
+        const auto best_g = st::best_records(gv);
+        CHECK(best_g.size() == 1 && best_g.count("gap") == 0);
+        const std::vector<st::Row> rows = st::lifetime_rows(gv);
+        const auto row = [&rows](const char* label) {
+            for (const st::Row& r : rows) {
+                if (r.label == label) {
+                    return r.value;
+                }
+            }
+            return std::string("<absent>");
+        };
+        CHECK(row("Trick lines landed") == "8" && row("Trick lines that ended in a bail") == "20 %" && row("Gaps landed") == "4" && row("Different gaps found") == "3");
+        CHECK(st::gaps_found({}).empty() && row("Bails") == "52");
+    }
+    {
+        const std::vector<st::Row> rows = st::lifetime_rows(all);
+        CHECK(rows.size() == 7 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&
+              rows[3].label == "Days played" && rows[3].value == "2" && rows[4].label == "Tricks landed" && rows[4].value == "75" && rows[5].label == "Bails" && rows[6].label == "future_thing");
+        const std::vector<st::Row> none = st::lifetime_rows({});
+        CHECK(none.size() == 4 && none[0].value == "0 s" && none[1].value == "0");
+        const st::SessionSummary last = st::last_session(all);   // d alone: no session counter, a session of its own
+        CHECK(last.any && last.visits == 1 && last.millis == 30000 && last.levels == std::vector<std::string>({"Warehouse"}) && last.counters.empty() &&
+              last.new_records.size() == 1 && last.new_records[0].first == "longest_air" && last.new_records[0].second.value == 900);
+        const st::SessionSummary mid = st::last_session({a2, b, c});   // c is the newest session and holds both records (a marked visit sets none)
+        CHECK(mid.visits == 1 && mid.counters.at("tricks") == 10 && mid.counters.count("session") == 0 && mid.new_records.size() == 2 && mid.new_records[0].first == "longest_air" && mid.new_records[1].first == "top_speed");
+        const st::SessionSummary first = st::last_session({a2, b});   // two visits of one game start
+        CHECK(first.visits == 2 && first.millis == 400000 + 90000 && first.counters.at("tricks") == 65);
+        CHECK(!st::last_session({}).any);
+    }
+
+    // the variable: always the file (not a setting), no file given leaves it empty
+    const auto value = [](const std::vector<std::pair<std::string, std::string>>& env, const char* name) {
+        for (const auto& [key, text] : env) {
+            if (key == name) {
+                return text;
+            }
+        }
+        return std::string("<absent>");
+    };
+    CHECK(value(launch_environment(default_settings(), "", 0, "", "", "", "", "", "C:\\Games\\THPS2\\Saves\\stats.tsv"), "OT_STATS_FILE") == "C:\\Games\\THPS2\\Saves\\stats.tsv");
+    CHECK(value(launch_environment(default_settings(), ""), "OT_STATS_FILE").empty());
+    IniFile ini;
+    write_settings(ini, default_settings());
+    CHECK(ini.get_string("Game", "Stats", "absent") == "absent");   // no key: recording is not a setting
+    CHECK(opentony::layout::Layout{"C:/THPS2"}.stats() == fs::path("C:/THPS2") / "Saves" / "stats.tsv");
+}
+
 // The score file (src/launcher/scores.hpp, high scores plan H3): format, append, read, the board's views and OT_SCORES_FILE
 void test_scores(const fs::path& scratch) {
     namespace sc = opentony::scores;
@@ -1083,7 +1463,7 @@ void test_scores(const fs::path& scratch) {
         std::ifstream in(file, std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         CHECK(text.rfind(sc::header_text(), 0) == 0);
-        CHECK(text.find("# THPSource2 scores v1\ndate\tmode\tlevel\tlevel_name\tskater\tskater_name\tinitials\tscore\ttime_ms\tjudged\tmedal\n") == 0);
+        CHECK(text.find("# THPSource2 scores v1\ndate\tmode\tlevel\tlevel_name\tskater\tskater_name\tinitials\tscore\ttime_ms\tjudged\tmedal\ttricks\n") == 0);
         CHECK(std::count(text.begin(), text.end(), '\n') == 4);
     }
     // a bad line in the middle (the player's edit, with no line end) is skipped and counted, the next append starts a line of its own
@@ -1203,6 +1583,51 @@ void test_scores(const fs::path& scratch) {
         CHECK(scored.size() == 2 && scored[0].score == 48210);
         CHECK(sc::best(both.records, 3, sc::Board::Scores, 10).empty());
         CHECK(sc::recent(both.records, std::nullopt, 20).size() == 2 && sc::recent(both.records, sc::Board::SpeedRuns, 20).size() == 2);
+    }
+
+    // the combos: a visit's biggest (any mode), by points, the trick count shown; an old file's column line given the tricks column once
+    {
+        sc::Record combo = sc::make_record(sc::Mode::Combo, 12, 0, "AFC", 24560, 0);
+        combo.date = "2026-12-01 20:11:05";
+        combo.tricks = 7;
+        CHECK(sc::format_line(combo) == "2026-12-01 20:11:05\tcombo\t12\tWarehouse\t0\tTony Hawk\tAFC\t24560\t\t\t\t7");
+        const auto combo_back = sc::parse_line(sc::format_line(combo));
+        CHECK(combo_back && combo_back->mode == sc::Mode::Combo && combo_back->score == 24560 && combo_back->tricks == 7 && combo_back->time_ms == -1);
+        const auto no_count = sc::parse_line("2026-12-01 20:11:05\tcombo\t12\tWarehouse\t0\tTony Hawk\tAFC\t900");   // shown as "-", still a combo
+        CHECK(no_count && no_count->mode == sc::Mode::Combo && no_count->tricks == -1);
+        CHECK(sc::board_of(combo) == sc::Board::Combos && !sc::on_score_board(combo));
+
+        const fs::path old = scratch / "old_combo.tsv";
+        { std::ofstream(old, std::ios::binary) << "# THPSource2 scores v1\ndate\tmode\tlevel\tlevel_name\tskater\tskater_name\tinitials\tscore\ttime_ms\tjudged\tmedal\n"
+                                                  "2026-11-15 21:04:33\tsingle\t12\tWarehouse\t0\tTony Hawk\tAFC\t48210\n"; }
+        CHECK(sc::append(old, combo));
+        combo.score = 31000;
+        combo.tricks = 9;
+        CHECK(sc::append(old, combo));
+        combo.level = 0;
+        combo.level_name = "Hangar";
+        combo.score = 5000;
+        combo.tricks = 3;
+        CHECK(sc::append(old, combo));
+        std::ifstream in(old, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::size_t lines = 0;
+        for (std::size_t at = text.find("date\tmode"); at != std::string::npos; at = text.find("date\tmode", at + 1)) {
+            ++lines;
+        }
+        CHECK(lines == 2);   // the old column line, and the new one once
+        const sc::File file = sc::load(old);
+        CHECK(file.bad_lines == 0 && file.records.size() == 4);
+        const auto biggest = sc::best(file.records, 12, sc::Board::Combos, 10);
+        CHECK(biggest.size() == 2 && biggest[0].score == 31000 && biggest[0].tricks == 9 && biggest[1].score == 24560 && biggest[1].tricks == 7);
+        CHECK(sc::best(file.records, 12, sc::Board::Scores, 10).size() == 1);   // a combo is not a run's score
+        const auto per_level = sc::best_per_level(file.records, sc::Board::Combos);
+        CHECK(per_level.size() == 2 && per_level[0].level == 0 && per_level[1].score == 31000);
+        // the new bests of the session from the second combo on: Warehouse's 31,000 and Hangar's first
+        const auto fresh = sc::new_bests(file.records, 2);
+        CHECK(fresh.size() == 2 && fresh[0].mode == sc::Mode::Combo && fresh[0].level == 0 && fresh[1].score == 31000);
+        const sc::Placing second = sc::placing(file.records, file.records[1]);
+        CHECK(second.rank == 2 && second.of == 2);
     }
 
     // the launcher passes the file's place on, and an empty one records nothing
@@ -1548,6 +1973,47 @@ void test_update_check() {
     CHECK(!up::tag_from_redirect(repo + "/releases/tag/v0.8", ""));
 }
 
+
+// The release the update installs: the GitHub API's answer, the notes made plain, the checksum file, the addresses and the script
+void test_update_release() {
+    namespace up = thpsource2::update;
+    const std::string repo = "https://github.com/afcurtis/THPSource2";
+    const std::string json =
+        R"({"url":"https://api.github.com/repos/afcurtis/THPSource2/releases/1","tag_name":"v0.8","draft":false,"author":{"login":"afcurtis","body":"not this"},)"
+        R"("body":"## What's new\r\n\r\n* **Faster** menus — see [the README](https://example.com/x#y)\r\n* `OT_X` is gone 😀\r\n\r\n\r\n\r\nThanks é","assets":[)"
+        R"({"name":"thpsource2-win64.zip.sha256","size":87},{"name":"thpsource2-win64.zip","size":8156075,"browser_download_url":"https://evil.example/x.zip"}]})";
+    const std::optional<up::Release> release = up::parse_release(json, "v0.8");
+    CHECK(release && release->tag == "v0.8" && release->zip_size == 8156075);
+    CHECK(release && release->notes == "What's new\n\n- Faster menus - see the README\n- OT_X is gone\n\nThanks \xc3\xa9");
+    CHECK(!up::parse_release(json, "v0.9") && !up::parse_release("", "v0.8") && !up::parse_release("[]", "v0.8") && !up::parse_release(R"({"tag_name":"v0.8"} x)", "v0.8") &&
+          !up::parse_release(R"({"tag_name":"v0.8","body":"unterminated)", "v0.8") && !up::parse_release(R"({"tag_name":"v0.8","body":"\q"})", "v0.8"));
+    const std::optional<up::Release> bare = up::parse_release(R"({"tag_name":"v0.8"})", "v0.8");   // no notes, no assets: still the release
+    CHECK(bare && bare->notes.empty() && bare->zip_size == 0);
+    CHECK(!up::parse_release(std::string(300, '[') + std::string(300, ']'), "v0.8"));   // nested too deep to be a release
+    CHECK(up::plain_notes("# One\n## Two\ntext\r\n> quoted\n![shot](a.png) and [a](b) [c](d)\n+ plus\n  * indented").find("](") == std::string::npos);
+    CHECK(up::plain_notes("a\n\n\n\n\nb") == "a\n\nb" && up::plain_notes("\n\n") .empty() && up::plain_notes("**bold** __x__ ~~y~~") == "bold x y");
+    CHECK(up::plain_notes(std::string(500, 'x') + "\n" + std::string(500, 'y'), 600) == std::string(500, 'x') + "\n...");
+    const std::string hash = "73c05042bb96cff977a5e53fd953bcfb91d453de906293ae87add109f7ef82da";
+    CHECK(up::checksum_from_file(hash + "  thpsource2-win64.zip\n", up::kPackageName) == std::optional<std::string>(hash));
+    CHECK(up::checksum_from_file(hash + " *thpsource2-win64.zip\r\n", up::kPackageName) == std::optional<std::string>(hash));
+    CHECK(up::checksum_from_file("73C05042BB96CFF977A5E53FD953BCFB91D453DE906293AE87ADD109F7EF82DA  thpsource2-win64.zip", up::kPackageName) == std::optional<std::string>(hash));
+    CHECK(!up::checksum_from_file(hash + "  other.zip\n", up::kPackageName) && !up::checksum_from_file(hash.substr(1) + "  thpsource2-win64.zip", up::kPackageName) &&
+          !up::checksum_from_file("zz" + hash.substr(2) + "  thpsource2-win64.zip", up::kPackageName) && !up::checksum_from_file(hash + "thpsource2-win64.zip", up::kPackageName) &&
+          !up::checksum_from_file("", up::kPackageName));
+    CHECK(up::api_url(repo, "v0.8") == "https://api.github.com/repos/afcurtis/THPSource2/releases/tags/v0.8" && up::api_url("http://elsewhere/x/y", "v0.8").empty());
+    CHECK(up::asset_url(repo + "/", "v0.8", up::kPackageName) == repo + "/releases/download/v0.8/thpsource2-win64.zip");
+    const std::string script = up::apply_script("v0.8");
+    CHECK(script.find("@TAG@") == std::string::npos && script.find("@PACKAGE@") == std::string::npos && script.find("updated to v0.8") != std::string::npos && script.find("thpsource2-win64.zip") != std::string::npos);
+    CHECK(script.find("Build /MIR") != std::string::npos && script.find("Licenses /MIR") != std::string::npos && script.find("failed.txt") != std::string::npos);
+    // the player's folders are named only in the comment that promises to leave them alone, and only Build and Licenses are mirrored
+    CHECK(script.find("Saves", script.find("Saves") + 1) == std::string::npos && script.find("Mods", script.find("Mods") + 1) == std::string::npos);
+    std::size_t mirrors = 0;
+    for (std::size_t at = script.find("/MIR"); at != std::string::npos; at = script.find("/MIR", at + 1)) {
+        ++mirrors;
+    }
+    CHECK(mirrors == 2 && script.find("\r\n") != std::string::npos && script.find("\n") == script.find("\r\n") + 1);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1557,11 +2023,13 @@ int main(int argc, char** argv) {
     test_ini();
     test_settings();
     test_update_check();
+    test_update_release();
     test_sha256();
     test_bindings();
     test_moved_default_key();
     test_music(scratch);
     test_scores(scratch);
+    test_stats(scratch);
     test_disc_image(scratch);
     test_folder_import(scratch);
     test_real_tables();

@@ -1,0 +1,187 @@
+diff --git a/src/runtime/bit_display.cpp b/src/runtime/bit_display.cpp
+index 7198b63..0f8d3f6 100644
+--- a/src/runtime/bit_display.cpp
++++ b/src/runtime/bit_display.cpp
+@@ -1,5 +1,6 @@
+ #include "auto_views.hpp"
+ #include "bit_kit.hpp"
++#include "w1_probe.hpp"
+ 
+ #include <algorithm>
+ #include <bit>
+@@ -81,6 +82,7 @@ void BitKit::scale_colour(Word at, Word alpha) {
+ 
+ // 0x00407310
+ void BitKit::bit_display() {
++    w1::Scope w1s("bits", [this] { return global_word(m_, 0x00560fd0); });
+     const Word view = global_word(m_, kViewIndex) * kViewStride;
+     for (Word k = 0; k < 3; ++k) {
+         set_word_at(m_, mathkit::gte::kTranslation + 4 * k, 0);
+diff --git a/src/runtime/draw_kit.cpp b/src/runtime/draw_kit.cpp
+index 01f43ca..37824ba 100644
+--- a/src/runtime/draw_kit.cpp
++++ b/src/runtime/draw_kit.cpp
+@@ -4,6 +4,7 @@
+ #include "host_options.hpp"
+ #include "math_kit.hpp"
+ #include "render_presentation.hpp"
++#include "w1_probe.hpp"
+ 
+ #include <cstdio>
+ #include <cstring>
+@@ -233,6 +234,26 @@ void DrawKit::start_scene(std::uint32_t fog_colour, std::uint32_t clear_colour)
+     }
+     g_stream.clear();
+     g_records = 0;
++    if (w1::out() != nullptr) {
++        std::fprintf(w1::out(), "G f=%u level=%u paused=%u cam=%08x mode=%u players=%u replay=%d,%u view=%08x active=%u listdrawn=%u obj=%08x\n", w1::frame, global_word(m_, 0x0056a898), global_word(m_, 0x00561c04),
++                     global_word(m_, 0x0056a960), global_word(m_, 0x00533f38), global_word(m_, 0x00533f3c), static_cast<int>(short_at(m_, 0x0056b8d4)), static_cast<unsigned>(byte_at(m_, 0x00561990)),
++                     global_word(m_, 0x005620e0), static_cast<unsigned>(global_byte(m_, kSceneActive)), static_cast<unsigned>(global_byte(m_, kSceneListDrawn)), global_word(m_, 0x0056a95c));
++    }
++    if (w1::out() != nullptr) {
++        const std::uint32_t view = global_word(m_, 0x005620e0), edges = global_word(m_, 0x00563a38);
++        if (view != 0 && edges != 0) {
++        std::fprintf(w1::out(), "E f=%u fog=%08x clear=%08x view=%08x cam=%d,%d,%d R=", w1::frame, fog_colour, clear_colour, view, static_cast<int>(word_at(m_, view + 4)),
++                     static_cast<int>(word_at(m_, view + 8)), static_cast<int>(word_at(m_, view + 0xc)));
++        for (std::uint32_t k = 0; k < 9; ++k) std::fprintf(w1::out(), "%d%s", static_cast<int>(short_at(m_, view + 0x74 + 2 * k)), k < 8 ? "," : "");
++        std::fprintf(w1::out(), " edges=");
++        for (std::uint32_t k = 0; k < 10; ++k) std::fprintf(w1::out(), "%d%s", static_cast<int>(short_at(m_, edges + 2 * k)), k < 9 ? "," : "");
++        std::fprintf(w1::out(), " aspect=%08x,%08x scr=%d,%d sky=%08x fogword=%08x fogthr=%08x yon=%08x level=%u cursor=%08x\n", global_word(m_, 0x00563a6c), global_word(m_, 0x00563a70),
++                     static_cast<int>(global_word(m_, kScreenWidth)), static_cast<int>(global_word(m_, kScreenHeight)), global_word(m_, 0x0056114c), global_word(m_, 0x00563a60),
++                     global_word(m_, kFogThreshold), global_word(m_, kFogYonScale), global_word(m_, 0x0056a898), global_word(m_, 0x00560fd0));
++        } else {
++            std::fprintf(w1::out(), "E f=%u fog=%08x clear=%08x noview\n", w1::frame, fog_colour, clear_colour);
++        }
++    }
+     set_global_byte(m_, kStagesSet, 1);
+     // the caches that differ from 0 are set to 0 with their device states (the depth cache stays -1: the first D3D_SetTextureBlendMode always sends its states)
+     for (const std::uint32_t cache : {kColorBlendCache, kCacheC, kCacheA, kCacheF, kCacheG, kAlphaStageCache}) {
+@@ -253,6 +274,8 @@ void DrawKit::present_frame() {
+     hud_group_ = -1;
+     forget_view_polygons();   // the next frame's polygons are bucketed anew (their arena slots are reused)
+     const std::uint32_t frame = g_counters.presents++;
++    if (w1::out() != nullptr) { std::fprintf(w1::out(), "P f=%u\n", frame); std::fflush(w1::out()); }
++    w1::frame = frame + 1;
+     if (g_output.on_present != nullptr) {
+         g_output.on_present(frame, g_output.user);
+     }
+@@ -328,6 +351,23 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
+     std::memcpy(head + sizeof state, &topology, 4);
+     std::memcpy(head + sizeof state + 4, &count, 4);
+     record(kDraw, head, sizeof head, fan_, count * sizeof(OtHalVertex));
++    if (w1::dout() != nullptr) {
++        float zmin = 1e30f, zmax = -1e30f, rmin = 1e30f, rmax = -1e30f, xmin = 1e30f, xmax = -1e30f, ymin = 1e30f, ymax = -1e30f;
++        for (std::uint32_t k = 0; k < count; ++k) {
++            zmin = std::min(zmin, fan_[k].z); zmax = std::max(zmax, fan_[k].z);
++            rmin = std::min(rmin, fan_[k].rhw); rmax = std::max(rmax, fan_[k].rhw);
++            xmin = std::min(xmin, fan_[k].x); xmax = std::max(xmax, fan_[k].x);
++            ymin = std::min(ymin, fan_[k].y); ymax = std::max(ymax, fan_[k].y);
++        }
++        std::uint32_t texflags = 0xff, texw = 0, texh = 0;
++        if ((w1::command & 0xfc) == 0xb0 && w1::texrec != 0) {
++            const std::uint32_t d = word_at(m_, w1::texrec + 0x14);
++            texflags = d != 0 ? byte_at(m_, d + 0x10) : 0xfe;
++        }
++        std::fprintf(w1::dout(), "D f=%u %08x cmd=%02x fl=%08x tr=%08x tf=%02x n=%u st=%08x bl=%u%u%u z=%.4f..%.4f rhw=%.5f..%.5f x=%.0f..%.0f y=%.0f..%.0f c0=%08x flat=%d\n",
++                     w1::frame, w1::packet, w1::command, w1::flags, w1::texrec, texflags, count, state.flags, state.src_factor, state.dst_factor, state.blend_op,
++                     zmin, zmax, rmin, rmax, xmin, xmax, ymin, ymax, fan_[0].color, flat_next_ ? 1 : 0);
++    }
+     if (!flat_next_) {
+         scene_projected_ = true;
+     }
+@@ -485,6 +525,7 @@ void DrawKit::walk(std::uint32_t list) {
+         }
+         ++g_counters.packets;
+         const std::uint32_t command = byte_at(m_, packet + 7);
++        w1::packet = packet; w1::command = command; w1::flags = word_at(m_, packet + 8); w1::texrec = word_at(m_, packet + 0x10);
+         if ((command & 0x80) == 0) {
+             // a PSX packet: the walk sets the state, then the handler draws it
+             const std::uint32_t kind = command & 0xfcu;
+@@ -955,6 +996,7 @@ void DrawKit::viewport(std::uint32_t packet) {
+     if (w + x <= screen_width && h + y <= screen_height) {
+         const std::int32_t rect[4] = {x, y, w, h};
+         record(kViewport, rect, sizeof rect);
++        if (w1::out() != nullptr) { std::fprintf(w1::out(), "V f=%u %08x x=%d y=%d w=%d h=%d\n", w1::frame, packet, x, y, w, h); }
+         if (g_output.video != nullptr) {
+             OtHalRect area = {x, y, w, h};
+             fit_viewport(area);
+diff --git a/src/runtime/render_model.cpp b/src/runtime/render_model.cpp
+index a9bdb52..041987d 100644
+--- a/src/runtime/render_model.cpp
++++ b/src/runtime/render_model.cpp
+@@ -1,3 +1,5 @@
++#include "w1_probe.hpp"
++#include <cstdio>
+ #include "auto_views.hpp"
+ #include "host_options.hpp"
+ #include "render_kit.hpp"
+@@ -443,6 +445,9 @@ Word RenderKit::model_allocate_polygon() {
+     const Word cursor = global_word(m_, kArenaCursor);
+     if (cursor < global_word(m_, kArenaEnd)) {
+         set_global_word(m_, kArenaCursor, cursor + kSlotSize);
++        if (w1::dout() != nullptr) {
++            std::fprintf(w1::dout(), "A %08x %s mf=%08x sel=%08x\n", cursor, w1::top(), global_word(m_, kModelFlags), global_word(m_, kSelector));
++        }
+         return cursor;
+     }
+     HostOptions& host = host_options();
+diff --git a/src/runtime/render_scene.cpp b/src/runtime/render_scene.cpp
+index 8a4554d..9920505 100644
+--- a/src/runtime/render_scene.cpp
++++ b/src/runtime/render_scene.cpp
+@@ -1,6 +1,7 @@
+ #include "auto_views.hpp"
+ #include "render_kit.hpp"
+ #include "host_options.hpp"
++#include "w1_probe.hpp"
+ 
+ // Phase 4.15e: the scene renderer's frame functions (`m3d.cpp` / `m3dzone.cpp` / `main.cpp` tail, 0x0045f3f0, 0x00460a90, 0x004667e0, 0x00466a00): the full-screen rectangle that closes a view, the object
+ // list submission of a view, the zone blockmap loader and the loading banner of a replay. The values the frame keeps in its globals (the viewport edges at 0x00563a38, the buckets at 0x0056433c, the
+@@ -71,6 +72,7 @@ void RenderKit::submit_object_list(Word list) {
+     if (list == 0) {
+         return;
+     }
++    w1::Scope w1s("submit_list", [this] { return global_word(m_, 0x00560fd0); }, list);
+     for (Word k = 0; k < 18; k += 2) {
+         set_half_at(m_, kGteLight + k, half_at(m_, kLightSource + k));
+         set_half_at(m_, kGteColour + k, half_at(m_, kColourSource + k));
+@@ -171,6 +173,7 @@ void RenderKit::render_background(Word list) {
+     constexpr Word kView = 0x005620e0;
+     constexpr Word kRotation = 0x006a3e10;
+     constexpr Word kIr = 0x006a3eb0;
++    w1::Scope w1s("background", [this] { return global_word(m_, 0x00560fd0); }, list);
+     set_global_word(m_, 0x005620a4, 0x10);
+     set_global_word(m_, 0x00563af8, 0);
+     set_global_word(m_, 0x00563afc, 0);
+@@ -247,6 +250,7 @@ void RenderKit::render_background(Word list) {
+ // relative to the view and its matrix times the view's are kept at 0x00563b10 (with the bones' pose entry at 0x00564340 for the model being submitted); every model of the item is submitted with
+ // the geometry state (the first one with 2, and 4 when the item's mask at +0x148 names it or its model asks for it). Two bytes of the saved matrix copy are stack leftovers in retail.
+ void RenderKit::render_super_item(Word object) {
++    w1::Scope w1s("super_item", [this] { return global_word(m_, 0x00560fd0); }, object);
+     constexpr Word kView = 0x005620e0;
+     constexpr Word kRotation = 0x006a3e10;
+     constexpr Word kIr = 0x006a3eb0;
+@@ -343,6 +347,7 @@ void RenderKit::render_super_item(Word object) {
+ // has the lights of the object's matrix (or of the level's table, from level 10 on, except 13) loaded and its geometry packets submitted with the object's matrix times the bone's (a local matrix: nine shorts).
+ // The geometry state follows (RenderModelInSuperFast when the frame's flag at 0x00563ae0 says so); a bone that is not tiled, of an object with a shade or a +0xdc byte, then has its last vector turned by the object's matrix.
+ void RenderKit::render_model(Word object) {
++    w1::Scope w1s("model", [this] { return global_word(m_, 0x00560fd0); }, object);
+     constexpr Word kView = 0x005620e0;
+     constexpr Word kRotation = 0x006a3e10;
+     constexpr Word kIr = 0x006a3eb0;
+@@ -487,6 +492,15 @@ void RenderKit::render_objects(Word list) {
+     if (list == 0) {
+         return;
+     }
++    w1::Scope w1s(list == global_word(m_, 0x0056db28) ? "objects_env" : "objects", [this] { return global_word(m_, 0x00560fd0); }, list);
++    if (w1::out() != nullptr && global_word(m_, 0x005620e0) != 0 && global_word(m_, 0x00563a38) != 0) {
++        const Word view = global_word(m_, 0x005620e0), edges = global_word(m_, 0x00563a38);
++        std::fprintf(w1::out(), "C f=%u %s cam=%d,%d,%d R=", w1::frame, w1::top(), static_cast<int>(word_at(m_, view + 4)), static_cast<int>(word_at(m_, view + 8)), static_cast<int>(word_at(m_, view + 0xc)));
++        for (Word k = 0; k < 9; ++k) std::fprintf(w1::out(), "%d%s", static_cast<int>(short_at(m_, view + 0x74 + 2 * k)), k < 8 ? "," : "");
++        std::fprintf(w1::out(), " edges=");
++        for (Word k = 0; k < 10; ++k) std::fprintf(w1::out(), "%d%s", static_cast<int>(short_at(m_, edges + 2 * k)), k < 9 ? "," : "");
++        std::fprintf(w1::out(), "\n");
++    }
+     for (Word k = 0; k < 18; k += 2) {
+         set_half_at(m_, kGteLight + k, half_at(m_, kLightSource + k));
+         set_half_at(m_, kGteColour + k, half_at(m_, kColourSource + k));

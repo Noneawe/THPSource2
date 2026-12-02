@@ -208,6 +208,21 @@ void scores_shutdown() {
 
 bool scores_cheat_on() { return cheat_on_now(); }
 
+void scores_combo(int level, int skater, std::int64_t points, int tricks) {
+    if (!g_checked) {
+        install();
+    }
+    if (!g_recorder || level < 0 || level >= opentony::scores::kLevelCount || points <= 0) {
+        return;
+    }
+    opentony::scores::Record record =
+        opentony::scores::make_record(opentony::scores::Mode::Combo, level, skater, letters_at(kInitials), points, std::time(nullptr));
+    record.tricks = tricks;
+    g_recorder->combo(record);
+}
+
+bool scores_recording() { return g_recorder != nullptr; }
+
 void scores_session(const SessionResult& result) {
     if (!g_checked) {
         install();

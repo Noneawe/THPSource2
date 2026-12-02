@@ -1,4 +1,5 @@
 #include "auto_views.hpp"
+#include "host_options.hpp"
 #include "net_game.hpp"
 #include "seam_addresses_generated.hpp"
 
@@ -96,6 +97,9 @@ void NetGame::mouse_draw_cursor() {
     const std::uint32_t sprite = global_word(m_, kCursorSprites);
     if (sprite == 0 || global_byte(m_, kCursorHidden) != 0) {
         return;
+    }
+    if (host_options().pointer_hidden) {
+        return;   // a pad drives the menus (the host's choice, never set in a scenario): the draw retail skips with the cursor hidden
     }
     virtual_call(sprite, 3, {global_word(m_, kMouseX), global_word(m_, kMouseY), 0});
 }

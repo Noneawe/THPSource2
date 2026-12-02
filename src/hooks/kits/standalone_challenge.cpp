@@ -1,5 +1,6 @@
 // The quick start's two career sessions (standalone_options.hpp; docs/LAUNCHER.md, "Quick start"). Both are the game's own career mode (1) on the level the launcher
-// chose, kept from the save file like every quick start (host_options.hpp quick_play), with the level select greyed. Nothing here runs in another mode.
+// chose, kept from the save file like every quick start (host_options.hpp quick_play), with the level select greyed. Besides them only the career's own
+// competitions are followed (below), and only read: nothing here writes the game's memory outside the two sessions.
 //
 // Goals Speed Run (OT_QUICK_MODE=speedrun). Each run starts with none of the level's goals and none of its cash: the career record's goal word and the two cash
 // words of the level are cleared just before the run's objects read them (Game_PrepareVideoMasksWrapper, 0x00469900, which trg_parse_nodes calls as it builds the
@@ -11,14 +12,20 @@
 // cash icon too). When they are got the clock stops, the time comes up as a goal message would ("ALL GOALS 4:05.32", "100% 6:12.08"), the line is written to the
 // score file (speedrun or speedrun_cash), and 2.5 seconds later the clock is let run out (the word 0, the count-up byte cleared) so the game ends the run its own way.
 //
-// Competition Session (OT_QUICK_MODE=competition). The level is made a contest for the session (the level table's byte +0x48, which the clock's 60-second heats,
-// the competition's set-up and its screens all test), judged as The Bullring is (host_options.hpp judge_level: its score thresholds and deduction rule), and on a
-// level with no opening shot of its own the shot holds behind the skater (hold_intro). The level's goals and cash are hidden by giving the record all ten goals and
-// every cash icon of the level before each heat's objects are built: the letters, the tape, the pickups and the cash do not appear, and no goal message can come
-// (the score goals are not checked on a contest, the count and gap goals test the goal first). The medal bits of the level are cleared as a competition starts, so
-// the medal it gives is the one read. Each heat's trick score is read when the judges' screen comes up (status 0x13 / 0x14); after the third heat the end screen
-// (status 0x17) has the standings: the player's total is the two best heats (as GoalScreens' standings add them), and the line is written once the medal is given,
-// or when the screen is left without one.
+// Competition Session (OT_QUICK_MODE=competition). The level is made a contest for the session (the level table's byte +0x48, which the clock's 60-second heats, the
+// competition's set-up and its screens all test). The three contests (Marseille, Skate Street, The Bullring) are judged by their own score thresholds, as the career
+// judges them, so a level's board has one set of rules; every other level is judged as The Bullring is (host_options.hpp judge_level: its thresholds and deduction
+// rule). On a level with no opening shot of its own the shot holds behind the skater (hold_intro). The level's goals and cash are hidden by giving the record all ten
+// goals and every cash icon of the level before each heat's objects are built: the letters, the tape, the pickups and the cash do not appear, and no goal message can
+// come (the score goals are not checked on a contest, the count and gap goals test the goal first). The medal bits of the level are cleared as a competition starts,
+// so the prize it shows is the one won now. Each heat's trick score is read when the judges' screen comes up (status 0x13 / 0x14); after the third heat the end
+// screen (status 0x17) has the standings: each rider's total is the two best of their judged heats (as GoalScreens' standings add them), the player's place among the
+// eight gives the medal (first gold, second silver, third bronze, as GoalScreens::comp_results_display gives it), and the line is written once the standings are in
+// order (the game sorts them on that screen), or when the screen is left before.
+//
+// The career's own competitions (PLAY: a career level whose contest byte is set, Marseille, Skate Street and The Bullring) are followed the same way and written
+// to the same board, with the medal of the place: a medal won before (the save's bits) does not change what this one is. Nothing of the game is written for them.
+#include "score_recorder.hpp"
 #include "standalone_options.hpp"
 #include "standalone_scores.hpp"
 
@@ -28,6 +35,7 @@
 #include "guest_arena.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -74,6 +82,9 @@ constexpr std::uint32_t kCompParticipants = 8;
 constexpr std::uint32_t kCompStride = 0x14;
 constexpr std::uint32_t kCompHuman = 0x08;                 // + participant * 0x14: byte, a player's seat
 constexpr std::uint32_t kCompHeatScores = 0x0e;            // + participant * 0x14: three u16, the judges' score of each heat in tenths
+constexpr std::uint32_t kCompOrder = kCompetition + 0xec;  // eight bytes: the participant in each place, once the standings are sorted
+constexpr std::uint32_t kCompHumanMode = 0x00560080;       // byte: the multi-player competition (competition.hpp kHumanMode)
+constexpr std::uint32_t kLevelThresholds = 0x50;           // three dwords: the judges' score thresholds (Competition::judge_score)
 constexpr std::uint32_t kStatusJudgesA = 0x13;             // the heat is over: the judges' screen (FrontScreens::update)
 constexpr std::uint32_t kStatusJudgesB = 0x14;
 constexpr std::uint32_t kStatusCompetitionEnd = 0x17;      // after the third heat: the standings, the medal
@@ -100,6 +111,7 @@ struct Competition {
     std::int64_t best_heat = 0;
     bool written = false;       // this competition's line is written
     bool cheat = false;
+    std::uint32_t seat = 0;     // the player's participant
 };
 
 struct State {
@@ -113,6 +125,12 @@ struct State {
     Competition comp;
     std::uint32_t text = 0;     // the time's message text, in the guest heap
 } g;
+
+// A career competition (not a quick start): the level it is on and its record
+struct CareerContest {
+    int level = -1;
+    Competition comp;
+} g_career;
 
 bool active() { return g.set_up && (g.mode == QuickMode::SpeedRun || g.mode == QuickMode::Competition); }
 
@@ -149,12 +167,6 @@ void show_time(std::int32_t ticks) {
     }
     at[std::min<std::size_t>(text.size(), 31)] = 0;
     call_native_or_seam(kMessAddMessage, {g.text, kMessageStyle, 1, 0, 0});
-}
-
-// The judges' total of three heats: the two best, as the standings add them (goals_displays.cpp top_two)
-int top_two(int a, int b, int c) {
-    const int low = std::min({a, b, c});
-    return a + b + c - low;
 }
 
 void speed_run_poll(std::uint32_t player, std::uint32_t status) {
@@ -230,13 +242,12 @@ void speed_run_poll(std::uint32_t player, std::uint32_t status) {
     }
 }
 
-void competition_write(const char* medal) {
-    Competition& c = g.comp;
+void competition_write(Competition& c, int level, const char* medal) {
     c.ending = false;
     c.written = true;
     const std::uint32_t player = retail<std::uint32_t>(kPlayers);
     SessionResult result;
-    result.level = g.level;
+    result.level = level;
     result.skater = player != 0 ? static_cast<int>(retail<std::uint32_t>(player + kPlayerCharacter)) : static_cast<int>(retail<std::uint32_t>(kSkaterSlot));
     result.score = c.best_heat;
     result.judged = c.judged;
@@ -246,10 +257,25 @@ void competition_write(const char* medal) {
     scores_session(result);
 }
 
-const char* medal_of(std::uint16_t mask) { return (mask & kGold) != 0 ? "gold" : (mask & kSilver) != 0 ? "silver" : (mask & kBronze) != 0 ? "bronze" : nullptr; }
+using scores::medal_of_place;
+using scores::top_two;
 
-void competition_poll(std::uint32_t player, std::uint32_t status) {
-    Competition& c = g.comp;
+// The player's place in the final standings (score_recorder.hpp competition_place): each rider's total the two best of their judged heats, the game's order
+int place_of(std::uint32_t seat, bool settled) {
+    std::array<int, kCompParticipants> totals{};
+    std::array<std::uint8_t, kCompParticipants> order{};
+    for (std::uint32_t e = 0; e < kCompParticipants; ++e) {
+        int judged[3];
+        for (std::uint32_t h = 0; h < 3; ++h) {
+            judged[h] = retail<std::uint16_t>(kCompetition + e * kCompStride + kCompHeatScores + h * 2);
+        }
+        totals[e] = top_two(judged[0], judged[1], judged[2]);
+        order[e] = retail<std::uint8_t>(kCompOrder + e);
+    }
+    return scores::competition_place(totals, order, seat, settled);
+}
+
+void competition_poll(Competition& c, int level, std::uint32_t player, std::uint32_t status) {
     const std::uint32_t heat = retail<std::uint8_t>(kCompHeat);
     if ((status == 0 || status == 1) && scores_cheat_on()) {
         c.cheat = true;
@@ -279,9 +305,10 @@ void competition_poll(std::uint32_t player, std::uint32_t status) {
             say("competition: no player seat in the standings; not recorded");
             return;
         }
+        c.seat = static_cast<std::uint32_t>(seat);
         int judged[3];
         for (std::uint32_t h = 0; h < 3; ++h) {
-            judged[h] = retail<std::uint16_t>(kCompetition + static_cast<std::uint32_t>(seat) * kCompStride + kCompHeatScores + h * 2);
+            judged[h] = retail<std::uint16_t>(kCompetition + c.seat * kCompStride + kCompHeatScores + h * 2);
         }
         c.judged = top_two(judged[0], judged[1], judged[2]);
         // the two heats that count (the lowest judged one left out; of equal ones the later), and the better trick score of them
@@ -300,13 +327,42 @@ void competition_poll(std::uint32_t player, std::uint32_t status) {
         c.ending = true;
     }
     if (c.ending) {
-        const char* medal = medal_of(retail<std::uint16_t>(level_mask(record_of(retail<std::uint32_t>(player + kPlayerCharacter)))));
-        if (medal != nullptr) {
-            competition_write(medal);
+        const int place = place_of(c.seat, true);
+        if (place >= 0) {
+            competition_write(c, level, medal_of_place(place));
         } else if (status != kStatusCompetitionEnd) {
-            competition_write("none");
+            competition_write(c, level, medal_of_place(place_of(c.seat, false)));
         }
     }
+}
+
+// The career's own competition (PLAY): a career level whose contest byte is set, one player. Read only, and only with the score file (every gate runs without
+// it); a new competition (back at its first heat after one was written or got past it, or another level) starts its record again.
+void career_contest_poll(std::uint32_t status) {
+    if (!scores_recording()) {
+        return;
+    }
+    const std::uint32_t player = retail<std::uint32_t>(kPlayers);
+    const int level = static_cast<int>(retail<std::uint32_t>(kCurrentLevel));
+    const bool in = retail<std::uint32_t>(kGameMode) == 1 && player != 0 && level >= 0 && level <= 12 && retail<std::uint8_t>(level_row(level) + kLevelContest) != 0 &&
+                    retail<std::uint8_t>(kCompHumanMode) == 0;
+    Competition& c = g_career.comp;
+    if (!in) {
+        if (c.ending) {
+            competition_write(c, g_career.level, medal_of_place(place_of(c.seat, false)));
+        }
+        g_career = CareerContest{};
+        return;
+    }
+    const std::uint32_t heat = retail<std::uint8_t>(kCompHeat);
+    if (g_career.level != level || (heat == 0 && (c.written || c.heat_score[1] >= 0 || c.heat_score[2] >= 0))) {
+        if (g_career.level != level) {
+            say("competition: the career's contest on level " + std::to_string(level) + " is followed for the score file");
+        }
+        g_career = CareerContest{};
+        g_career.level = level;
+    }
+    competition_poll(c, level, player, status);
 }
 
 }  // namespace
@@ -341,14 +397,19 @@ void challenge_prepare_level() {
     const std::uint32_t row = level_row(g.level);
     const bool contest = retail<std::uint8_t>(row + kLevelContest) != 0;
     retail<std::uint8_t>(row + kLevelContest) = 1;
-    host.judge_level = kBullring;
+    // a contest with its own thresholds is judged by them (Skate Park's contest byte is set but its thresholds are 0: it is judged as The Bullring)
+    bool own = contest;
+    for (std::uint32_t k = 0; k < 3; ++k) {
+        own = own && retail<std::uint32_t>(row + kLevelThresholds + 4 * k) != 0;
+    }
+    host.judge_level = own ? -1 : kBullring;
     bool shot = false;
     for (std::uint32_t k = 0; k < 3; ++k) {
         shot = shot || retail<std::int32_t>(row + kLevelIntroPoint + 4 * k) != 0 || retail<std::int16_t>(row + kLevelIntroTurns + 2 * k) != 0;
     }
     host.hold_intro = !shot;
-    say("competition session on level " + std::to_string(g.level) + (contest ? " (a contest level)" : " (made a contest)") + ", judged as The Bullring" +
-        (shot ? "" : ", the opening shot held"));
+    say("competition session on level " + std::to_string(g.level) + (contest ? " (a contest level)" : " (made a contest)") +
+        (own ? ", judged by its own thresholds" : ", judged as The Bullring") + (shot ? "" : ", the opening shot held"));
 }
 
 bool challenge_watches(std::uint32_t address) { return address == kPrepareVideoMasks && g.set_up; }
@@ -384,16 +445,18 @@ void challenge_before_call(std::uint32_t) {
 }
 
 void challenge_each_poll() {
+    const std::uint32_t status = retail<std::uint32_t>(kStatus);
     if (!active()) {
+        career_contest_poll(status);
+        g.last_status = status;
         return;
     }
-    const std::uint32_t status = retail<std::uint32_t>(kStatus);
     const std::uint32_t player = retail<std::uint32_t>(kPlayers);
     if (retail<std::uint32_t>(kGameMode) == 1 && player != 0 && static_cast<int>(retail<std::uint32_t>(kCurrentLevel)) == g.level) {
         if (g.mode == QuickMode::SpeedRun) {
             speed_run_poll(player, status);
         } else {
-            competition_poll(player, status);
+            competition_poll(g.comp, g.level, player, status);
         }
     }
     g.last_status = status;
@@ -401,7 +464,10 @@ void challenge_each_poll() {
 
 void challenge_shutdown() {
     if (active() && g.mode == QuickMode::Competition && g.comp.ending) {
-        competition_write("none");
+        competition_write(g.comp, g.level, medal_of_place(place_of(g.comp.seat, false)));
+    }
+    if (g_career.comp.ending) {
+        competition_write(g_career.comp, g_career.level, medal_of_place(place_of(g_career.comp.seat, false)));
     }
 }
 

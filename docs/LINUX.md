@@ -61,6 +61,8 @@ POSIX shared memory heartbeat. There is no minidump.
   desktop's file manager over D-Bus, else opens the folder; a crash report is zipped with `zip` or `bsdtar`; the texture upscaler downloads upscayl-bin's
   Linux build (pinned in `core/upscale_tables.inc`) and needs `curl` and `unzip` (or `bsdtar`) and a Vulkan driver. The upscaler has run on Linux (Intel
   UHD: about 2 s a texture, so hours for the full set; progress counts the textures inside a batch, and Cancel stops the tool). The update check has not
-  been run on Linux yet.
+  been run on Linux yet. The launcher cannot update itself on Linux (the in-app update installs the Windows release); it points at the release page.
+- The diagnostics and the sampling profiler (`OT_DIAG`, the launcher's Debug mode, and `OT_PROFILE`): `standalone_diag.cpp` samples the game's thread
+  with `SuspendThread`/`GetThreadContext`, so the Linux build has `standalone_diag_stub.cpp` instead, which says so in run.txt and leaves them off.
 - The scenario gates (`tony gates full`) have not been run against this build: two runs of a scenario give the same trace byte for byte, but the comparison
   with retail under Wine is still to do.

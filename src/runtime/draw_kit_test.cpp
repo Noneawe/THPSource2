@@ -538,10 +538,60 @@ void software_renderer() {
 
 }  // namespace
 
+// Output::texture_for set (the standalone's surface layer): a textured draw asks it directly, and the service is not called
+std::uint32_t direct_texture_for(std::uint32_t surface) { return surface + 0x2000; }
+
+void direct_texture() {
+    Rig rig;
+    Output output;
+    output.video = &kRecording;
+    output.record = true;
+    output.on_present = &on_present;
+    output.movie_texture = &movie_texture;
+    output.texture_for = &direct_texture_for;
+    set_output(output);
+    g_draws.clear();
+    rig.kit.start_scene(0, 0);
+    const std::uint32_t record = kHeap + 0x200, descriptor = kHeap + 0x240, holder = kHeap + 0x280, surface_holder = kHeap + 0x2c0;
+    rig.memory.set32(record + 0x14, descriptor);
+    rig.memory.set32(descriptor, 0x55);
+    rig.memory.set32(descriptor + 4, holder);
+    rig.memory.set8(descriptor + 0x10, 0x10);
+    rig.memory.set16(descriptor + 0x14, 33);
+    rig.memory.set16(descriptor + 0x16, 17);
+    rig.memory.set32(holder + 0x14, surface_holder);
+    rig.memory.set32(surface_holder, 0x55);
+    const std::uint32_t ft4 = kHeap + 0x400;
+    rig.memory.set32(ft4, 0);
+    rig.memory.set32(ft4 + 4, 0x00808080);
+    rig.memory.set8(ft4 + 7, 0x2c);
+    const std::int16_t xy[4][2] = {{10, 20}, {50, 20}, {10, 60}, {50, 60}};
+    const std::uint8_t xy_at[4] = {0x08, 0x10, 0x18, 0x20};
+    for (int k = 0; k < 4; ++k) {
+        rig.memory.set16(ft4 + xy_at[k], static_cast<std::uint16_t>(xy[k][0]));
+        rig.memory.set16(ft4 + xy_at[k] + 2, static_cast<std::uint16_t>(xy[k][1]));
+    }
+    rig.memory.set32(ft4 + 0x28, bits(0.5f));
+    rig.memory.set32(ft4 + 0x2c, record);
+    rig.host.calls.clear();
+    rig.kit.draw_polygon_list(ft4);
+    expect_eq(static_cast<std::uint32_t>(g_draws.size()), 1, "one draw");
+    if (g_draws.size() == 1) {
+        expect_eq(g_draws[0].state.texture, 0x55 + 0x2000, "the quad draws with the direct answer");
+    }
+    std::uint32_t asked = 0;
+    for (const std::string& name : rig.host.calls) {
+        asked += name == "ddraw_hal_texture_for" ? 1 : 0;
+    }
+    expect_eq(asked, 0, "the service is not asked");
+    Rig restore;   // the next tests' output (no texture_for)
+}
+
 int main() {
     ordering_table();
     scene();
     walk();
+    direct_texture();
     line_strip_staging();
     general_polygon_without_descriptor();
     movie_quad();

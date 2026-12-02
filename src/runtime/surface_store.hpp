@@ -86,6 +86,9 @@ public:
         return it == surfaces_.end() ? nullptr : &it->second;
     }
     [[nodiscard]] std::size_t count() const noexcept { return surfaces_.size(); }
+    // Moves on whenever a surface is removed. Handles are never given out twice and the map keeps its other elements where they are, so while this
+    // has not moved, a `find` answer kept from before still points at that surface (the texture cache's fast path relies on it)
+    [[nodiscard]] std::uint64_t removals() const noexcept { return removals_; }
     // calls `visit(handle, surface)` for every surface, in handle order (the texture dump walks the store with it)
     template <typename Visit>
     void for_each(Visit&& visit) const {
@@ -105,6 +108,7 @@ private:
     Release release_;
     std::map<std::uint32_t, Surface> surfaces_;
     std::uint32_t next_ = 1;
+    std::uint64_t removals_ = 0;
 };
 
 }  // namespace opentony::runtime::surfaces

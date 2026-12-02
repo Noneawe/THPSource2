@@ -528,6 +528,10 @@ Bindings read_bindings(const IniFile& ini, const RetailTables& tables, std::vect
     return b;
 }
 
+std::string key_label(const std::string& retail_name) {
+    return retail_name.size() > 3 && retail_name.compare(0, 3, "PAD") == 0 ? "Numpad " + retail_name.substr(3) : retail_name;
+}
+
 std::vector<Conflict> find_conflicts(const Bindings& b, const RetailTables& tables) {
     std::vector<Conflict> conflicts;
     for (std::size_t a = 0; a < kActionCount; ++a) {
@@ -537,12 +541,12 @@ std::vector<Conflict> find_conflicts(const Bindings& b, const RetailTables& tabl
         }
         for (std::uint8_t code : keys) {
             if (!key_bindable(tables, code)) {
-                conflicts.push_back({std::string("the game cannot read back the key ") + tables.key_names[code] + " of " + kActions[a].label, a, a});
+                conflicts.push_back({std::string("the game cannot read back the key ") + key_label(tables.key_names[code]) + " of " + kActions[a].label, a, a});
             }
             for (std::size_t other = a + 1; other < kActionCount; ++other) {
                 const auto theirs = distinct_keys(b.keys[other]);
                 if (std::find(theirs.begin(), theirs.end(), code) != theirs.end()) {
-                    conflicts.push_back({tables.key_names[code] + " is bound to both " + kActions[a].label + " and " + kActions[other].label, a, other});
+                    conflicts.push_back({key_label(tables.key_names[code]) + " is bound to both " + kActions[a].label + " and " + kActions[other].label, a, other});
                 }
             }
         }

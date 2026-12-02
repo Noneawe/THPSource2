@@ -184,6 +184,36 @@ void test_forget_all_gives_the_textures_back() {
     expect(g.destroyed.size() == 1 && g.destroyed[0] == 100 && rig.cache.cached() == 0, "forget_all gives the textures back");
 }
 
+// The table of recent answers (hal_texture_cache.hpp): two surfaces in one slot, a removal of another surface, a forget, a write after a kept answer
+void test_recent_answers() {
+    Rig rig;
+    std::vector<std::uint32_t> handles;
+    for (std::size_t k = 0; k < HalTextureCache::kRecent + 2; ++k) {   // handles 1..kRecent + 2: the first and the one kRecent later share a slot
+        handles.push_back(rig.surface(2, 2, 16, 0x7c00, 0x03e0, 0x001f, 0x8000));
+    }
+    const std::uint32_t a = handles[0];
+    const std::uint32_t b = handles[HalTextureCache::kRecent];
+    expect(b - a == HalTextureCache::kRecent, "a and b share a slot");
+    const OtHalHandle ta = rig.cache.texture_for(a);
+    const OtHalHandle tb = rig.cache.texture_for(b);
+    expect(ta != tb && rig.cache.texture_for(a) == ta && rig.cache.texture_for(b) == tb && rig.cache.texture_for(a) == ta, "surfaces of one slot keep their own textures");
+    expect(g.created.size() == 2 && g.updated.size() == 2, "and nothing is uploaded again");
+
+    const OtHalHandle tc = rig.cache.texture_for(handles[1]);
+    expect(rig.store.release(handles[1]) == 0, "another surface goes");
+    expect(rig.cache.texture_for(a) == ta && rig.cache.texture_for(b) == tb && g.updated.size() == 3, "the kept answers still hold after a removal");
+    expect(rig.cache.texture_for(handles[1]) == OT_HAL_INVALID_HANDLE && g.destroyed.size() == 1 && g.destroyed[0] == tc, "the removed one answers nothing");
+
+    rig.poke(a, 0, 0, 0x8007);
+    expect(rig.cache.texture_for(a) == ta && g.updated.size() == 4 && g.updated[3].bytes[0] == 0x07, "a write after a kept answer is uploaded");
+    expect(rig.cache.texture_for(a) == ta && g.updated.size() == 4, "once");
+
+    rig.cache.forget(a);
+    expect(g.destroyed.size() == 2 && g.destroyed[1] == ta, "forget gives the texture back");
+    const OtHalHandle again = rig.cache.texture_for(a);
+    expect(again != ta && again != OT_HAL_INVALID_HANDLE && g.created.size() == 4, "and the next ask makes a new one, not the kept answer");
+}
+
 }  // namespace
 
 int main() {
@@ -191,6 +221,7 @@ int main() {
     test_upload_follows_the_version();
     test_release_and_unnamed_formats();
     test_forget_all_gives_the_textures_back();
+    test_recent_answers();
     if (failures != 0) {
         std::cerr << failures << " failure(s)\n";
         return 1;

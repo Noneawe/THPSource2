@@ -13,6 +13,7 @@ constexpr const char* kGamepad = "Gamepad";
 constexpr const char* kLauncher = "Launcher";
 constexpr const char* kGame = "Game";
 constexpr const char* kSound = "Sound";
+constexpr const char* kAtmosphere = "Atmosphere";
 constexpr const char* kHotkeysSection = "Hotkeys";
 }  // namespace
 
@@ -21,6 +22,9 @@ const std::array<HotkeyInfo, kHotkeyCount> kHotkeys = {{
     {"Retry", "Retry", "RETRY", "Restarts the current run. In a level only."},
     {"Quit to launcher", "Quit", "QUIT", "Closes the game and returns to the launcher."},
     {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Switches between windowed and fullscreen."},
+    {"Hour back", "HourBack", "HOUR_BACK", "Half an hour earlier (held: repeats). Only in a Quick Start with a time of day or a weather set."},
+    {"Hour forward", "HourForward", "HOUR_FORWARD", "Half an hour later (held: repeats). Only in a Quick Start with a time of day or a weather set."},
+    {"Next weather", "Weather", "WEATHER", "The next weather: Default, Overcast, Rainy, Snowy and round again. Only in a Quick Start with a time of day or a weather set."},
 }};
 
 HotkeyBinding default_hotkey(Hotkey which) {
@@ -39,6 +43,15 @@ HotkeyBinding default_hotkey(Hotkey which) {
     case Hotkey::Fullscreen:
         binding.key = 0x1c;   // Enter
         binding.mods = kHotkeyAlt;
+        break;
+    case Hotkey::HourBack:
+        binding.key = 0x1a;   // [
+        break;
+    case Hotkey::HourForward:
+        binding.key = 0x1b;   // ]
+        break;
+    case Hotkey::Weather:
+        binding.key = 0x35;   // /
         break;
     }
     return binding;
@@ -88,6 +101,51 @@ const std::array<const char*, 3> kAmbientOcclusionOptions = {"Off", "Low", "High
 const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
+const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night"};
+const std::array<const char*, 4> kWeatherNames = {"Default", "Overcast", "Rainy", "Snowy"};
+void shuffle_quick_start(Settings& s, std::uint32_t random) {
+    // a small mixer of its own (splitmix32): every pick its own draw from the one number
+    const auto draw = [&random](int count) {
+        random += 0x9e3779b9u;
+        std::uint32_t z = random;
+        z = (z ^ (z >> 16)) * 0x85ebca6bu;
+        z = (z ^ (z >> 13)) * 0xc2b2ae35u;
+        z ^= z >> 16;
+        return static_cast<int>(z % static_cast<std::uint32_t>(count));
+    };
+    if (s.shuffle_level) {
+        int levels[kLevelNames.size()];
+        int count = 0;
+        for (int k = 0; k < static_cast<int>(kLevelNames.size()); ++k) {
+            if (s.quick_mode != 2 || speed_run_level(k)) {
+                levels[count++] = k;
+            }
+        }
+        s.quick_level = levels[draw(count)];
+    }
+    if (s.shuffle_skater) {
+        int skaters[kSkaterNames.size()];
+        int count = 0;
+        for (int k = 0; k < static_cast<int>(kSkaterNames.size()); ++k) {
+            if (!skater_is_custom(k)) {
+                skaters[count++] = k;
+            }
+        }
+        s.quick_skater = skaters[draw(count)];
+        s.quick_look = draw(skater_style_count(s.quick_skater));
+    }
+    if (s.shuffle_time_of_day) {
+        s.time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
+    }
+    if (s.shuffle_weather) {
+        s.weather = draw(static_cast<int>(kWeatherNames.size()));
+    }
+}
+
+float time_of_day_hour(int time_of_day) {
+    static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
+    return time_of_day >= 0 && time_of_day < 5 ? kHours[time_of_day] : -1.0f;
+}
 const std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", "Steve Caballero", "Kareem Campbell", "Rune Glifberg", "Eric Koston", "Bucky Lasek",
                                                   "Rodney Mullen", "Chad Muska", "Andrew Reynolds", "Geoff Rowley", "Elissa Steamer", "Jamie Thomas",
                                                   "Custom Skater 1", "Custom Skater 2", "Custom Skater 3", "Custom Skater 4", "Officer Dick", "Private Carrera",
@@ -235,9 +293,9 @@ void apply_preset(Settings& s, int preset, bool upscaled_available) {
     // Graphics: Enhanced everything at its most, with the PC's sharper textures (the upscaled set once it has been made); Original PC as it ran (640 x 480, PC
     // colour and fog); Original PlayStation the console on a TV (512 x 240, its own textures unfiltered, its colour, fog and dither, through the CRT)
     s.internal_resolution = enhanced ? 2 : psx ? 0 : 1;
-    s.msaa = enhanced ? 8 : 0;
+    s.msaa = enhanced ? 4 : 0;
     s.smooth_cutouts = enhanced;
-    s.supersample = enhanced ? 400 : 100;
+    s.supersample = enhanced ? 200 : 100;
     s.texture_filter = psx ? 0 : 1;
     s.anisotropy = enhanced ? 16 : 0;
     s.sharp_hud = enhanced;
@@ -409,7 +467,19 @@ Settings read_settings(const IniFile& ini) {
         s.quick_skater = 0;
     }
     s.quick_look = std::clamp(ini.get_int(kGame, "QuickLook", d.quick_look), 0, skater_style_count(s.quick_skater) - 1);
-    s.max_stats = ini.get_bool(kGame, "MaxStats", d.max_stats);
+    s.shuffle_level = ini.get_bool(kGame, "ShuffleLevel", d.shuffle_level);
+    s.shuffle_skater = ini.get_bool(kGame, "ShuffleSkater", d.shuffle_skater);
+    s.shuffle_time_of_day = ini.get_bool(kAtmosphere, "ShuffleTimeOfDay", d.shuffle_time_of_day);
+    s.shuffle_weather = ini.get_bool(kAtmosphere, "ShuffleWeather", d.shuffle_weather);
+    s.weather_advanced = ini.get_bool(kAtmosphere, "Advanced", d.weather_advanced);
+    s.time_of_day = std::clamp(ini.get_int(kAtmosphere, "TimeOfDay", d.time_of_day), 0, static_cast<int>(kTimeOfDayNames.size()) - 1);
+    s.weather = std::clamp(ini.get_int(kAtmosphere, "Weather", d.weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
+    s.weather_intensity = std::clamp(ini.get_int(kAtmosphere, "WeatherIntensity", d.weather_intensity), 0, 10);
+    s.weather_wind = std::clamp(ini.get_int(kAtmosphere, "WeatherWind", d.weather_wind), -10, 10);
+    s.wet_ground = std::clamp(ini.get_int(kAtmosphere, "WetGround", d.wet_ground), 0, 10);
+    s.snow_cover = std::clamp(ini.get_int(kAtmosphere, "SnowCover", d.snow_cover), 0, 10);
+    s.weather_sound = std::clamp(ini.get_int(kAtmosphere, "WeatherSound", d.weather_sound), 0, 10);
+    s.crickets = ini.get_bool(kAtmosphere, "Crickets", d.crickets);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
     s.speed_run_cash = ini.get_bool(kGame, "SpeedRunCash", d.speed_run_cash);
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
@@ -434,6 +504,9 @@ Settings read_settings(const IniFile& ini) {
     s.debug_mode = ini.get_bool(kLauncher, "DebugMode", d.debug_mode);
     s.check_updates = ini.get_bool(kLauncher, "CheckForUpdates", d.check_updates);
     s.skipped_update = ini.get_string(kLauncher, "SkippedUpdate", d.skipped_update);
+    s.console_mode = ini.get_bool(kLauncher, "ConsoleMode", d.console_mode);
+    s.start_in_console = ini.get_bool(kLauncher, "StartInConsole", d.start_in_console);
+    s.stats_imperial = ini.get_string(kLauncher, "StatsUnits", d.stats_imperial ? "imperial" : "metric") == "imperial";
     const std::string theme = ini.get_string(kLauncher, "Theme", "system");
     s.theme = theme == "light" ? Theme::Light : theme == "dark" ? Theme::Dark : Theme::System;
     return s;
@@ -525,7 +598,19 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kGame, "QuickLevel", s.quick_level);
     ini.set_int(kGame, "QuickSkater", s.quick_skater);
     ini.set_int(kGame, "QuickLook", s.quick_look);
-    ini.set_bool(kGame, "MaxStats", s.max_stats);
+    ini.set_bool(kGame, "ShuffleLevel", s.shuffle_level);
+    ini.set_bool(kGame, "ShuffleSkater", s.shuffle_skater);
+    ini.set_bool(kAtmosphere, "ShuffleTimeOfDay", s.shuffle_time_of_day);
+    ini.set_bool(kAtmosphere, "ShuffleWeather", s.shuffle_weather);
+    ini.set_bool(kAtmosphere, "Advanced", s.weather_advanced);
+    ini.set_int(kAtmosphere, "TimeOfDay", s.time_of_day);
+    ini.set_int(kAtmosphere, "Weather", s.weather);
+    ini.set_int(kAtmosphere, "WeatherIntensity", s.weather_intensity);
+    ini.set_int(kAtmosphere, "WeatherWind", s.weather_wind);
+    ini.set_int(kAtmosphere, "WetGround", s.wet_ground);
+    ini.set_int(kAtmosphere, "SnowCover", s.snow_cover);
+    ini.set_int(kAtmosphere, "WeatherSound", s.weather_sound);
+    ini.set_bool(kAtmosphere, "Crickets", s.crickets);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
     ini.set_bool(kGame, "SpeedRunCash", s.speed_run_cash);
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
@@ -547,6 +632,9 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kLauncher, "DebugMode", s.debug_mode);
     ini.set_bool(kLauncher, "CheckForUpdates", s.check_updates);
     ini.set(kLauncher, "SkippedUpdate", s.skipped_update);
+    ini.set(kLauncher, "StatsUnits", s.stats_imperial ? "imperial" : "metric");
+    ini.set_bool(kLauncher, "ConsoleMode", s.console_mode);
+    ini.set_bool(kLauncher, "StartInConsole", s.start_in_console);
     ini.set(kLauncher, "Theme", s.theme == Theme::Light ? "light" : s.theme == Theme::System ? "system" : "dark");
 }
 
@@ -560,7 +648,7 @@ int auto_hud_size(int picture_height) {
 
 std::vector<std::pair<std::string, std::string>> launch_environment(const Settings& settings, const std::string& screenshots_dir, int display_height,
                                                                   const std::string& music_dir, const std::string& scores_file, const std::string& texture_pack_dir,
-                                                                  const std::string& true_colour_dir) {
+                                                                  const std::string& true_colour_dir, const std::string& lit_textures_file, const std::string& stats_file) {
     Settings s = settings;
     clamp_resolution(s);
     std::vector<std::pair<std::string, std::string>> env;
@@ -645,7 +733,39 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     static constexpr const char* kQuickModes[] = {"", "single", "speedrun", "competition"};
     env.emplace_back("OT_QUICK_MODE", s.quick_start && s.quick_mode >= 1 && s.quick_mode <= 3 ? kQuickModes[s.quick_mode] : "");
     env.emplace_back("OT_QUICK_LOOK", s.quick_start ?std::to_string(s.quick_look) : "");
-    env.emplace_back("OT_MAX_STATS", s.quick_start && s.max_stats ? "1" : "");
+    env.emplace_back("OT_MAX_STATS", s.quick_start ? "1" : "");   // a Quick Start always has every stat at 10
+    // the Experimental dropdowns (docs/LAUNCHER.md, "Atmosphere"): a quick start only, and nothing at all for the level's own time and a clear sky, so that launch is today's
+    {
+        std::string atmosphere;
+        if (s.quick_start && (s.time_of_day > 0 || s.weather > 0)) {
+            const float hour = time_of_day_hour(s.time_of_day);
+            static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "rain", "snow"};
+            atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
+                         kWeatherKeys[std::clamp(s.weather, 0, 3)];
+            // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
+            const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };
+            // the weather's rows: with that weather, or when they are not the engine's defaults (the Next weather key can bring any weather in during the run)
+            if (s.weather > 0 || s.weather_intensity != 5 || s.weather_wind != 0) {
+                atmosphere += ",intensity=" + tenths(std::clamp(s.weather_intensity, 0, 10)) + ",wind=" + tenths(std::clamp(s.weather_wind, -10, 10));
+            }
+            // W6: what the weather leaves on the ground (rain: wet, snow: settled)
+            if (s.weather == 2 || s.wet_ground != 10) {
+                atmosphere += ",wet=" + tenths(std::clamp(s.wet_ground, 0, 10));
+            }
+            if (s.weather == 3 || s.snow_cover != 10) {
+                atmosphere += ",cover=" + tenths(std::clamp(s.snow_cover, 0, 10));
+            }
+            // W7: the weather's sound, only when it is not the default (full, crickets on)
+            if (s.weather_sound != 10) {
+                atmosphere += ",sound=" + tenths(std::clamp(s.weather_sound, 0, 10));
+            }
+            if (!s.crickets) {
+                atmosphere += ",crickets=off";
+            }
+        }
+        env.emplace_back("OT_ATMOSPHERE", atmosphere);
+        env.emplace_back("OT_LIT_TEXTURES", !atmosphere.empty() ? lit_textures_file : "");   // the lit textures' overrides (W4): read only with an atmosphere
+    }
     // the quick start's trick set (trick_sets.hpp): the binding block every skater's career record gets before the level builds its trick table
     env.emplace_back("OT_QUICK_TRICKS", s.quick_start && s.quick_tricks.size() == 106 ? s.quick_tricks : "");
     env.emplace_back("OT_SPEED_RUN_CASH", s.quick_start && s.quick_mode == 2 && s.speed_run_cash ? "1" : "");
@@ -655,6 +775,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_INITIALS", normalize_initials(s.initials));
     env.emplace_back("OT_SCORES_FILE", scores_file);   // every finished career level and single session appended (standalone_scores.cpp); not a setting: always kept
     env.emplace_back("OT_SCORES_IN_GAME", !scores_file.empty() ? "1" : "");   // the game's own tables merged with the file's runs; not a setting: always, with the file
+    env.emplace_back("OT_STATS_FILE", stats_file);   // the collector (the Stats plan); not a setting: always on. Unset, nothing is read and nothing written
     env.emplace_back("OT_SCREENSHOTS", screenshots_dir);   // always on: F8 always saves one
     // the hotkeys the game watches (standalone_platform.cpp), every one set so that an unbound one stays unbound; the pause on a lost focus (FrontScreens::update)
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {

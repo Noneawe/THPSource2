@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <map>
+#include <vector>
 
 namespace rt = opentony::runtime;
 
@@ -15,6 +17,94 @@ static int g_failures = 0;
             ++g_failures;                                                 \
         }                                                                 \
     } while (0)
+
+// A small TRG in a fake guest memory, laid out as TRG_DecodeNodePosition and TRG_GetNodeLinks read one (New York's trains, in miniature): a restart and a rail point
+// (the highest at y -3116), and a road of three nodes (a car's node, two points) whose middle point is up at -9770.
+namespace {
+struct FakeGuest {
+    std::map<std::uint32_t, std::uint8_t> bytes;
+    void put(std::uint32_t at, std::uint32_t value, int size) {
+        for (int k = 0; k < size; ++k) {
+            bytes[at + k] = static_cast<std::uint8_t>(value >> (8 * k));
+        }
+    }
+    std::uint32_t operator()(std::uint32_t at, int size) const {
+        std::uint32_t value = 0;
+        for (int k = 0; k < size; ++k) {
+            const auto found = bytes.find(at + k);
+            value |= static_cast<std::uint32_t>(found == bytes.end() ? 0 : found->second) << (8 * k);
+        }
+        return value;
+    }
+    // a restart, rail point or point: type, link count, links, the position at the next multiple of four
+    std::uint32_t plain(std::uint32_t record, std::uint16_t type, std::vector<std::uint16_t> links, std::int32_t y) {
+        put(record, type, 2);
+        put(record + 2, static_cast<std::uint32_t>(links.size()), 2);
+        for (std::size_t k = 0; k < links.size(); ++k) {
+            put(record + 4 + 2 * static_cast<std::uint32_t>(k), links[k], 2);
+        }
+        const std::uint32_t at = (record + 2 * static_cast<std::uint32_t>(links.size()) + 7) & ~3u;
+        put(at + 4, static_cast<std::uint32_t>(y), 4);
+        return at + 12;
+    }
+    // a baddy: type, subtype, a word, link count, links, spawn options ending 0xff, the position after
+    std::uint32_t baddy(std::uint32_t record, std::uint16_t link, std::int32_t y) {
+        put(record, 1, 2);
+        put(record + 2, 0xd8, 2);
+        put(record + 6, 1, 2);
+        put(record + 8, link, 2);
+        put(record + 10, 0x05, 1);
+        put(record + 11, 0xff, 1);
+        const std::uint32_t at = (record + 11 + 4) & ~3u;
+        put(at + 4, static_cast<std::uint32_t>(y), 4);
+        return at + 12;
+    }
+};
+}  // namespace
+
+static void test_traffic_sky_legs() {
+    FakeGuest g;
+    constexpr std::uint32_t table = 0x00700000;
+    std::uint32_t at = 0x00701000;
+    std::uint32_t records[6];
+    records[0] = at; at = g.plain(at, 8, {}, -1200);            // a restart
+    records[1] = at; at = g.plain(at, 11, {2}, -3116);          // the highest rail point (type 11: the level has built its rails)
+    records[2] = at; at = g.plain(at, 10, {}, -900);
+    records[3] = at; at = g.baddy(at, 4, -2137);                // the train: its node links to the point up in the sky
+    records[4] = at; at = g.plain(at, 3, {5}, -9770);
+    records[5] = at; at = g.plain(at, 3, {3}, -132);            // back down to the track, and round
+    for (std::uint32_t k = 0; k < 6; ++k) {
+        g.put(table + 4 * k, records[k], 4);
+    }
+    g.put(rt::kTrgRecords, table, 4);
+    g.put(rt::kTrgRecordCount, 6, 4);
+
+    std::int32_t y = 0;
+    CHECK(rt::trg_record_height(g, table, 6, 3, y) && y == -2137);
+    CHECK(rt::trg_record_height(g, table, 6, 1, y) && y == -3116);
+    std::uint32_t next = 0;
+    CHECK(rt::trg_first_link(g, table, 6, 3, next) && next == 4);
+    CHECK(!rt::trg_first_link(g, table, 6, 1, next));            // a rail point is not a road
+    CHECK(!rt::trg_record_height(g, table, 6, 6, y));            // past the table
+
+    // off (the game's fog): nothing is hidden and the ceiling is not taken
+    CHECK(!rt::traffic_on_sky_leg(g, 3) && rt::host_options().sky_records == 0);
+    rt::host_options().hide_traffic_sky_legs = true;
+    CHECK(rt::traffic_on_sky_leg(g, 3));                         // the climb into the sky
+    CHECK(rt::host_options().sky_has_ceiling && rt::host_options().sky_ceiling == -3116 - rt::kSkyLegMargin);
+    CHECK(rt::traffic_on_sky_leg(g, 4));                         // the dive back
+    CHECK(!rt::traffic_on_sky_leg(g, 5));                        // the track: drawn
+    CHECK(!rt::traffic_on_sky_leg(g, 0) && !rt::traffic_on_sky_leg(g, 6) && !rt::traffic_on_sky_leg(g, 0xffff));
+    // a node just under the margin is drawn
+    g.plain(records[4], 3, {5}, -3116 - rt::kSkyLegMargin);
+    CHECK(!rt::traffic_on_sky_leg(g, 3) && !rt::traffic_on_sky_leg(g, 4));
+    // no TRG: nothing
+    g.put(rt::kTrgRecords, 0, 4);
+    CHECK(!rt::traffic_on_sky_leg(g, 3));
+    rt::host_options().hide_traffic_sky_legs = false;
+    rt::host_options().sky_records = 0;
+    rt::host_options().sky_count = 0;
+}
 
 int main() {
     // the default is retail: 100 percent returns the game's value untouched, whatever it is
@@ -113,6 +203,8 @@ int main() {
     CHECK(rt::poly_buffer_scale_for("x", true) == 4 && rt::poly_buffer_scale_for("-2", false) == 1 && rt::poly_buffer_scale_for("4x", false) == 1);
     // the largest area is a 32-bit size with room to spare: P1 measured buffers of 1.31 to 1.36 MB; even a 4 MB level extra at the most is under 2 GB
     CHECK(static_cast<std::uint64_t>(rt::kPolyBufferScaleMax) * (0x400000 + 0x145000) * 2 + rt::kPolyBufferPad < 0x80000000ull);
+
+    test_traffic_sky_legs();
 
     if (g_failures == 0) {
         std::printf("host_options_test: ok\n");

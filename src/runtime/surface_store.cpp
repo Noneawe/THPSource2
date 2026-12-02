@@ -140,6 +140,7 @@ std::uint32_t SurfaceStore::release(std::uint32_t surface) {
             release_(it->second.pixels);
         }
         surfaces_.erase(it);
+        ++removals_;
     }
     return remaining;
 }

@@ -186,10 +186,14 @@ void report(const char* when) {
     std::fflush(stdout);
 }
 
+// Off once this has run. At ExitProcess (the quick start's Quit) this DLL's exit list runs this and then the static destructors of the maps above, and surfaces freed later in
+// the teardown still come through rec_texture_destroy -> on_texture_destroy -> flush, which then walked a freed g_handles (the quit-to-launcher crash in flush(), 11-25).
+// Everything is written here; later calls have nothing to add.
 void at_exit() {
     if (g_on) {
         flush();
         report("at exit");
+        g_on = false;
     }
 }
 

@@ -150,6 +150,20 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_options(opentony_score_recorder_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_score_recorder_test COMMAND opentony_score_recorder_test)
 
+    # The stats collector (docs/LAUNCHER.md, "Stats"): what a visit is and when it is written, read back through the launcher's reader
+    add_executable(opentony_stats_collector_test src/hooks/kits/stats_collector_test.cpp)
+    target_include_directories(opentony_stats_collector_test PRIVATE src)
+    target_compile_features(opentony_stats_collector_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_stats_collector_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_stats_collector_test COMMAND opentony_stats_collector_test)
+
+    # The diagnostics' rules (OT_DIAG, docs/LAUNCHER.md "Diagnostics"): scenes, the slow-frame rule, a scene's percentiles
+    add_executable(opentony_diag_frames_test src/hooks/kits/diag_frames_test.cpp)
+    target_include_directories(opentony_diag_frames_test PRIVATE src)
+    target_compile_features(opentony_diag_frames_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_diag_frames_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_diag_frames_test COMMAND opentony_diag_frames_test)
+
     add_executable(opentony_frame_pacing_test src/runtime/frame_pacing_test.cpp)
     target_compile_features(opentony_frame_pacing_test PRIVATE cxx_std_20)
     target_compile_options(opentony_frame_pacing_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -550,6 +564,30 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_features(opentony_draw_kit_test PRIVATE cxx_std_20)
     target_compile_options(opentony_draw_kit_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_draw_kit_test COMMAND opentony_draw_kit_test)
+
+    add_executable(opentony_atmosphere_test
+        src/runtime/atmosphere_test.cpp
+    )
+    target_link_libraries(opentony_atmosphere_test PRIVATE opentony_runtime)
+    target_compile_features(opentony_atmosphere_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_atmosphere_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_atmosphere_test COMMAND opentony_atmosphere_test)
+
+    add_executable(opentony_weather_test
+        src/runtime/weather_test.cpp
+    )
+    target_link_libraries(opentony_weather_test PRIVATE opentony_runtime)
+    target_compile_features(opentony_weather_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_weather_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_weather_test COMMAND opentony_weather_test)
+
+    add_executable(opentony_weather_sound_test
+        src/runtime/weather_sound_test.cpp
+    )
+    target_link_libraries(opentony_weather_sound_test PRIVATE opentony_runtime)
+    target_compile_features(opentony_weather_sound_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_weather_sound_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_weather_sound_test COMMAND opentony_weather_sound_test)
 
     add_executable(opentony_render_model_kit_trace_test
         src/runtime/render_model_kit_trace_test.cpp

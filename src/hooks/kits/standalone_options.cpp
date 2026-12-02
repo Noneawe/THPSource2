@@ -1,11 +1,13 @@
 // The player's options of the standalone (standalone_options.hpp; docs/LAUNCHER.md, "What the game reads").
 #include "standalone_options.hpp"
 #include "standalone_scores.hpp"
+#include "standalone_stats.hpp"
 
 #include "kit_bridge.hpp"
 
 #include "../../hal/audio.h"
 #include "../../hal/input.h"
+#include "../../runtime/atmosphere.hpp"
 #include "../../runtime/draw_kit.hpp"
 #include "../../runtime/frame_pacing.hpp"
 #include "../../runtime/host_options.hpp"
@@ -196,6 +198,7 @@ void read_options() {
     // a fog distance of the player's: the sky goes behind the far plane when that is beyond the game's fixed sky depth (275 and up), so far buildings are not cut off by it
     runtime::host_options().sky_behind_yon = o.fog_scale > 0.0f;
     runtime::host_options().draw_hidden_areas = o.fog_scale > 0.0f;   // the areas a level's trigger boxes hide, drawn: with fog pushed out or off they appeared block by block (NYC)
+    runtime::host_options().hide_traffic_sky_legs = o.fog_scale > 0.0f;   // a car's road where it leaves the level above it, not drawn: New York's trains flew back through the sky
     runtime::host_options().item_reach_scale = o.fog_scale;   // cash, letters and goal items shown out to the pushed far plane, not popping in at the level's own fog distance (School II)
     runtime::host_options().retail_fixes = flag("OT_RETAIL_FIXES");   // the retail game's own mistakes corrected (host_options.hpp); the launcher always sets it
     // the polygon arena those options fill: OT_POLY_BUFFER=N (1 retail .. 16), or 4 times retail's when one of them is on (runtime/host_options.hpp); read here, once per run.
@@ -203,6 +206,15 @@ void read_options() {
     // block, into the game's heap), and a full arena stops the program; the enlarged one is padded and drops a polygon that does not fit (RenderKit::model_allocate_polygon)
     runtime::host_options().poly_buffer_scale = runtime::poly_buffer_scale_for(
         std::getenv("OT_POLY_BUFFER"), o.detail_distance != 100 || o.fog_scale > 0.0f || runtime::host_options().retail_fixes);
+    // OT_ATMOSPHERE=hour=19.5,weather=clear (docs/LAUNCHER.md, "Atmosphere"): a time of day over the level, host-side; the launcher sets it only for a quick start
+    if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && *atmosphere != '\0') {
+        if (runtime::atmosphere::parse(atmosphere, runtime::atmosphere::state())) {
+            std::printf("options: atmosphere %s (hour %.2f)\n", atmosphere, static_cast<double>(runtime::atmosphere::state().hour));
+            std::fflush(stdout);
+        } else {
+            std::fprintf(stderr, "options: OT_ATMOSPHERE=%s names nothing it understands: off\n", atmosphere);
+        }
+    }
     o.psx_textures = flag("OT_PSX_TEXTURES");
     o.psx_colour = flag("OT_PSX_COLOR");
     o.autokick = tristate("OT_AUTOKICK");
@@ -641,6 +653,7 @@ void options_each_poll() {
         std::fflush(stdout);
         challenge_shutdown();
         scores_shutdown();
+        stats_shutdown();
         ExitProcess(0);
     }
     write_wide_aspect();
@@ -651,6 +664,7 @@ void options_each_poll() {
         retail<std::uint32_t>(kTrickTipsImage) = retail<std::uint32_t>(kTrickTipsOption);
     }
     scores_each_poll();   // the score file (standalone_scores.cpp): nothing without OT_SCORES_FILE
+    stats_each_poll();    // the stats file (standalone_stats.cpp): reads only; nothing without OT_STATS_FILE
     if (o.has_quick_tricks && g_quick.level_select == 3 && !g_quick.summary_armed) {
         static int polls_in_level = 0;
         if (++polls_in_level == 60) {   // the rules screen comes after the level and its trick table are built; a second or two on

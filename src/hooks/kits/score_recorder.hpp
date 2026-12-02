@@ -125,6 +125,42 @@ inline Table merge_table(const Table& table, const std::vector<Entry>& runs) {
     return out;
 }
 
+// ---- a competition's result (standalone_challenge.cpp) ---------------------------------------------------------------------------------------------------------
+//
+// The judges' total of three heats: the two best, as the standings add them (goals_displays.cpp top_two)
+inline int top_two(int a, int b, int c) {
+    const int low = a < b ? (a < c ? a : c) : (b < c ? b : c);
+    return a + b + c - low;
+}
+
+// The player's place in a competition's final standings, 0 the winner: `seat` is the player's participant, `totals` each of the eight riders' judges' total and
+// `order` the game's standings (CCompetition +0xec: the participant in each place). In the game's order once it runs highest total first: the end screen sorts it and
+// gives the medal by it (GoalScreens::comp_results_display), and an order already in place is one its sort leaves alone, so ties come out as the game has them. -1
+// while it is not in order (the screen has not sorted it yet). `settled` false: the number of riders with a better total, for a result read before the sort.
+inline int competition_place(const std::array<int, 8>& totals, const std::array<std::uint8_t, 8>& order, std::size_t seat, bool settled) {
+    if (seat >= totals.size()) {
+        return -1;
+    }
+    if (!settled) {
+        int place = 0;
+        for (const int total : totals) {
+            place += total > totals[seat] ? 1 : 0;
+        }
+        return place;
+    }
+    int place = -1;
+    for (std::size_t k = 0; k < order.size(); ++k) {
+        if (order[k] >= totals.size() || (k > 0 && totals[order[k]] > totals[order[k - 1]])) {
+            return -1;
+        }
+        place = order[k] == seat ? static_cast<int>(k) : place;
+    }
+    return place;
+}
+
+// The medal of a place, as the score file names it: first gold, second silver, third bronze
+inline const char* medal_of_place(int place) { return place == 0 ? "gold" : place == 1 ? "silver" : place == 2 ? "bronze" : "none"; }
+
 class Recorder {
 public:
     using Log = std::function<void(const std::string&)>;
@@ -215,6 +251,9 @@ public:
         write(record);
     }
 
+    // a visit's biggest combo (stats_collector.hpp's combo sink; the cheat is its to judge): one line, beside any run held for its initials
+    void combo(const sc::Record& record) { write(record); }
+
     // the program ends
     void shutdown() {
         if (pending_) {
@@ -240,6 +279,8 @@ private:
                 what = sc::run_time(record.time_ms) + " (score " + what + ")";
             } else if (record.mode == sc::Mode::Competition) {
                 what = sc::judged_text(record.judged) + " " + (record.medal.empty() ? "none" : record.medal) + " (best heat " + what + ")";
+            } else if (record.mode == sc::Mode::Combo) {
+                what += " (" + std::to_string(record.tricks) + " tricks)";
             }
             log("scores: recorded " + std::string(sc::mode_text(record.mode)) + " " + record.level_name + " " + what + " '" + record.initials + "'");
             if (written_) {

@@ -345,3 +345,47 @@ def test_only_keeps_the_matching_steps_and_what_they_need():
     assert {"workers", "hooks-verify", "hooks-build", "hooks-stage"} <= chosen  # the dependencies come along
     assert not any(name.startswith("parity/") for name in chosen)
     assert "smoke/session" not in chosen
+
+
+def test_smoke_session_keeps_a_failed_attempt_and_tries_again(tmp_path, monkeypatch):
+    """The open item "gates full in one go fails at smoke/session": a failed attempt's folder is kept and the step passes on the next."""
+
+    from tony import session_scenarios
+
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "opentony.log").write_text("hal: video device ready\nlast line\n")
+    (run / "session.trace").write_bytes(b"x" * 16)
+    answers = [False, True]
+    timeouts = []
+
+    def fake_run(label, document, variant, *, timeout):
+        timeouts.append(timeout)
+        return answers.pop(0)
+
+    monkeypatch.setattr(session_scenarios, "load_session", lambda name: {"name": name})
+    monkeypatch.setattr(session_scenarios, "session_run", fake_run)
+    monkeypatch.setattr(session_scenarios, "run_dir", lambda label: run)
+    monkeypatch.setattr(hooks, "SMOKE_FAILURES", str(tmp_path / "failures"))
+    monkeypatch.setenv(workers.ENV, "00")
+    assert hooks.smoke_session() is True
+    assert timeouts == [120.0, 120.0]
+    (kept,) = list((tmp_path / "failures").iterdir())
+    assert kept.name.endswith("-1")
+    assert (kept / "opentony.log").read_text().endswith("last line\n")
+    assert not (kept / "session.trace").exists()
+    assert "worker 00 display :99" in (kept / "context.txt").read_text()
+
+
+def test_smoke_session_fails_when_every_attempt_fails(tmp_path, monkeypatch):
+    from tony import session_scenarios
+
+    calls = []
+    monkeypatch.setattr(session_scenarios, "load_session", lambda name: {"name": name})
+    monkeypatch.setattr(session_scenarios, "session_run", lambda *args, **kwargs: calls.append(1) and False)
+    monkeypatch.setattr(session_scenarios, "run_dir", lambda label: tmp_path / "missing")
+    monkeypatch.setattr(hooks, "SMOKE_FAILURES", str(tmp_path / "failures"))
+    monkeypatch.delenv(workers.ENV, raising=False)
+    assert hooks.smoke_session() is False
+    assert len(calls) == hooks.SMOKE_SESSION_ATTEMPTS
+    assert len(list((tmp_path / "failures").iterdir())) == hooks.SMOKE_SESSION_ATTEMPTS

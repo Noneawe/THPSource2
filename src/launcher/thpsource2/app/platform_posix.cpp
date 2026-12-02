@@ -293,6 +293,17 @@ bool zip_folder(const fs::path& folder, const fs::path& zip_file, std::string& e
     return true;
 }
 
+// The in-app update installs the Windows release (an apply.cmd over thpsource2-win64): there is no Linux package to put over this install yet, so
+// can_self_update() is false here and this is reached only by --update-now
+bool start_batch(const fs::path& script, const std::string&, std::string& error) {
+    error = "The launcher cannot update itself on Linux yet (" + script.filename().string() + " is a Windows script): download the release instead.";
+    return false;
+}
+
+unsigned long current_process_id() {
+    return static_cast<unsigned long>(getpid());
+}
+
 std::string last_session_line(const fs::path& sessions_file) {
     std::ifstream in(sessions_file);
     std::string line, last;

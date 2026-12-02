@@ -337,4 +337,8 @@ set(OPENTONY_RUNTIME_SOURCES
     src/runtime/texture_kit.cpp
     src/runtime/psx_env_kit.cpp
     src/runtime/draw_kit.cpp
+    src/runtime/atmosphere.cpp
+    src/runtime/weather.cpp
+    src/runtime/weather_sound.cpp
+    src/runtime/weather_guest.cpp
 )

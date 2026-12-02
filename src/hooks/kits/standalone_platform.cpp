@@ -25,7 +25,9 @@
 #include "standalone_options.hpp"
 #include "standalone_music.hpp"
 #include "standalone_scores.hpp"
+#include "standalone_stats.hpp"
 #include "seam_addresses_generated.hpp"
+#include "../../runtime/atmosphere.hpp"
 #include "../../runtime/host_options.hpp"
 
 #include "input.h"
@@ -79,6 +81,8 @@ bool g_mouse_seen = false;         // the pointer moved or a button was used: be
 std::int32_t g_mouse_x = kDisplayWidth / 2;
 std::int32_t g_mouse_y = kDisplayHeight / 2;
 bool g_left_down = false;
+std::uint32_t g_pad_held[OT_HAL_MAX_GAMEPADS] = {};   // each pad's buttons down, and bit 24 + axis for a stick or trigger pushed, at the last poll
+std::uint32_t g_mouse_buttons_held = 0;
 
 // ---- scripted input ------------------------------------------------------------------------------------------------------------
 struct ScriptEvent {
@@ -205,10 +209,12 @@ bool apply_script(OtHalInputState& state) {
 // ---- the hotkeys (the launcher's Hotkeys tab) ------------------------------------------------------------------------------------
 // OT_HOTKEY_<NAME>=<key>,<mods>,<pad>,<hold>: the key is a DirectInput code (0 none), mods a mask (1 Ctrl, 2 Alt, 4 Shift) that must also be down, pad a mask of
 // OtHalGamepadButton bits (bit 15 the left trigger, bit 16 the right; every one must be held, 0 none), hold the milliseconds the key or the pad buttons must stay down
-// (0 = on the press). Either the key or the pad fires it. An empty value is unbound; a name that is not set keeps its default (the screenshot's F8, the others none).
-// The host acts only here, between polls: nothing reads a word the game is using.
-enum Hotkey { kHotScreenshot, kHotRetry, kHotQuit, kHotFullscreen, kHotCount };
-constexpr const char* kHotkeyNames[kHotCount] = {"SCREENSHOT", "RETRY", "QUIT", "FULLSCREEN"};
+// (0 = on the press). Either the key or the pad fires it. An empty value is unbound; a name that is not set keeps its default (the screenshot's F8, the hour's [ and ],
+// the weather's \, the others none). The host acts only here, between polls: nothing reads a word the game is using. The hour's two (weather.md W2) act only with
+// OT_ATMOSPHERE and repeat while held (every 0.2 s after the first); the weather's (W10 follow-up) steps Default, Overcast, Rainy, Snowy and round, once a press.
+enum Hotkey { kHotScreenshot, kHotRetry, kHotQuit, kHotFullscreen, kHotHourBack, kHotHourForward, kHotWeather, kHotCount };
+constexpr const char* kHotkeyNames[kHotCount] = {"SCREENSHOT", "RETRY", "QUIT", "FULLSCREEN", "HOUR_BACK", "HOUR_FORWARD", "WEATHER"};
+constexpr ULONGLONG kHourRepeatMs = 200;
 constexpr std::uint32_t kPadLeftTrigger = 1u << 15;
 constexpr std::uint32_t kPadRightTrigger = 1u << 16;
 
@@ -218,6 +224,7 @@ struct HotkeyBinding {
     std::uint32_t pad = 0;
     std::uint32_t hold = 0;
     ULONGLONG since = 0;      // when the binding became active (0 = not active)
+    ULONGLONG last = 0;       // when it last fired (the hour's repeat)
     bool fired = false;       // fired during this activation
     bool pending = false;     // the screenshot: waiting for the video to take it
 } g_hotkeys[kHotCount];
@@ -228,6 +235,9 @@ bool g_pause_on_focus_loss = false;
 void load_hotkeys() {
     g_hotkeys_loaded = true;
     g_hotkeys[kHotScreenshot].key = 0x42;   // F8
+    g_hotkeys[kHotHourBack].key = 0x1a;     // [
+    g_hotkeys[kHotHourForward].key = 0x1b;  // ]
+    g_hotkeys[kHotWeather].key = 0x35;      // /
     for (int id = 0; id < kHotCount; ++id) {
         const char* text = std::getenv((std::string("OT_HOTKEY_") + kHotkeyNames[id]).c_str());
         if (text == nullptr) {
@@ -288,6 +298,7 @@ void run_hotkey(int id) {
         std::printf("hotkey: quit after %u input polls\n", static_cast<unsigned>(g_polls));
         std::fflush(stdout);
         scores_shutdown();
+        stats_shutdown();
         ExitProcess(0);
     case kHotFullscreen:
         if (g_platform.window != nullptr && g_platform.window->set_fullscreen != nullptr && g_platform.window->set_fullscreen(g_fullscreen ? 0 : 1) != 0) {
@@ -296,6 +307,25 @@ void run_hotkey(int id) {
             std::fflush(stdout);
         }
         break;
+    case kHotHourBack:
+    case kHotHourForward: {
+        namespace atmo = opentony::runtime::atmosphere;
+        if (atmo::state().on) {
+            atmo::step_hour(id == kHotHourBack ? -0.5f : 0.5f);
+            std::printf("atmosphere: hour %.1f, %s\n", static_cast<double>(atmo::state().hour), atmo::weather_name(atmo::state().weather));
+            std::fflush(stdout);
+        }
+        break;
+    }
+    case kHotWeather: {
+        namespace atmo = opentony::runtime::atmosphere;
+        if (atmo::state().on) {
+            atmo::set_weather((atmo::state().weather + 1) % atmo::kWeatherCount);
+            std::printf("atmosphere: weather %s, hour %.1f\n", atmo::weather_name(atmo::state().weather), static_cast<double>(atmo::state().hour));
+            std::fflush(stdout);
+        }
+        break;
+    }
     default:
         break;
     }
@@ -319,8 +349,10 @@ void poll_hotkeys(const OtHalInputState& state) {
         if (binding.since == 0) {
             binding.since = now;
         }
-        if (!binding.fired && now - binding.since >= binding.hold) {
+        const bool repeat = binding.fired && (id == kHotHourBack || id == kHotHourForward) && now - binding.last >= kHourRepeatMs;
+        if ((!binding.fired && now - binding.since >= binding.hold) || repeat) {
             binding.fired = true;
+            binding.last = now;
             run_hotkey(id);
         }
     }
@@ -419,6 +451,40 @@ void window_to_display(std::int32_t x, std::int32_t y) {
     g_mouse_y = (std::min)((std::max)(static_cast<std::int32_t>(game_y), 0), d.height - 1);
 }
 
+// The game's own pointer is drawn only while the mouse is the device in use: a pad button pressed, or a stick or trigger pushed past the dead zone, hides it
+// (host_options().pointer_hidden, NetGame::mouse_draw_cursor); the mouse moving or one of its buttons going down shows it again. Only a change counts, so a pad that rests
+// with a button or a drifting stick held does not keep the pointer away from the mouse. A scripted run has no pad: the pointer is retail's.
+void pointer_follows_device(const OtHalInputState& state) {
+    constexpr std::int32_t kPushed = 16000;   // half a stick's or a trigger's travel
+    bool pad_used = false;
+    for (std::uint32_t i = 0; i < OT_HAL_MAX_GAMEPADS; ++i) {
+        const OtHalGamepadState& pad = state.pads[i];
+        std::uint32_t held = 0;
+        if (pad.connected != 0) {
+            held = pad.buttons & ((1u << OT_GAMEPAD_BUTTON_COUNT) - 1u);
+            for (std::uint32_t axis = 0; axis < OT_GAMEPAD_AXIS_COUNT; ++axis) {
+                const std::int32_t value = pad.axes[axis];
+                if (value > kPushed || value < -kPushed) {
+                    held |= 1u << (24 + axis);
+                }
+            }
+        }
+        if ((held & ~g_pad_held[i]) != 0) {
+            pad_used = true;
+        }
+        g_pad_held[i] = held;
+    }
+    const std::uint32_t pressed = state.mouse.buttons & ~g_mouse_buttons_held;
+    g_mouse_buttons_held = state.mouse.buttons;
+    const bool mouse_used = state.mouse.dx != 0 || state.mouse.dy != 0 || pressed != 0;
+    bool& hidden = opentony::runtime::host_options().pointer_hidden;
+    if (mouse_used) {
+        hidden = false;
+    } else if (pad_used) {
+        hidden = true;
+    }
+}
+
 void poll_devices() {
     if (!g_script_loaded) {
         load_script();
@@ -468,6 +534,7 @@ void poll_devices() {
             window_to_display(window_x, window_y);
         }
     }
+    pointer_follows_device(state);
     const bool left = (state.mouse.buttons & OT_MOUSE_LEFT) != 0;
     if (left != g_left_down) {
         g_left_down = left;
@@ -597,6 +664,7 @@ void platform_pump_window() {
             std::printf("window: closed after %u input polls\n", static_cast<unsigned>(g_polls));
             std::fflush(stdout);
             scores_shutdown();   // a run held for its initials entry is written with the letters it started from
+            stats_shutdown();    // a visit still open is written
             ExitProcess(0);
         }
     }

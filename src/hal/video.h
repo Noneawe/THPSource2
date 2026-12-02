@@ -90,8 +90,66 @@ enum OtHalDrawFlags {
     OT_HAL_DRAW_FLAT = 1u << 8,       /* one colour per triangle (its first vertex) */
     OT_HAL_DRAW_PERSPECTIVE = 1u << 9, /* perspective-correct texturing from rhw; affine otherwise */
     OT_HAL_DRAW_DEPTH_GREATER = 1u << 10, /* reversed depth: pass when z >= stored z (retail clears to 0) */
-    OT_HAL_DRAW_MODULATE_2X = 1u << 11    /* with MODULATE: texture x colour x 2 (the PlayStation's blend: 0x80 is the texture as it is) */
+    OT_HAL_DRAW_MODULATE_2X = 1u << 11,   /* with MODULATE: texture x colour x 2 (the PlayStation's blend: 0x80 is the texture as it is) */
+    OT_HAL_DRAW_ATMOSPHERE = 1u << 12,    /* a world draw of a level with the atmosphere on (weather.md): the vertex colour is the light before the fog, the specular alpha is
+                                             255 minus the fog amount, and the class (OtHalAtmosphereClass << OT_HAL_ATMOSPHERE_CLASS_SHIFT) says which grade it gets.
+                                             Backends without an atmosphere program draw it as a plain draw */
+    OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK = 3u << 13
 };
+#define OT_HAL_ATMOSPHERE_CLASS_SHIFT 13
+
+enum OtHalAtmosphereClass {
+    OT_HAL_ATMOSPHERE_WORLD = 0,  /* the level's own geometry and objects: painted vertex colours */
+    OT_HAL_ATMOSPHERE_SKY = 1,    /* the sky models and distant scenery (the no-fog bit) */
+    OT_HAL_ATMOSPHERE_SKATER = 2  /* lit by the game's light matrix: the skater */
+};
+
+/* What an atmosphere draw is graded with (the host evaluates the clock and the weather into it once a scene; `serial` changes with each new look). Per class, `grade` is
+ * {gain r, gain g, gain b, gamma} and `tone` {saturation, floor, 0, 0}: light' = max(pow(light, gamma) * gain, floor), pulled toward its own grey by the saturation.
+ * Identity (gain 1, gamma 1, saturation 1, floor 0) leaves the light as it is. The fog colour mixes in after the grade, per pixel, by the vertex's fog amount or the haze's. */
+typedef struct OtHalAtmosphere {
+    uint32_t serial;
+    float grade[3][4];  /* by OtHalAtmosphereClass */
+    float tone[3][4];
+    float fog[4];       /* r, g, b of the fog colour (0..1), haze strength 0..1: fog nearer than the level's, never further */
+    float distance;     /* fog distance of a pixel = w * distance (1 = the far plane): the fog's own scale (far edge / (span x fog yon scale)) */
+    /* W4, night lights. `lit`: {on, off dimming, gain, lamp strength}. A texture on the lit list (the program's own list: sdl_video_gl.cpp) has its bright texels left out of the
+     * grade, by `on` (1 at the level's own hour, so Default is the art as it is; each texture comes on a little earlier or later than the rest); with `off dimming` they are
+     * dimmed when the lights are off (a car's headlights by day), and `gain` adds to them. Lamp strength is how much light the level's lit faces throw on what is near them
+     * (0: none). `view_pos` (the camera, world units), `view_inv` (the inverse of the view matrix, one row each) and `projection` ({focal, cx, cy, sky y stretch}) give a pixel its place in the
+     * world (weather.md, W1: world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw, f / rhw)); `level` is the game's number, or -1 when the scene has none. The sky models are
+     * stretched by the fourth word in the camera's y before their projection (1.15 in retail; 0 or 1: none): the direction of the model a pixel shows is R^-1 (x - cx, (y - cy) /
+     * stretch, f). */
+    float lit[4];
+    float view_pos[4];
+    float view_inv[3][4];
+    float projection[4];
+    int32_t level;
+    /* W3 follow-up, the sky behind the sky models: a gradient by elevation from `sky_horizon` (rgb; the clear colour) at the horizon and below to `sky_zenith` (rgb) overhead,
+     * smoothstep over 0..40 degrees (0.698 rad; up is -Y). The host draws it after the clear; the program fades the edges of the sky models' band into it. `sky_horizon[3]` 1:
+     * this level's sky class is only its sky models (no distant scenery), so they may be recoloured and their band's edges faded; `sky_zenith[3]`: how far the sky models'
+     * texels are turned grey before the grade (0..1). All zero at the level's own hour. */
+    float sky_horizon[4];
+    float sky_zenith[4];
+    /* W6, the ground answers the weather. `surface`: {wet 0..1, snow cover 0..1, ripples 0..1 (it is raining now), the game's seconds (a pause holds them, wrapped at an hour)};
+     * all zero: nothing (W5's picture). Only the world class of a projected draw that is not additive or subtractive takes it, and only with the level's cover map (OtHalCover) given: a pixel under a
+     * surface of the map more than a roof's height above it stays dry and bare. `reflect`: rgb of the sky the wet ground shows at a grazing angle. */
+    float surface[4];
+    float reflect[4];
+} OtHalAtmosphere;
+
+/* W6: the level's cover map for the atmosphere program, given once a level (weather.md, W5's map): the height of the topmost surface over each cell of a grid on the world's
+ * x and z (the world's y points down: a smaller y is higher), OT_HAL_COVER_NONE where there is none. The video copies it; `top` need not outlive the call. */
+#define OT_HAL_COVER_NONE 0x7fff
+typedef struct OtHalCover {
+    int32_t level;      /* the game's level number the map is of (OtHalAtmosphere.level) */
+    int32_t width;      /* cells along x */
+    int32_t height;     /* cells along z */
+    float min_x;        /* the world x and z of cell (0, 0)'s corner */
+    float min_z;
+    float cell;         /* a cell's side, world units */
+    const int16_t *top; /* width x height heights, row by row along x */
+} OtHalCover;
 
 typedef struct OtHalDrawState {
     OtHalHandle texture;  /* OT_HAL_INVALID_HANDLE = untextured */

@@ -58,6 +58,7 @@ function(opentony_kits_runtime_library name)
 endfunction()
 opentony_kits_runtime_library(opentony_kits_runtime)
 target_compile_definitions(opentony_kits_runtime PUBLIC OPENTONY_GUEST_MEMORY_FLAT=1)
+target_compile_options(opentony_kits_runtime PRIVATE -fwrapv)
 opentony_kits_runtime_library(opentony_kits_runtime_fixture EXCLUDE_FROM_ALL)
 
 if(NOT OPENTONY_KITS64)
@@ -108,9 +109,11 @@ add_library(opentony_standalone SHARED
     standalone_music.cpp                    # the custom soundtrack (docs/LAUNCHER.md): the player's Bink files in Mods\Music for the level songs
     standalone_options.cpp                  # the player's options (docs/LAUNCHER.md): the display, fog, colour, controller options
     standalone_scores.cpp                   # the score file (docs/LAUNCHER.md, "Scores"): every finished run appended to OT_SCORES_FILE
+    standalone_stats.cpp                    # the stats file (docs/LAUNCHER.md, "Stats"): every visit to a level appended to OT_STATS_FILE
     standalone_challenge.cpp                # the quick start's Goals Speed Run and Competition Session (docs/LAUNCHER.md, "Quick start")
     standalone_freelook.cpp                # the free look's switches (runtime/free_look.hpp)
     standalone_audio.cpp
+    standalone_ambience.cpp                 # W7 of the weather plan: the weather's sound (runtime/weather_sound.*) on the HAL
     standalone_host.cpp
     standalone_boot.cpp                     # 9: the cold boot
     standalone_static_init_generated.cpp    # 9: scripts/static_init_transcribe.py
@@ -140,6 +143,7 @@ endif()
 set(OPENTONY_HAL_DIR "${OPENTONY_ROOT}/src/hal")
 add_library(opentony_spike_video SHARED
     standalone_video.cpp
+    standalone_diag.cpp                     # the diagnostics (OT_DIAG, the launcher's Debug mode) and the sampling profiler (OT_PROFILE)
     standalone_png.cpp
     standalone_texture_dump.cpp
     "${OPENTONY_HAL_DIR}/video.cpp"

@@ -278,7 +278,24 @@ preferred backend, OpenGL 3.3 the fallback.
   the window). It honours the Direct3D conventions the stream needs: pixel
   centres on integers, w = 1/rhw, first-vertex flat shading, reversed depth.
   SDL_GPU needs offline-compiled shaders, so the stated GL 3.3 fallback came
-  first.
+  first. **Draws are batched** (2026-11-25): `draw_impl` does a draw's CPU
+  work (the occlusion's bookkeeping, a paletted re-upload, a mip chain, the
+  sky band, the lamps) and queues its vertices, onto the last run when the GL
+  state is the same (texture, sampler or filter and wrap, blend, depth, flags,
+  mode, coverage, sharp size, program), a fan cut into triangles
+  `(i+1, i+2, 0)` (the first-vertex convention's provoking vertex first, the
+  order the driver itself cuts a fan in). `flush_draws` uploads the queue
+  once and replays the runs in the game's order, setting only the state that
+  changed from one run to the next. A sky draw (its band uniform grows with
+  each one), a strip and lines are runs of their own. Every other entry point
+  that draws, reads the target, changes a texture or a scene's look, or a
+  scissor that changes, flushes first; so do a paletted re-upload and a mip
+  build. `OT_GL_BATCH=0` draws each draw in its own call at once (the A/B for
+  a picture check: `scripts/play/perf/same_frames.py`). The FPS log's first
+  line shows the game's draws and the GL calls they became. What still
+  breaks most runs is the texture: in a New York replay about four in five
+  breaks are a texture change, so a long view's GL calls are about half its
+  draws; fewer would need textures in arrays.
 - **Image oracle.** `src/hal/oracle/d3d7_stream.cpp` replays a recorded frame
   onto any `OtHalVideoBackend` (host-tested with a recording backend);
   `opentony_video_replay.exe` does it with the SDL backend under Wine;
@@ -429,7 +446,7 @@ preferred backend, OpenGL 3.3 the fallback.
     duration of its Lock (`ot_ddraw_primary_suppress_refresh`) so it still
     sees Bink's write, not the backend's frame.
   - *Not yet*: the software renderer (permanent, see
-    `docs/phases/PHASE_3_SUMMARY.md` Housekeeping item 5).
+    `docs/Original Decomp Plans [complete].md/PHASE_3_SUMMARY.md` Housekeeping item 5).
 - **The standalone's draw path** (milestone 7c, `PHASE_5_SUMMARY.md` "7c result").
   A program with no retail image has no hook adapter to walk the ordering
   table, so `src/runtime/draw_kit.*` (`DrawKit`) is the same walk on the
@@ -443,6 +460,81 @@ preferred backend, OpenGL 3.3 the fallback.
   compares a frame with retail's: the stream draw by draw against the
   shadow adapter's `.otvh` of a traced retail frame, the picture with
   `compare_images`, and (`--memory TICKS`) the memory image.
+- **The atmosphere** (weather plan W2; `OT_ATMOSPHERE`, off by default). With it set,
+  a level's `0xB0` world draws reach the backend with `OT_HAL_DRAW_ATMOSPHERE` and a
+  class (`OT_HAL_ATMOSPHERE_WORLD`, `_SKY`, `_SKATER`: told apart by the packet's
+  selector word) in the flags, the vertex colour as the light *before* the fog (the
+  colour levels applied) and the fog amount as 255 minus the specular alpha. The
+  recorded stream and the packet in the game's memory are retail's; only the copy
+  sent to the video differs. The draw path hands the backend the scene's grade
+  (`OtHalAtmosphere`, `src/runtime/atmosphere.*`) through
+  `ot_standalone_set_atmosphere_sink` -> `ot_hal_sdl_video_gl_atmosphere`, whose
+  first call builds a second GL program (`kAtmosphereFragmentShader`, `sdl_video_gl.cpp`)
+  that only those draws use: grade the light by class, mix the fog colour in by the
+  vertex's fog amount or the haze's, then texel x colour, as retail's order is.
+  Never called, no GL call differs. `sdl_video_gpu.cpp` has none of it.
+- **The sky pass** (weather plan W3, same option, with an hour set and not at an indoor
+  level). Not a backend feature: `DrawKit::sky_pass` hands the HAL one ordinary list of
+  untextured triangles (`OT_HAL_BLEND` one + one, no depth test, no depth write) just
+  before the first world or skater draw of a scene, so the sky models and the distant
+  scenery are already in the target and every nearer world draw covers it. The sun, moon,
+  stars and horizon glow are directions in the world, projected with the view matrix's
+  rotation alone and the projection words (`atmosphere::build_sky`, `SkyView`); the list
+  is not in the recorded stream. The skater's shadow (selector bit 2, no texture) is
+  sent with its colour and alpha scaled by `atmosphere::shadow_strength`.
+- **The sky behind the sky models** (W3 follow-up, same option and conditions). Right after
+  the clear, `DrawKit::backdrop_pass` draws one opaque grid of untextured triangles (no
+  depth test or write, not in the recorded stream) coloured by each corner's view ray:
+  `OtHalAtmosphere::sky_horizon` (the graded clear colour) at the horizon and below,
+  `sky_zenith` overhead, smoothstep over 0..40 degrees (`atmosphere::build_backdrop`,
+  `backdrop_colour`). On a level whose no-fog draws are only sky models (`sky_horizon[3]`:
+  School II, Marseille, New York, Venice, Downhill Jam; not Philadelphia or Chopper Drop,
+  whose no-fog draws include distant buildings), the backend learns the band the sky
+  models cover: points about 4 px apart along each sky triangle's edges, turned into the
+  direction of the model they show, widen the lowest and highest sine of elevation in 128
+  bins of azimuth, kept for the level (`sky_band_add`). The game stretches the sky models'
+  camera-space y by 1.15 (`0x00549d60`, render state bit 0x10) before the projection, so
+  their band sits higher or lower on the screen with the camera's pitch; the host hands
+  the stretch over in `projection[3]` and the backend (learning and fading alike) undoes
+  it, `R^-1 (x - cx, (y - cy) / stretch, f)`. Without that the edges learned at one pitch
+  were wrong at another and the band showed a hard line as the camera tilted (or was
+  faded away whole). The sky models have no translation (the camera is their centre), so
+  the learned band holds anywhere in the level. The program then turns those draws' light and texels grey
+  by `sky_zenith[3]` before the hour's tint, and fades them into the same gradient near
+  the band's edges (interpolated between bins), so the band has no hard line against the
+  sky behind it.
+- **Night lights** (weather plan W4, same option). `ot_hal_sdl_video_gl_lit_textures(overrides)`
+  (called once by `standalone_video.cpp` with the text of `OT_LIT_TEXTURES`'s file) turns
+  on the backend's list of lit textures: a whole upload whose key (`texture_key_hash.h`) is in
+  `lit_textures.h` or added by a `+<key>` line, and not taken off by a `-<key>` line, is a
+  light source (`Texture::lit`; the mean colour of its bright texels is its light's colour; a
+  stagger from the key makes the lights of a street come on one after another). A world
+  draw of such a texture, in the atmosphere program, keeps its bright texels out of the
+  grade by `OtHalAtmosphere::lit` (on, off, gain), is dimmed with the lights off (a blended
+  one, a glow, is faded out), and its faces (the corners of each, unprojected with the scene's
+  `view_pos`, `view_inv`, `projection`: `world = cam + R^-1 ((x - cx) / rhw, (y - cy) / rhw,
+  f / rhw)`) are remembered as lamps for the level (`level` changes forget them: up to 768
+  points, none nearer than 140 units to another). Each scene hands the program the eight
+  nearest to the camera; a pixel of a projected world or skater draw adds
+  `colour x (1 - d / 650)^2 x facing` for each, with its place from its depth and its face's
+  direction from the screen derivatives. Nothing of this runs without the option, and with
+  the level's own hour (`lit` zero) a lit texture is drawn as any other.
+- **Wet ground and settled snow** (weather plan W6, same option, rain or snow in an outdoor
+  level). `ot_hal_sdl_video_gl_cover(cover)` (registered by `standalone_video.cpp` as the
+  draw path's cover sink, `ot_standalone_set_cover_sink`) copies the level's cover map
+  (`OtHalCover`: the topmost surface's height in each 128-unit cell, the world's y, 32767
+  none) into an `R32F` texture on unit 2, which nothing else binds; the program reads it with
+  `texelFetch`. `OtHalAtmosphere::surface` = {wet, snow, ripples, seconds} and `reflect` (the
+  sky's colour) come with each look. A projected world draw that is not additive or
+  subtractive (retail blends everything: opaque is ONE, ZERO; a cut-out SRC_ALPHA,
+  INV_SRC_ALPHA), of the level the map is of, with `surface` not zero, takes it: the pixel's
+  place (W4's formula) and its face's direction from the derivatives; open where none of the
+  four nearest cells has a surface more than 240 units above it, blended over a cell. Wet:
+  the texel darkened and saturated (walls half), puddles from value noise on flat ground,
+  a Schlick sheen of `reflect` plus the lamps' light, rain's rings within 4,200 units. Snow:
+  up-facing faces (`-n.y` 0.74 to 0.90), a noise edge that moves with the cover, capped at
+  0.78, lit by the graded light and fogged as a texel. `surface` zero (the launcher's 0, any
+  other weather, no map yet): the branch is not taken and the picture is W5's.
 
 ## Audio (`audio.h`)
 

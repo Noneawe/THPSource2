@@ -34,10 +34,23 @@ they are tracked now.
 | `g9/ride.py`, `g9/replay_shots.py` | ride forward or replay a player's script and keep chosen frames as PNG |
 | `g1/shot.py`, `g1/crop.py` | a level rendered headless (SDL GL under Wine + Xvfb), chosen frames as PNG; crops of them |
 | `qs/run.py NAME LEVEL MODE DELIVERIES [poll:key:hold ...]` | a headless quick start with keys by poll |
+| `qs/career.py NAME DELIVERIES SCORE KEYS` | PLAY's career headless through the real menus (levels unlocked); `ENTERS=4` and `right,right` start Marseille's career contest |
 | `qp/run.py SCRIPT TAG MODE` | a headless quick start replaying a script, frames 300..2400 |
 | `fr/sweep.py`, `fr/trick.py`, `fr/trf.py` | frame-rate checks: parallel sweeps (4 workers, staggered), tricks at 30/60, traffic and platforms per delivery |
 | `g4/census.py`, `sweep.py`, `table.py`; `t1/census.py` | level-of-detail census over levels and its table; texture census (texture dump on) |
 | `nb/umedia.py`, `nb/badmusic.sh` | a non-ASCII media folder; unplayable songs in the custom soundtrack |
+
+## Performance (the FPS log's `video: frame split` and `video: atmosphere per frame` lines: `docs/LAUNCHER.md`, OT_FPS)
+
+| Script | Does |
+|---|---|
+| `perf/same_frames.py DIR_A DIR_B [--except X0,Y0,X1,Y1]` | the pixels that differ between two runs' `frame_NNNNN.png` (exit 1 if any; their box is printed): a rendering speed-up that must not move a pixel, checked by replaying one input with the old and the new build, or with `OT_GL_BATCH=0` on the same build (`w4/run.py`, same frames, e.g. with `OT_MSAA=4 OT_ALPHA_TO_COVERAGE=1 OT_AMBIENT_OCCLUSION=high`, `OT_TEXTURE_FILTER=smooth OT_ANISOTROPY=16 OT_HUD_FILTER=sharp OT_INTERNAL_RESOLUTION=960`, `OT_INTERNAL_RESOLUTION=psx` as well). With `OT_FPS` on, the counter's digits differ between any two runs: `--except 600,0,639,20` at 640 x 480 |
+| `perf/run.py TAG LEVEL POLLS [SCRIPT] [VAR=value ...]` | a headless quick start of the x86-64 build with the FPS log (no frame stream kept, as in the player's run); `OT_PROFILE=1` also writes `build/perf/TAG/samples.txt`. The GPU numbers are llvmpipe's and mean nothing; the game's own CPU time (update, drawing) does |
+| `perf/profile.py SAMPLES [--callers TEXT] [--scene TEXT] [--scenes] [--frames A:B]` | `--frames`: a raw profile's samples of those frames only (its `# frame N` lines, numbered as the diagnostics' slow-frame lines; the raw profile also writes `SAMPLES.times`, each sample's time in microseconds, one a line, to find a stretch the sampler did or did not catch). Names an `OT_PROFILE` samples file, or a run's light profile (`profile.txt`, Debug mode; `--dir` the Build folder of that build, `--scene` one level), with the DLL's symbols: self and inclusive time by function (callers of one function with `--callers`) |
+| `perf/windows_rig.sh setup` / `run LABEL [VAR=value ...]` | timing runs on the person's real GPU from WSL, one at a time: a windowed copy of the test install beside it (`diagtest`: its own Build, Config, Logs; Data a junction to the test install's), a School II quick start with the sound off, ended by `OT_SPIKE_FRAMES` (9000: about 75 s at 120 fps), each run's folder kept in `diagtest/keep/LABEL`. `setup` again after each install. Never `rm -rf` the rig from WSL (Data is a junction) |
+| `perf/windows_compare.py LABEL ...` | the busy part of a frame (update, drawing, video calls, present less the swap: at a cap every frame takes the cap's time) of each kept rig run: the A/B on the real GPU |
+| `perf/session_report.py RUN [--scene TEXT] [--slowest N]` | one summary of a played run's diagnostics (Debug mode, `OT_DIAG`: docs/LAUNCHER.md "Diagnostics"): the build, each scene's summary, the slowest frames and their longest call, the driver's messages, the light profile's shares by module. RUN is a run folder or a `Logs` folder (its newest run) |
+| `perf/compare.py TAG ...` | the mean `frame split` of each run's heavy half-seconds (3000+ draws a frame): the A/B for a CPU speed-up (same scene, old build then new) |
 
 ## Reconstruction (porting a retail function: `docs/working/RECONSTRUCTION.md`)
 
@@ -52,3 +65,59 @@ they are tracked now.
 | `s10d/` | `arity2.py` (live `ServiceFault` sites), `dis.sh` |
 | `standalone-warehouse/` | `realdiff.py A B` (masked `.data` diff), `run.sh` |
 | `p51t/` | `crashbis.py SCENARIO` (which rows crash a session) |
+
+## Weather (plan `weather.md`, W1: the draw census and the pixel-to-world check)
+
+| Script | Does |
+|---|---|
+| `w1/probe.patch` + `w1/w1_probe.hpp` | the draw probe, **not in the tree**: copy the header to `src/runtime/`, `git apply scripts/play/w1/probe.patch`, `ninja -C build/hooks/kits opentony_standalone` (and `kits64`); with `OT_W1_PROBE=file` the game logs per submit scope its arena range (`S`), each polygon's scope and model flags (`A`), each draw's flags, depth, texture and colour (`D`), the camera (`C`, `E`) and the state words (`G`). `git checkout` the four files and delete the header after |
+| `w1/probe.py TAG LEVEL FRAMES SHOTS` | a level headless with the probe on: `build/w1/TAG/probe.txt`, `.otvh` and PNGs (32-bit build) |
+| `w1/all_levels.sh`, `w1/sheet.py` | the probe over the 13 levels; a contact sheet of them |
+| `w1/replay.py SCRIPT POLLS TAG LEVEL [EVERY] [VIDEO=1] [VAR=..]` | a player's script replayed (64-bit) with the probe; `VIDEO=1` keeps every frame's `.otvh` (200 KB each) |
+| `w1/analyze.py`, `w1/census.py` | classes of a frame's draws by scope; the per-level table of sky, fog and colours |
+| `w1/unproject.py TAG A B` | the checked pixel-to-world formulas on two recorded frames (needs `VIDEO=1` frames) |
+| `w1/cover.sh` (`cover.cpp`) | the share of each level's floor with a face above it, from the level's `.PSX` |
+| `w1/lights.py`, `w1/lighttable.py` | type 500/501 nodes per level from the TRGs; the game's per-level light records from `THawk2.exe` |
+
+
+## Weather W2: the clock (plan `weather.md`)
+
+| Script | Does |
+|---|---|
+| `w2/shot.py TAG LEVEL FRAME [VAR=..]` | a level headless (32-bit, SDL GL under Wine + Xvfb) with e.g. `OT_ATMOSPHERE=hour=23.5`: `build/w2/TAG/frame.png` in the right colours; `--diff A B` (mean and worst step, pixels over 1) and `--sheet OUT COLUMNS TAG..` (a grid of frames) |
+| `w2/hours.sh LEVEL PREFIX [FRAME]` | the game's own picture and the four stops (7, 12.5, 18.5, 23.5 h) of one level, as `build/w2/PREFIX_sheet.png` (about 45 s; run levels one after another, not in parallel) |
+
+## Weather W4: night lights (plan `weather.md`)
+
+| Script | Does |
+|---|---|
+| `w4/run.py SCRIPT TAG LEVEL POLLS FRAMES [VAR=..]` | a player's input script (`scripts/input_log_to_script.py RUN/input.txt -o x.txt`) replayed in a quick start (32-bit, SDL GL under Wine + Xvfb) with e.g. `OT_ATMOSPHERE=hour=23.5 OT_FRAME_RATE=120`; the frames named come out as `build/w4/shots/TAG/frame_NNNNN.png` (about 3.5 minutes for 2,500 polls; the recorded stream of every frame is deleted) |
+| `w4/candidates.py DUMPDIR OUTDIR` | contact sheets (`cand_N.png`, the index in each cell) of the dumped world textures that might be light sources, and `cands.json`: how the built-in list `src/hal/sdl/lit_textures.h` was picked by eye |
+| `w5/cover.sh` | the cover map of each outdoor level as a picture (`build/w5/cover_L<level>.ppm`, `cover_sheet.png`): grey by height, red where there is ground under a roof (`OT_COVER_DUMP`) |
+| `w5/weather.sh LEVEL PREFIX [FRAME]` | one level in the game's own picture and each weather (misty, rain, storm, snow, sunny) side by side -> `build/w2/<PREFIX>_sheet.png` |
+| `w6/ground.sh LEVEL PREFIX [FRAME] [HOUR]` | W6: one level's ground in the game's own picture, rain with the wet ground off (W5), rain with it and snow -> `build/w2/<PREFIX>_sheet.png` (2 x 2) |
+| `w7/seam.py FOLDER` | W7: the weather sound's loops (WAVs from `OT_AMBIENCE_DUMP`) at their seam, last and first 15 ms, as `FOLDER/seams.png`, with each loop's step across the seam against its own steps |
+| `w4/litscore.py DUMPDIR TAG` | the score behind the candidates (bright share, dark share, warm tint) and what the strict rule calls lit in one run's textures (`pc-L3` = New York, PC set) |
+| `w10/all_hours.sh PREFIX [FRAME] [LEVELS..]` | W10: `w2/hours.sh` over the 13 levels one after another (Default and the four stops each) -> `build/w2/<PREFIX>_L<n>_sheet.png`, about 11 minutes |
+| `w10/paint.py PREFIX [STOP]` | W10: each level's world colour in those frames (lower 45 %, the skater's columns out) and the paint gain toward the open levels' mean (`LevelInfo.paint`); with a stop, how alike that hour looks |
+
+## Stats S1: the memory probe (plan `stats.md`)
+
+| Script | Does |
+|---|---|
+| `s1/s1_probe.hpp` + `s1/probe.patch` | the probe, **not in the tree**: copy the header to `src/hooks/kits/`, `git apply scripts/play/s1/probe.patch` (one include and one call in `options_each_poll`), `ninja -C build/hooks/kits opentony_standalone` (and `kits64`); with `OT_S1_PROBE=1` the game prints `s1:` lines to stdout: the level words when one changes (`G`: exit code, status, pause words, replay, demo, mode, players, level, player pointers, career words, cheats), the skater's words when one changes (`S`: state, manual, bail, counters, stack count, landing flags, position, velocity, gravity) with the stack's entries and the best combo's text, and a `SEC` line every 60 game ticks (polls, host ms, 30 Hz frames). `git checkout src/hooks/kits/standalone_options.cpp`, delete the header and rebuild after |
+| `s1/scenario.py RATE NAME TICKS EVENTS [poll:key:hold ...]` | the Warehouse scripted with action masks by game tick (as `fr/trick.py`) and menu keys by poll, at 30, 60 or 120, probe on: `build/s1/NAME_RATE.txt`. A pause is left with a key (Enter on Continue: the actions count physics frames, which stop while paused); at 60 the Enter by poll did not leave the pause |
+| `m12/replay_play.py` with `XTR_OT_S1_PROBE=1` | a player's recorded run with the probe (S1 replayed the person's runs of 11-24 and 11-25 at 120) |
+
+## Stats S3: the collector (plan `stats.md`)
+
+| Script | Does |
+|---|---|
+| `s3/scenario.py RATE NAME TICKS EVENTS` | `s1/scenario.py` with the collector on and no probe: `OT_STATS_FILE` = `build/s3/NAME_RATE.tsv`, the run's output `build/s3/NAME_RATE.txt`. Events as S1's (`ev1.txt`: the first action must not be at tick 0, it moves through the menus); the run ends at the scenario's delivery cap, so its visit is a prefix of the script. The 32-bit DLL runs it: `tony hooks build` first. `m12/replay_play.py` with `XTR_OT_STATS_FILE='Z:\...\x.tsv'` replays a player's run with the collector on |
+
+## Stats S4: motion (plan `stats.md`)
+
+| Script | Does |
+|---|---|
+| `s4/probe_times.py PROBE_LOG` | the air, grind, manual, wall and lip times (and the longest of each) of the first level loop in an S1 probe log (`build/m12/replay/s1single/output.txt`), by S4's rules from the probe's change lines: compare with the collector's `visit` line for the same replay |
+| `s5/probe_tricks.py PROBE_LOG [STATS_TSV]` | the landed lines of the first level loop in an S1 probe log by S5's rules (tricks by name, switch, gaps, lines, landings, longest line, best combo and its text); with a stats file, its first visit beside it and the differences named |

@@ -81,6 +81,8 @@ def layout_files(arch: int) -> dict[str, Path]:
     files: dict[str, Path] = {LAUNCHER: source / LAUNCHER, "README.md": README_SOURCE}
     for name in BUILD_PROGRAMS:
         files[f"Build/{name}"] = source / name
+    if (source / "build_info.txt").is_file():   # the commit the programs were built from (hooks.write_build_info): opentony.exe copies it into each run's build.txt
+        files["Build/build_info.txt"] = source / "build_info.txt"
     files["Build/SDL3.dll"] = sdl_dll(arch)
     for dll in ffmpeg.dll_paths(target):
         files[f"Build/{dll.name}"] = dll
