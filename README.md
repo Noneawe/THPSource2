@@ -1,10 +1,15 @@
-# THPSource2
+# THPSource2 for Linux (x86-64)
 
-[![Latest release](https://badgen.net/github/release/afcurtis/THPSource2)](https://github.com/afcurtis/THPSource2/releases/latest)
+[![Upstream: afcurtis/THPSource2](https://img.shields.io/badge/upstream-afcurtis%2FTHPSource2-lightgrey)](https://github.com/afcurtis/THPSource2)
 [![Licence: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-![Platform: Windows 10/11 64-bit](https://img.shields.io/badge/platform-Windows%2010%2F11%20(64--bit)-blue)
+![Platform: Linux x86-64](https://img.shields.io/badge/platform-Linux%20(x86--64)-blue)
 
-**A full decompilation of Tony Hawk's Pro Skater 2 rebuilt into a native modern game** [x32|PC|2000] → [x64|PC|Portable]. Any resolution or aspect ratio, up to 120fps, unlimited draw distance, texture upscaling, new game modes and much more. Bring your own copy of the game.
+**A full decompilation of Tony Hawk's Pro Skater 2 rebuilt into a native modern game, built as native x86-64 Linux programs** [x32|PC|2000] → [x64|Linux]. Any resolution or aspect ratio, up to 120fps, unlimited draw distance, texture upscaling, new game modes and much more. Bring your own copy of the game.
+
+> **This is the Linux fork of [THPSource2](https://github.com/afcurtis/THPSource2).** The `linux-native` branch is upstream's code with a native
+> x86-64 Linux build added: the game, its runner and the launcher run as Linux programs, with no Wine and no Windows build involved. It follows
+> upstream's `main` by merging it in. For the Windows release, go to [upstream](https://github.com/afcurtis/THPSource2/releases/latest).
+> What the Linux build has, and what it does not have yet, is in [docs/LINUX.md](docs/LINUX.md).
 
 <img src="docs/images/enhanced.jpg" alt="THPSource2 Enhanced: New York City in ultrawide, no fog, the skyline in full view">
 
@@ -14,7 +19,8 @@
 
 *New free camera control like later games in the series.*
 
-**[Download the latest release](https://github.com/afcurtis/THPSource2/releases/latest)** · Windows 10/11, 64-bit
+**[Download the latest Linux release](https://github.com/ellisgl/THPSource2/releases/latest)** · Linux, x86-64 (Ubuntu 26.04 or a distribution as
+recent: glibc 2.43, SDL 3.4, FFmpeg 8) · or build it from this branch
 
 > **No game files are included.** You need your own copy of the PC game. THPSource2 is a fan project, not affiliated with or endorsed by
 > Activision, Neversoft or Tony Hawk. Tony Hawk's Pro Skater is a trademark of Activision.
@@ -52,7 +58,7 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 - **A high score board in the launcher**: scores, speed-run times and competition medals, level by level.
 - **The HUD your way.** Scale it, hide it, or add the hidden grind balance meter and a new now playing music visual.
 - **Play it as intended.** Original PC and Original PSX presets + a curved CRT screen filter.
-- **Fully portable.** Your install becomes a native x86-64 application in one folder: unzip it anywhere, and settings, saves and mods
+- **Fully portable.** Your install becomes a native x86-64 Linux application in one folder: put it anywhere, and settings, saves and mods
   stay with it.
 - **Handy hotkeys, all configurable.** Hold L3+R3 for one second to quit the game back to the launcher, F8 for a screenshot, Alt+Enter to
   toggle full screen.
@@ -76,14 +82,39 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 
 ## Get playing
 
-1. Download `thpsource2-win64.zip` from the [latest release](https://github.com/afcurtis/THPSource2/releases/latest) and unzip it anywhere.
-2. Run `THPSource2.exe` and point it at your game: an installed copy, the disc, or a disc image (`.iso`, `.bin`, `.img`).
-3. Press **PLAY**.
+**From a release.** The release is built on Ubuntu 26.04 and needs a system at least that recent: glibc 2.43, SDL 3.4 (`libSDL3.so.0`) and
+FFmpeg 8 (`libavcodec.so.62`, `libavformat.so.62`, `libavutil.so.60`; without them the game runs with no movies and no music), and OpenGL. On
+Ubuntu 26.04:
 
-The first run takes a moment to unpack your game files. After that, your settings and saves stay in the THPSource2 folder.
+```bash
+sudo apt-get install -y libsdl3-0 libavcodec62 libavformat62 curl unzip
+tar -xzf thpsource2-linux-x86_64-*.tar.gz -C ~/Games   # makes ~/Games/thpsource2-linux-x86_64
+~/Games/thpsource2-linux-x86_64/THPSource2
+```
 
-**Windows warning on first run?** THPSource2 isn't code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info**,
-then **Run anyway**. The full source is in this repository.
+**From source**, for an older or different system (SDL 3.4 is the floor: Debian 13 and Ubuntu 25.x ship 3.2). On Ubuntu:
+
+```bash
+sudo apt-get install -y git cmake ninja-build g++ zlib1g-dev curl libsdl3-0 libavcodec62 libavformat62   # or your release's libavcodec/libavformat
+git clone -b linux-native https://github.com/ellisgl/THPSource2.git && cd THPSource2
+scripts/linux/fetch-headers.sh        # SDL3 and FFmpeg headers
+scripts/linux/fetch-imgui.sh          # Dear ImGui, for the launcher
+cmake -S src/linux -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux
+cmake --install build/linux --prefix ~/Games/THPSource2
+```
+
+Then:
+
+1. Run `THPSource2` (the launcher) in the install folder and point it at your game: an installed copy, the disc, or a disc image (`.iso`,
+   `.bin`, `.img`).
+2. Press **PLAY**.
+
+The first run takes a moment to unpack your game files. After that, your settings and saves stay in the THPSource2 folder. Other
+distributions, and running the game without the launcher, are in [docs/LINUX.md](docs/LINUX.md).
+
+**Not on Linux yet:** the launcher cannot update itself (download the new release, or pull this branch and build again), and the Debug mode's diagnostics and profiler
+(`OT_DIAG`, `OT_PROFILE`) are off. The texture upscaler needs a Vulkan driver.
 
 **Which copy of the game?** The PC version of Tony Hawk's Pro Skater 2: the Activision Value re-release, or the original 2000 release with its
 unprotected `THawk2.exe` (the copy-protected one on the original disc cannot be read). The player's guide, [docs/PLAYING.md](docs/PLAYING.md),
@@ -95,22 +126,29 @@ has the details.
 - **Weather and time of day**
 - **More levels**, and **custom levels**
 - **Later-series mechanics**, such as keeping a combo going through a revert
-- **Android build** (a native x86-64 Linux build is in progress: [docs/LINUX.md](docs/LINUX.md))
+- **Android build**
 - **Tougher competitions**
 - **An in-game mod menu**
 
 ## Something wrong?
 
-If the game crashes, the launcher's **Report on GitHub** button zips the logs and opens the bug report form: drag the zip in. Nothing is sent
-for you. For anything else, please [open an issue](https://github.com/afcurtis/THPSource2/issues/new?template=bug.md) and attach the logs from
-`Logs\runs` in the THPSource2 folder. By default the last two runs and the last three crashes are kept; turn on System > Debug logging to keep
-up to 100.
+If the game crashes, the launcher's **Report on GitHub** button zips the logs (with `zip` or `bsdtar`) and opens the bug report form: drag the
+zip in. Nothing is sent for you. The logs are in `Logs/runs` in the THPSource2 folder. By default the last two runs and the last three crashes
+are kept; turn on System > Debug logging to keep up to 100.
+
+The button opens [upstream's bug report form](https://github.com/afcurtis/THPSource2/issues/new?template=bug.md), which is for the Windows build: report a problem there
+only if it also happens on Windows. A problem that only happens on Linux goes to [this fork's issues](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md),
+with the same zip.
 
 ## For developers
 
 THPSource2 is the game's code reconstructed function by function from the retail executable, on a portable platform layer (SDL3). The
-build runs on Linux or WSL2 (a native Linux build of the game: [docs/LINUX.md](docs/LINUX.md)). Start with [docs/BUILDING.md](docs/BUILDING.md), [docs/DEVELOPING.md](docs/DEVELOPING.md) and
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Linux build is `src/linux/CMakeLists.txt`, over the OS layer in `src/platform` (the Win32 calls of the shared sources, `dlopen`, `mmap`,
+case-insensitive file names); [docs/LINUX.md](docs/LINUX.md) says how it differs from the Windows build. Upstream's own build and tests,
+[docs/BUILDING.md](docs/BUILDING.md), [docs/DEVELOPING.md](docs/DEVELOPING.md) and [CONTRIBUTING.md](CONTRIBUTING.md), apply here too.
+
+After merging upstream's `main`, build `src/linux` before pushing: upstream adds Windows-only code (new sources in
+`src/hooks/kits/CMakeLists.txt` need adding to `src/linux/CMakeLists.txt` by hand), and only the Linux build shows it.
 
 ## Credits
 

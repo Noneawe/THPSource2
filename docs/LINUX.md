@@ -5,10 +5,11 @@ The standalone game built as Linux programs, from the same sources as the Window
 
 ## Build
 
-What you need: a distribution that packages SDL3 (tested on Ubuntu 26.04; Ubuntu 25.04 or later, Debian 13 and current Fedora and Arch have it), and
+What you need: a distribution that packages SDL 3.4 or later (the video uses `SDL_LoadPNG`, new in 3.4; tested on Ubuntu 26.04, and current Arch and Fedora 44
+have it; Debian 13 and Ubuntu 25.04/25.10 ship SDL 3.2, too old), and
 
 ```bash
-sudo apt-get install -y git cmake ninja-build g++ zlib1g-dev curl libsdl3-0 libavcodec61 libavformat61   # or your release's libavcodec/libavformat
+sudo apt-get install -y git cmake ninja-build g++ zlib1g-dev curl libsdl3-0 libavcodec62 libavformat62   # or your release's libavcodec/libavformat
 ```
 
 The `libav*` major version only has to match the headers you build against (the script below takes them from the same release).
