@@ -3169,23 +3169,7 @@ private:
 
     void stats_overview(opentony::stats::Units units) {
         namespace st = opentony::stats;
-        namespace sc = opentony::scores;
         const std::vector<st::Visit>& visits = stat_file.visits;
-        const st::Totals life = st::lifetime(visits);
-        // the hero row: four big numbers
-        if (ImGui::BeginTable("##topnumbers", 4, ImGuiTableFlags_SizingStretchSame)) {
-            const auto cell = [this](const char* label, const std::string& value) {
-                ImGui::TableNextColumn();
-                big_number(label, value);
-            };
-            cell("Time skating", st::duration_text(life.millis));
-            cell("Distance", life.counters.count("dist") != 0 ? st::distance_text(life.counter("dist"), units) : std::string("-"));
-            cell("Tricks landed", sc::thousands(life.counter("tricks")));
-            cell("Bails", sc::thousands(life.counter("bails")));
-            ImGui::EndTable();
-        }
-        ImGui::Spacing();
-        ImGui::Spacing();
         // the style mix and the archetype it names
         const st::StyleMix mix = st::style_mix(visits);
         const st::Archetype type = st::archetype(mix);

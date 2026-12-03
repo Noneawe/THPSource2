@@ -691,7 +691,7 @@ in `test_stats`. `THPSource2.exe --page stats --screenshot x.bmp` draws it.
 
 **Sub-pages and the Overview** (S7). A row at the top, made with `segmented()` as the High Scores boards are: **Overview, Levels, Skaters, Tricks** (the Records page is now part of the Overview; History is gone) (remembered while the launcher runs;
 `--page stats-overview`, `stats-levels`, `stats-skaters`, `stats-tricks`, and a level's or a skater's page `stats-level-N`, `stats-skater-N`; `stats` is the Overview), the
-Metric / Imperial switch at the row's right. The Overview, from the top: the four big numbers; the **archetype** and the **style mix**, one stacked bar of the time skated (air, grind, manual, wall, lip, and ground = the
+Metric / Imperial switch at the row's right. The Overview, from the top (no big numbers: Lifetime has them): the **archetype** and the **style mix**, one stacked bar of the time skated (air, grind, manual, wall, lip, and ground = the
 seconds minus the rest, over the visits that have the `_ms` counters; each part's share and time in a legend, the part under the pointer in a tooltip); **four cards**: Home Turf (the level with the most time),
 Nemesis (most bails a minute among the levels with 10 minutes or more), Signature Trick (most landed) and Main Skater (most time, its share as "Loyalty"), each saying what it needs when there is no honest answer
 yet; **Records**, a tile per personal best as dense as Lifetime's (the value, the level, the skater and the date; the longest line's tricks in a tooltip; no heading line under it); and **Lifetime**, every total as a tile of its own, laid out as the Records are. The rules are pure functions in
