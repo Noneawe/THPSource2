@@ -86,6 +86,7 @@ struct HostOptions {
         float fx = 0.5f;            // where Panel::display put the element, as a part of the picture's width and height (its x of 512 and y of 240 PlayStation units)
         float fy = 0.5f;
         int half = 0;               // the Split Screen side by side: 1 the element is in the left half's view, 2 the right's (placed within that half); 0 the whole picture
+        float lay_fx = -1.0f;       // where it is laid out, if not at fx (a part of the width): the right player's score, drawn where the game puts it, is placed as the left one's
         bool placed = false;        // the point below is known (worked out by the first of its primitives that is drawn)
         float from_x = 0.0f;        // the element's point in the game's own layout, and where it goes: x' = to_x + (x - from_x) * scale, the same for y
         float to_x = 0.0f;

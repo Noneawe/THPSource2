@@ -756,8 +756,10 @@ void DrawKit::place_hud_group(HostOptions::HudGroup& group, float screen, float 
     const HostOptions& options = host_options();
     const float margin_x = options.hud_margin * screen;
     const float margin_y = options.hud_margin * height;
-    const float point_x = group.fx * screen;
+    const float point_x = (group.lay_fx >= 0.0f ? group.lay_fx : group.fx) * screen;
     const float point_y = group.fy * height;
+    // an element laid out somewhere other than where it is drawn (HudGroup::lay_fx) moves by the difference: its `from` is that much further along
+    const float drawn = group.lay_fx >= 0.0f ? (group.fx - group.lay_fx) * screen : 0.0f;
     group.from_y = point_y;
     group.to_y = point_y;
     if (group.half != 0) {
@@ -785,6 +787,7 @@ void DrawKit::place_hud_group(HostOptions::HudGroup& group, float screen, float 
                 group.to_y = height - margin_y;
             }
         }
+        group.from_x += drawn;
         group.placed = true;
         return;
     }

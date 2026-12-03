@@ -37,8 +37,8 @@ constexpr std::uint32_t kMsgBadTape = 0x00536440;
 // this is alive, with where the game put it ((x, y) in the 512 x 240 units of the layout). Nothing is recorded, and nothing is read, unless the host asked for a layout.
 class ElementScope {
 public:
-    ElementScope(RetailMemory& memory, bool on, std::int32_t x, std::int32_t y, int half = 0)
-        : m_(memory), on_(on), x_(x), y_(y), half_(half), begin_(on ? global_word(memory, kArenaCursor) : 0) {}
+    ElementScope(RetailMemory& memory, bool on, std::int32_t x, std::int32_t y, int half = 0, std::int32_t lay_x = -1)
+        : m_(memory), on_(on), x_(x), y_(y), half_(half), lay_x_(lay_x), begin_(on ? global_word(memory, kArenaCursor) : 0) {}
     ElementScope(const ElementScope&) = delete;
     ElementScope& operator=(const ElementScope&) = delete;
     ~ElementScope() {
@@ -53,6 +53,7 @@ public:
             group.fx = static_cast<float>(x_) / 512.0f;
             group.fy = static_cast<float>(y_) / 240.0f;
             group.half = half_;
+            group.lay_fx = lay_x_ >= 0 ? static_cast<float>(lay_x_) / 512.0f : -1.0f;
             host_options().hud_groups.push_back(group);
         }
     }
@@ -63,6 +64,7 @@ private:
     std::int32_t x_;
     std::int32_t y_;
     int half_;
+    std::int32_t lay_x_;
     std::uint32_t begin_;
 };
 
@@ -772,8 +774,8 @@ void Panel::display() {
         ElementScope scope(m_, lay, x, y);
         draw();
     };
-    const auto half_element = [&](int half, std::int32_t x, std::int32_t y, const auto& draw) {
-        ElementScope scope(m_, lay, x, y, half);
+    const auto half_element = [&](int half, std::int32_t x, std::int32_t y, const auto& draw, std::int32_t lay_x = -1) {
+        ElementScope scope(m_, lay, x, y, half, lay_x);
         draw();
     };
     element(0x100, 0xe8, [&] { replay_instructions(); });
@@ -825,7 +827,8 @@ void Panel::display() {
                 half_element(2, 0x180, 0xe0, [&] { display_trick_points(skater, 0x180, 0xe0); });
                 half_element(2, 0x180, 0xcd, [&] { display_trick_names(panel, skater, 0x180, 0xcd); });
                 half_element(2, 0x1bb, 0x42, [&] { draw_switch_icon(skater, 0x1bb, 0x42); });
-                half_element(2, 0x166, 0x2d, [&] { display_score(skater, 0x166, 0x2d); });
+                // (retail draws this score 0x66 into the half, not at its edge: the layout places it as the left player's, 0x19 into the half, so both follow the outer-left edge)
+                half_element(2, 0x166, 0x2d, [&] { display_score(skater, 0x166, 0x2d); }, 0x119);
                 if (mode == 9 && get(kVersusState) == 2) {
                     half_element(2, 0x132, 0x30, [&] { display_holding(skater, 0x132, 0x30); });
                 }

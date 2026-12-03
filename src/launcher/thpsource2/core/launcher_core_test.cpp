@@ -261,6 +261,8 @@ void test_settings() {
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
         quick.weather = 1;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=overcast,intensity=0.5,wind=0.0");
+        quick.weather = 4;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=sunny,intensity=0.5,wind=0.0");
         quick.weather = 3;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0,cover=1.0");
         quick.snow_cover = 3;
@@ -304,7 +306,7 @@ void test_settings() {
         quick.weather = 0;
         CHECK(time_of_day_hour(0) < 0.0f && time_of_day_hour(2) == 12.5f && time_of_day_hour(99) < 0.0f);
         // Day to Night: Morning's hour, the passing and the day length in seconds (a countdown's own length wins in the game)
-        CHECK(time_of_day_hour(kDayToNight) == 7.0f && std::string(kTimeOfDayNames[kDayToNight]) == "Day to Night");
+        CHECK(time_of_day_hour(kDayToNight) == 7.0f && std::string(kTimeOfDayNames[kDayToNight]) == "Day to Night Transition");
         quick.time_of_day = kDayToNight;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=600");
         quick.day_length = 25;
@@ -376,13 +378,13 @@ void test_settings() {
         bool seen_skater[kSkaterNames.size()] = {};
         bool seen_level[kLevelNames.size()] = {};
         bool seen_hour[kTimeOfDayNames.size()] = {};
-        bool seen_weather[4] = {};
+        bool seen_weather[kWeatherNames.size()] = {};
         bool picks_ok = true;
         for (std::uint32_t k = 0; k < 2000; ++k) {
             Settings pick = boxes;
             shuffle_quick_start(pick, k * 2654435761u);
             picks_ok = picks_ok && !skater_is_custom(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
-                       pick.time_of_day >= 0 && pick.time_of_day <= kDayToNight && pick.weather >= 0 && pick.weather <= 3 && pick.quick_level >= 0 && pick.quick_level <= 12;
+                       pick.time_of_day >= 0 && pick.time_of_day <= kDayToNight && pick.weather >= 0 && pick.weather < static_cast<int>(kWeatherNames.size()) && pick.quick_level >= 0 && pick.quick_level <= 12;
             seen_skater[pick.quick_skater] = seen_hour[pick.time_of_day] = seen_weather[pick.weather] = seen_level[pick.quick_level] = true;
         }
         CHECK(picks_ok);

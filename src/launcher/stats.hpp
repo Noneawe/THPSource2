@@ -744,6 +744,23 @@ inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
     return out;
 }
 
+// The gaps a level has: the retail gap checklist's (the table at 0x00541990, its entries in each level's id range, the level record's +0xb0..+0xb4), counted by name
+// as gaps_found counts them (Skatepark Heaven lists one name twice). Downhill Jam, the Skate Park and the Warehouse have no list of their own (their range is the Hangar's):
+// 0, no total. scripts/play/stats/gap_totals.py reads them out of a static image.
+inline constexpr int kLevelGapTotals[13] = {21, 43, 33, 41, 41, 36, 41, 31, 9, 70, 0, 0, 0};
+inline int level_gap_total(int level) { return level >= 0 && level < 13 ? kLevelGapTotals[level] : 0; }
+
+// How many different gaps each level has had landed (gaps_found by level), indexed by level
+inline std::array<int, kLevelCount> gaps_found_by_level(const std::vector<Visit>& visits) {
+    std::array<int, kLevelCount> out{};
+    for (const GapFound& g : gaps_found(visits)) {
+        if (g.level >= 0 && g.level < kLevelCount) {
+            ++out[static_cast<std::size_t>(g.level)];
+        }
+    }
+    return out;
+}
+
 // Days as numbers (days since 1970-01-01, the proleptic Gregorian calendar: H. Hinnant's days_from_civil) so a streak crosses a month or a year end
 inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d) {
     y -= m <= 2 ? 1 : 0;

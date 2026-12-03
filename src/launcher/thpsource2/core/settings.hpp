@@ -159,12 +159,12 @@ struct Settings {
     bool shuffle_level = false;       // any level (a Goals Speed Run: any of the levels with goals of their own, speed_run_level)
     bool shuffle_skater = false;      // any skater but the four custom rows, and any of that skater's styles
     bool shuffle_time_of_day = false; // any of the six, Default and Day to Night too
-    bool shuffle_weather = false;     // any of the four, Default too
+    bool shuffle_weather = false;     // any of the five, Default too
     bool weather_advanced = false;    // the page shows the weather's sliders (intensity, wind, ground, sound)
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
     int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night, 5 Day to Night (morning to night over the run)
     int day_length = 10;           // Day to Night where the run has no countdown (Free Skate, a Goals Speed Run): minutes from morning to night, 2..30
-    int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy
+    int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy, 4 Sunny (warmer by day, none of it at night)
     int weather_intensity = 5;     // 0..10 (tenths): how hard it rains or snows
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
     int wet_ground = 10;           // 0..10 (tenths): how strongly rain wets the open ground (0: no wet ground)
@@ -278,7 +278,7 @@ extern const std::array<const char*, 3> kSwitchOptions;   // Off, On, Leave to t
 extern const std::array<const char*, 13> kLevelNames;
 extern const std::array<const char*, 6> kTimeOfDayNames;
 constexpr int kDayToNight = 5;   // kTimeOfDayNames: the hour passes from Morning to Night
-extern const std::array<const char*, 4> kWeatherNames;
+extern const std::array<const char*, 5> kWeatherNames;
 float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), or -1 for "the level's own"
 // A Quick Start launch's picks for the Shuffle boxes that are on, from `random` (any 32-bit number: the launcher gives a fresh one each launch); the level's pick follows
 // settings.quick_mode (set it first)

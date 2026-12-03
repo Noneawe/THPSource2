@@ -113,7 +113,7 @@ State& state() {
 }
 
 const char* weather_name(int weather) {
-    static const char* const names[kWeatherCount] = {"clear", "overcast", "rain", "snow"};
+    static const char* const names[kWeatherCount] = {"clear", "overcast", "rain", "snow", "sunny"};
     return weather >= 0 && weather < kWeatherCount ? names[weather] : "clear";
 }
 
@@ -1102,6 +1102,9 @@ WeatherLook weather_look(const State& st) {
         w.lighten = 0.25f * s;
         w.precipitation = 2;
         break;
+    case kSunny:
+        w.sun = 1.0f;
+        break;
     default:
         break;
     }
@@ -1153,10 +1156,44 @@ Scene evaluate(const State& st, int level, std::uint32_t clear_colour, std::uint
     Scene scene = evaluate_clock(st, level, clear_colour, fog_colour, fog_scale);
     const WeatherLook w = weather_look(st);
     const LevelInfo info = level_info(level);
-    if (w.cloud <= 0.0f || info.indoor) {
+    if (info.indoor) {
         return scene;
     }
     OtHalAtmosphere& look = scene.look;
+    if (w.sun > 0.0f) {
+        // Sunny: a clear, warm day over whatever the clock gives: warmer and brighter light, deeper colours, thinner haze and fewer clouds. All of it goes with the daylight,
+        // so the sunset has some and the night none (a sunny night is a clear one). It cannot clear a level's own painted overcast sky (Philadelphia's).
+        const float sun = w.sun * daylight(st, level);
+        if (sun <= 0.0f) {
+            return scene;
+        }
+        const float warm[3] = {1.08f, 1.04f, 0.94f};
+        for (int c = 0; c < 3; ++c) {
+            const float gain = lerp(1.0f, warm[c], sun);
+            look.grade[OT_HAL_ATMOSPHERE_WORLD][c] *= gain;
+            look.grade[OT_HAL_ATMOSPHERE_SKATER][c] *= std::sqrt(gain);
+            look.grade[OT_HAL_ATMOSPHERE_SKY][c] *= lerp(1.0f, 1.04f, sun);
+        }
+        look.tone[OT_HAL_ATMOSPHERE_WORLD][0] *= lerp(1.0f, 1.15f, sun);
+        look.tone[OT_HAL_ATMOSPHERE_SKATER][0] *= lerp(1.0f, 1.08f, sun);
+        look.tone[OT_HAL_ATMOSPHERE_SKY][0] *= lerp(1.0f, 1.3f, sun);
+        float clear[3];
+        unpack(scene.clear, clear);
+        const float grey = 0.299f * clear[0] + 0.587f * clear[1] + 0.114f * clear[2];
+        for (int c = 0; c < 3; ++c) {
+            clear[c] = clampf(lerp(grey, clear[c], lerp(1.0f, 1.25f, sun)), 0.0f, 1.0f);
+        }
+        scene.clear = pack(clear);
+        look.fog[3] *= 1.0f - 0.5f * sun;
+        look.distance *= 1.0f - 0.2f * sun;   // and what haze is left starts further out
+        if (scene.own_sky_hidden) {
+            scene.clouds.cover *= 1.0f - 0.7f * sun;   // W10: the program's clouds: a few fair-weather ones
+        }
+        return scene;
+    }
+    if (w.cloud <= 0.0f) {
+        return scene;
+    }
     const float cloud = w.cloud;
     const float dim = 1.0f - w.darken;
     const float lift = 1.0f + w.lighten;

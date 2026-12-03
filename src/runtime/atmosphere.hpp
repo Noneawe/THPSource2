@@ -10,8 +10,9 @@
 
 namespace opentony::runtime::atmosphere {
 
-// The four the launcher offers; none of them contradicts the hour (a weather only greys and darkens the clock's light, it never makes its own sun)
-enum Weather : int { kClear = 0, kOvercast, kRain, kSnow, kWeatherCount };
+// The five the launcher offers; none of them contradicts the hour: overcast, rain and snow only grey and darken the clock's light, and Sunny's warmer, deeper light goes
+// with the daylight (full by day, fading through the sunset, none at night: a sunny night is a clear one)
+enum Weather : int { kClear = 0, kOvercast, kRain, kSnow, kSunny, kWeatherCount };
 
 // The state every milestone shares (the mod menu will drive it): one struct, changeable any frame. Nothing derived is cached across a change.
 struct State {
@@ -106,6 +107,7 @@ struct WeatherLook {
     float desat = 0.0f;
     float haze = 0.0f;
     float lighten = 0.0f;
+    float sun = 0.0f;      // 0..1: Sunny's warm, saturated, clearer day (evaluate scales it by the level's daylight at the hour)
     float nearer = 1.0f;   // how many times nearer than the far plane the haze is at full strength
     int precipitation = 0;
 };

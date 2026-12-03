@@ -3384,12 +3384,44 @@ private:
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
     }
 
+    // A level card's top right: GAPS FOUND over "12/41" (the level's total in the game's checklist; just the count where the level has none) and a thin bar of the share.
+    // Drawn over the card's corner, the cursor left where it was.
+    void stats_gaps_badge(int found, int total) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        const ImVec2 pad = ImGui::GetStyle().WindowPadding;
+        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - pad.x;
+        const float top = ImGui::GetWindowPos().y + pad.y;
+        const float small = ImGui::GetFontSize() * 0.8f, big = ImGui::GetFontSize() * 1.15f;
+        const char* label = "GAPS FOUND";
+        const std::string count = std::to_string(found);
+        const std::string of = total > 0 ? " / " + std::to_string(total) : std::string();
+        const float label_w = ImGui::GetFont()->CalcTextSizeA(small, FLT_MAX, 0.0f, label).x;
+        const float count_w = heading->CalcTextSizeA(big, FLT_MAX, 0.0f, count.c_str()).x;
+        const float of_w = of.empty() ? 0.0f : heading->CalcTextSizeA(big * 0.8f, FLT_MAX, 0.0f, of.c_str()).x;
+        const float width = std::max(label_w, count_w + of_w);
+        draw->AddText(ImGui::GetFont(), small, ImVec2(right - label_w, top), ImGui::GetColorU32(kDim), label);
+        const float y = top + small + px(1.0f);
+        const bool all = total > 0 && found >= total;
+        draw->AddText(heading, big, ImVec2(right - count_w - of_w, y), ImGui::GetColorU32(found > 0 ? gold : kDim), count.c_str());
+        if (!of.empty()) {
+            draw->AddText(heading, big * 0.8f, ImVec2(right - of_w, y + big * 0.2f), ImGui::GetColorU32(all ? gold : kDim), of.c_str());
+            const float bar_y = y + big + px(3.0f), bar_h = px(3.0f);
+            draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right, bar_y + bar_h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.18f)), bar_h);
+            const float share = std::min(1.0f, static_cast<float>(found) / static_cast<float>(total));
+            if (share > 0.0f) {
+                draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right - width + std::max(width * share, bar_h), bar_y + bar_h), ImGui::GetColorU32(gold), bar_h);
+            }
+        }
+    }
+
     // The grid of cards of the Levels and Skaters sub-pages: a click opens the one's page
     void stats_place_cards(const std::vector<opentony::stats::Place>& places, bool levels, opentony::stats::Units units) {
         namespace st = opentony::stats;
         namespace sc = opentony::scores;
         const std::vector<st::Visit>& visits = stat_file.visits;
-        const st::Pick home = levels ? st::Pick{} : st::main_skater(visits);   // a level's card has no Home Turf or Nemesis tag
+        const std::array<int, st::kLevelCount> gaps = levels ? st::gaps_found_by_level(visits) : std::array<int, st::kLevelCount>{};   // a level card's Gaps Found
         if (levels && !board_loaded) {   // the cards' best score and speed run
             load_scores();
         }
@@ -3411,8 +3443,8 @@ private:
                 ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
                 ImGui::TextUnformatted(p.name.c_str());
                 ImGui::PopFont();
-                if (home.any && home.id == p.id) {
-                    stats_tag("Main", kGold);
+                if (levels) {
+                    stats_gaps_badge(gaps[static_cast<std::size_t>(p.id)], st::level_gap_total(p.id));
                 }
                 if (dim) {
                     ImGui::TextColored(kDim, "%s", levels ? "Never skated" : "Never played");
@@ -4336,7 +4368,7 @@ private:
                 ImGui::TableSetColumnIndex(0);
                 home_setup(ImGui::GetContentRegionAvail().x);
                 ImGui::TableSetColumnIndex(1);
-                home_modes();
+                home_modes(true);
                 ImGui::EndTable();
             }
             ImGui::PopStyleVar();
@@ -4417,12 +4449,12 @@ private:
         shuffle_box("level", settings.shuffle_level, "Random level each Quick Start.");
         // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; Career and the rest never get it
         section("Time and weather (experimental)");
-        static constexpr const char* kTimeTip = "Change the lighting and sky. Day to Night runs from morning to night over the session. Use [ and ] in-game to change the hour.";
+        static constexpr const char* kTimeTip = "Change the lighting and sky. Day to Night Transition runs from morning to night over the session. Use [ and ] in-game to change the hour.";
         nav_row = 5;
         row("Time of day", kTimeTip);
         shuffle_combo("time", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.shuffle_time_of_day, kTimeTip);
         shuffle_box("time", settings.shuffle_time_of_day, "Random time of day each Quick Start.");
-        static constexpr const char* kWeatherTip = "Add overcast skies, rain or snow. Indoor levels are unaffected.";
+        static constexpr const char* kWeatherTip = "Add overcast skies, rain, snow or sun. Sunny fades out as it gets dark. Indoor levels are unaffected.";
         nav_row = 6;
         row("Weather", kWeatherTip);
         shuffle_combo("weather", settings.weather, kWeatherNames.data(), kWeatherNames.size(), settings.shuffle_weather, kWeatherTip);
@@ -4436,7 +4468,7 @@ private:
     // before one is chosen (Quick Start's Time of day and Weather are on the home page)
     void advanced_tab() {
         section("Time of day");
-        slider_row("Day length", "Length of a Day to Night cycle in Free Skate and Goals Speed Run.", settings.day_length, 2, 30, "%d min");
+        slider_row("Day length", "Length of a Day to Night Transition in Free Skate and Goals Speed Run.", settings.day_length, 2, 30, "%d min");
         section("Rain and snow");
         slider_row("Intensity", "How heavy the rain or snow is.", settings.weather_intensity, 0, 10);
         slider_row("Wind", "Wind strength and direction. 0 is calm.", settings.weather_wind, -10, 10);
@@ -4495,18 +4527,26 @@ private:
         return pressed;
     }
 
-    // The home page's right column: the Last run card after a game, Career, then the four quick starts
-    void home_modes() {
+    // The home page's right column: the Last run card after a game, Career, then the four quick starts and the Together pair. `fit` (the two-column page): the
+    // buttons are as tall as lets the whole column show without scrolling (Console mode's sizes on a 16:9 screen), between a low and their usual height
+    float modes_fixed = -1.0f;   // the column's height less its buttons' (measured the last frame: the cards, headings, gaps and lines), -1 not yet
+    void home_modes(bool fit = false) {
         namespace sc = opentony::scores;
         const float width = ImGui::GetContentRegionAvail().x;
+        const float column_top = ImGui::GetCursorPosY();
+        const float column_room = ImGui::GetContentRegionAvail().y;
         if (last_card) {
             last_run_card(width);
         }
         const bool blocked = tables && bindings_dirty() && !conflicts().empty();
         const bool running = task.kind == Task::Kind::Play && task.running;
-        // a short window gets lower buttons, so Competition still shows
-        const bool compact = ImGui::GetContentRegionAvail().y < px(520.0f);
-        const float height = ImGui::GetFrameHeight() * (compact ? 1.95f : 2.3f);
+        // a short window gets lower buttons, so the column still shows whole: Career's (1.12) and the six others' heights are what scales
+        constexpr float kButtons = 1.12f + 6.0f;
+        const float tall = ImGui::GetFrameHeight() * 2.3f;
+        float height = ImGui::GetFrameHeight() * (ImGui::GetContentRegionAvail().y < px(520.0f) ? 1.95f : 2.3f);
+        if (fit && modes_fixed >= 0.0f) {
+            height = std::clamp((column_room - modes_fixed - px(2.0f)) / kButtons, ImGui::GetFrameHeight() * 1.6f, tall);
+        }
         ImGui::Spacing();
         ImGui::BeginDisabled(task.running || blocked || !check.usable());
         // Console mode: the way last started has the focus when the page comes back, so A starts it again
@@ -4619,6 +4659,7 @@ private:
             ImGui::TextColored(kDim, "Last shuffle: %s", shuffled_last.c_str());
             ImGui::PopTextWrapPos();
         }
+        modes_fixed = ImGui::GetCursorPosY() - column_top - kButtons * height;
     }
 
     // After the game returns: the runs the session wrote (records or not) and how long it was played, for the Last run card

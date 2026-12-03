@@ -385,7 +385,7 @@ Mix mix(const atmosphere::State& state, int level, float open, int effects_level
         m.gain[kRainRoof] = loud * 0.85f * (1.0f - open) * (indoor ? 0.75f : 1.0f);
     }
     // the wind: some with any weather, more with the wind the player set and with the rain or snow's strength
-    static const float base[atmosphere::kWeatherCount] = {0.0f, 0.22f, 0.28f, 0.36f};
+    static const float base[atmosphere::kWeatherCount] = {0.0f, 0.22f, 0.28f, 0.36f, 0.0f};   // (Sunny: calm, like a clear day)
     const int weather = std::clamp(state.weather, 0, atmosphere::kWeatherCount - 1);
     float w = base[weather] + 0.55f * std::fabs(state.wind);
     if (falls == 1) {
@@ -398,7 +398,7 @@ Mix mix(const atmosphere::State& state, int level, float open, int effects_level
     m.gain[kWind] = w;
     m.rate[kWind] = falls == 2 ? 0.72f : 1.0f;   // snow: lower and muffled
     // a clear night in an open level: crickets (not at sea: Chopper Drop)
-    if (state.crickets && weather == atmosphere::kClear && !indoor && level != 8) {
+    if (state.crickets && (weather == atmosphere::kClear || weather == atmosphere::kSunny) && !indoor && level != 8) {
         const float hour = state.hour >= 0.0f ? state.hour : atmosphere::level_info(level).own_hour;
         const float night = smooth_between(2.0f, -10.0f, atmosphere::sky_bodies(hour, level).sun_elevation);
         m.gain[kCrickets] = 0.2f * night * (0.3f + 0.7f * open);

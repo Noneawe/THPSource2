@@ -197,9 +197,35 @@ int main() {
         const auto snowy = atmo::evaluate(snow, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
         CHECK(snowy.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 1.0f);   // snow lights the day, it does not darken it
         CHECK(atmo::weather_look(snow).precipitation == 2 && atmo::weather_look(clear_state).precipitation == 0);
-        // only the four: the weathers that were taken out (they contradicted the hour) are not understood
+        // only the five: the weathers that were taken out (they contradicted the hour) are not understood
         atmo::State gone = clear_state;
-        CHECK(!atmo::parse("weather=sunny", gone) && !atmo::parse("weather=mist", gone) && !atmo::parse("weather=storm", gone));
+        CHECK(!atmo::parse("weather=mist", gone) && !atmo::parse("weather=storm", gone));
+        // Sunny goes with the daylight: warmer, deeper and less hazy at noon, a little at sunset, nothing at night; indoor levels take none of it
+        {
+            atmo::State sunny = clear_state;
+            CHECK(atmo::parse("hour=12.5,weather=sunny", sunny) && sunny.weather == atmo::kSunny && atmo::weather_look(sunny).precipitation == 0);
+            const auto at = [&](float hour, int level, int weather) {
+                atmo::State st = sunny;
+                st.hour = hour;
+                st.weather = weather;
+                return atmo::evaluate(st, level, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
+            };
+            const auto noon_sun = at(12.5f, 4, atmo::kSunny), noon_clear = at(12.5f, 4, atmo::kClear);
+            CHECK(noon_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > noon_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] * 1.05f);
+            CHECK(noon_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][2] < noon_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][2]);
+            CHECK(noon_sun.look.tone[OT_HAL_ATMOSPHERE_WORLD][0] > noon_clear.look.tone[OT_HAL_ATMOSPHERE_WORLD][0]);
+            const auto night_sun = at(23.5f, 4, atmo::kSunny), night_clear = at(23.5f, 4, atmo::kClear);
+            for (int c = 0; c < 3; ++c) {
+                CHECK(night_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][c] == night_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][c]);
+            }
+            CHECK(night_sun.clear == night_clear.clear && night_sun.look.fog[3] == night_clear.look.fog[3]);
+            const auto dusk_sun = at(18.5f, 4, atmo::kSunny), dusk_clear = at(18.5f, 4, atmo::kClear);
+            const float noon_gain = noon_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] / noon_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0];
+            const float dusk_gain = dusk_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] / dusk_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0];
+            CHECK(dusk_gain >= 1.0f && dusk_gain < noon_gain);
+            const auto indoor_sun = at(12.5f, 0, atmo::kSunny), indoor_clear = at(12.5f, 0, atmo::kClear);
+            CHECK(indoor_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] == indoor_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0]);
+        }
         CHECK(atmo::parse("weather=overcast", gone) && gone.weather == atmo::kOvercast && atmo::weather_look(gone).precipitation == 0);
         // with an hour set the weather is over the clock's picture: night rain is darker than night
         atmo::State night = clear_state;
