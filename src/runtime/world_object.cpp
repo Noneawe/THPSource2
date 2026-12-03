@@ -336,10 +336,13 @@ void WorldKit::sprite_update(Word self) {
         set_byte_at(m_, list_object_at(m_, self).sprite() + 0x3a, 1);
     }
     if (static_cast<std::int16_t>(list_object_at(m_, self).field_9e()) < -0x80) {
-        // the three words (x, y, z) the call is handed live in a local of the caller
-        // (the probe records the bytes of the local as the call's text)
+        // the three halves (x, y, z: the ground's normal) the call is handed live in a local of the caller (0x00480527..0x0048054a), which the port keeps at kScratch
+        // (the probe records the bytes of the local as the call's text). Only the text, and not the local, used to be written: OrientUsing read stale scratch
+        // (zeros), asserted "Divide by zero" every frame and laid the shadow out from a zero normal
         std::string local;
-        for (const Word offset : {0x9cu, 0x9eu, 0xa0u}) {
+        for (Word k = 0; k < 3; ++k) {
+            const Word offset = 0x9c + 2 * k;
+            set_global_half(m_, kScratch + 2 * k, half_at(m_, self + offset));
             local.push_back(static_cast<char>(byte_at(m_, self + offset)));
             local.push_back(static_cast<char>(byte_at(m_, self + offset + 1)));
         }
