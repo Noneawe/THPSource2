@@ -1472,7 +1472,7 @@ private:
         {   // as Stats; a gold dot at its corner after a run that set a new best, until the page is opened
             ImGui::SetCursorPos(ImVec2(x, y));
             lit(on_scores);
-            const bool pressed = ImGui::Button("High Scores", ImVec2(scores_w, height));
+            const bool pressed = ImGui::Button("Leaderboards", ImVec2(scores_w, height));
             if (on_scores) {
                 ImGui::PopStyleColor();
             }
@@ -2139,7 +2139,7 @@ private:
             ImGui::EndChild();
         };
         if (view == View::Scores) {   // the header's gold button opens the board: a page of its own, the footer is the settings' (Quick Start and PLAY stay)
-            page_title("High Scores", "");
+            page_title("Leaderboards", "");
             ImGui::BeginChild("##scorespage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
             scores_page();
             ImGui::EndChild();
@@ -3199,9 +3199,11 @@ private:
             ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
             ImGui::TextColored(kAccent, "%s", type.title.c_str());
             ImGui::PopFont();
-            ImGui::SameLine(0.0f, px(12.0f));
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(kDim, "%s", type.why.c_str());
+            if (!type.why.empty()) {
+                ImGui::SameLine(0.0f, px(12.0f));
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(kDim, "%s", type.why.c_str());
+            }
         } else {
             stats_heading("Your style");
             ImGui::TextColored(kDim, "Unlocks after %s.", type.need.c_str());
@@ -3693,8 +3695,10 @@ private:
         const st::Archetype type = st::archetype(st::style_mix(mine));
         if (type.known) {
             ImGui::TextColored(kAccent, "%s", type.title.c_str());
-            ImGui::SameLine(0.0f, px(10.0f));
-            ImGui::TextColored(kDim, "%s", type.why.c_str());
+            if (!type.why.empty()) {
+                ImGui::SameLine(0.0f, px(10.0f));
+                ImGui::TextColored(kDim, "%s", type.why.c_str());
+            }
         }
         style_bar(st::style_mix(mine));
         ImGui::Spacing();
@@ -4961,7 +4965,7 @@ private:
         nav_spot(1, 7, true);
         const bool hot = !last_card_runs.empty() && (ImGui::IsItemHovered() || ImGui::IsItemFocused());
         if (!last_card_runs.empty()) {
-            tooltip("View in High Scores.");
+            tooltip("View in Leaderboards.");
         }
         const ImVec2 max = ImGui::GetItemRectMax();
         ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -6199,7 +6203,7 @@ private:
             hints.push_back({SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, nullptr, "Board"});
         }
         if (view != View::Scores) {
-            hints.push_back({north, nullptr, "High Scores"});
+            hints.push_back({north, nullptr, "Leaderboards"});
         }
         hints.push_back({SDL_GAMEPAD_BUTTON_START, nullptr, view == View::Settings ? "Done" : "Settings"});
         hints.push_back({SDL_GAMEPAD_BUTTON_BACK, "F11", pad_input ? "Hold: Desktop" : "Desktop"});

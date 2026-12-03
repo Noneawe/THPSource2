@@ -1197,7 +1197,7 @@ inline StyleMix style_mix(const std::vector<Visit>& visits) {
 
 // The archetype: the style the player leans to, measured against a typical share of each (the person's own file of 2026-12-02, 20 minutes of every kind of
 // play: air 26 %, grind 7 %, manual 3.7 %, wall 0.2 %). A style leads when its share is at least 1.5 times its typical one and 1.25 times ahead of the next
-// style's lean; else "All-Rounder". Ground and lip name none (ground is the rest of the time; lip tricks were never reached). Five minutes of motion first.
+// style's lean; else "Shredder" (no line under it: the style bar shows the mix). Ground and lip name none (ground is the rest of the time; lip tricks were never reached). Five minutes of motion first.
 inline constexpr std::int64_t kArchetypeMinMillis = 5 * 60 * 1000;
 struct ArchetypeRule {
     Style style;
@@ -1209,8 +1209,8 @@ inline constexpr ArchetypeRule kArchetypes[] = {
 
 struct Archetype {
     bool known = false;     // false: not enough skating yet (`need` says what)
-    std::string title;      // "Air Junkie", ..., "All-Rounder"
-    std::string why;        // "38 % of your time in the air (typical: 25 %)"
+    std::string title;      // "Air Junkie", ..., "Shredder"
+    std::string why;        // "38 % of your time in the air (typical: 25 %)"; empty for a Shredder
     std::string need;
 };
 
@@ -1253,9 +1253,7 @@ inline Archetype archetype(const StyleMix& mix) {
         out.title = rule.title;
         out.why = percent_text(share) + " of your time " + kWhere[best] + " (average: " + percent_text(rule.typical_permille) + ")";
     } else {
-        out.title = "All-Rounder";
-        out.why = "Balanced: " + percent_text(mix.permille(Style::air)) + " air, " + percent_text(mix.permille(Style::grind)) + " grind, " +
-                  percent_text(mix.permille(Style::manual)) + " manual";
+        out.title = "Shredder";   // no style leads (was "All-Rounder" with a "Balanced: ..." line, taken out 2026-12-03)
     }
     return out;
 }

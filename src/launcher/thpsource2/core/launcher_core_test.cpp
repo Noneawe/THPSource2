@@ -1458,18 +1458,18 @@ void test_stats(const fs::path& scratch) {
         // parts over the whole (a hand edit): the whole grows, ground is 0
         const st::StyleMix over = st::style_mix({motion(3, 1, 0, 1000, 900, 900, 0, 0)});
         CHECK(over.total == 1800 && over.millis[static_cast<int>(st::Style::ground)] == 0);
-        // the archetype: under 5 minutes needs time; the typical mix (the person's file) is an All-Rounder; a clear lean names the style
+        // the archetype: under 5 minutes needs time; the typical mix (the person's file) is a Shredder (no line under it); a clear lean names the style
         CHECK(!st::archetype(st::style_mix({motion(4, 1, 0, 299999, 200000, 0, 0, 0)})).known);
-        CHECK(st::archetype(mix).title == "All-Rounder" && st::archetype(mix).why.find("Balanced: 25 % air") == 0);
+        CHECK(st::archetype(mix).known && st::archetype(mix).title == "Shredder" && st::archetype(mix).why.empty());
         const st::Archetype air = st::archetype(st::style_mix({motion(5, 1, 0, 600000, 240000, 42000, 24000, 6000)}));   // air 40 %: 1.6 x typical
         CHECK(air.known && air.title == "Air Junkie" && air.why == "40 % of your time in the air (average: 25 %)");
         CHECK(st::archetype(st::style_mix({motion(6, 1, 0, 600000, 150000, 66000, 24000, 6000)})).title == "Rail Rat");          // grind 11 %
         CHECK(st::archetype(st::style_mix({motion(7, 1, 0, 600000, 150000, 42000, 36000, 6000)})).title == "Manual Merchant");   // manual 6 %
         CHECK(st::archetype(st::style_mix({motion(8, 1, 0, 600000, 150000, 42000, 24000, 15000)})).title == "Wall Crawler");     // wall 2.5 %
         // two styles lean alike (grind 1.6 x, manual 1.5 x: under 1.25 x apart): no single one leads
-        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title == "All-Rounder");
+        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title == "Shredder");
         // a lean at 1.4 x is not enough
-        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title == "All-Rounder");
+        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title == "Shredder");
         CHECK(st::percent_text(37) == "3.7 %" && st::percent_text(30) == "3 %" && st::percent_text(264) == "26 %" && st::percent_text(1000) == "100 %");
 
         // Home Turf: most time, a tie to the level visited first

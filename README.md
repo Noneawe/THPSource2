@@ -65,7 +65,7 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/launcher-high-scores.png" alt="The launcher's High Scores page"></td>
+<td width="50%"><img src="docs/images/launcher-high-scores.png" alt="The launcher's Leaderboards page"></td>
 <td width="50%"><img src="docs/images/launcher-quick-start.png" alt="The launcher's Quick Start page"></td>
 </tr>
 <tr>
