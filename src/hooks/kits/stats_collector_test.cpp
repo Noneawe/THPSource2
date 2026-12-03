@@ -583,6 +583,7 @@ void test_motion_parts_of_a_ride() {
     CHECK(near(record(v, "longest_grind_ms"), 3000, poll));
     CHECK(near(record(v, "longest_grind_dist"), 4589, 80));
     CHECK(near(record(v, "longest_manual_ms"), 1000, poll));
+    CHECK(near(record(v, "longest_manual_dist"), 1000, 80));   // 1 s of manual at 1,000 units/s
     CHECK(near(record(v, "longest_air_ms"), 500, poll));
     CHECK(near(record(v, "top_speed"), 2000, 1));
     CHECK(record(v, "longest_clean_ms") == 10500);   // no bail: the whole visit

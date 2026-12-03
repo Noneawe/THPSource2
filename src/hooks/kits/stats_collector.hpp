@@ -23,7 +23,7 @@
 //  - distance: the horizontal length (x and z: y points down) between two skating polls that are not bailing, `dist`; on a rail the whole length, `grind_dist`. A step
 //    longer than kMaxUnitsPerSecond allows is a restart or a reset to a start point and is left out. In the game's units (the page shows metres at 291 a metre);
 //  - a streak is one unbroken stay in one of those (a pause does not break it, it only adds no time). Records `longest_grind_ms`, `longest_grind_dist`,
-//    `longest_manual_ms`, `longest_air_ms`. Hopping from one rail to the next goes through the air, so each rail is its own grind;
+//    `longest_manual_ms`, `longest_manual_dist` (the whole length of one manual, as a grind's), `longest_air_ms`. Hopping from one rail to the next goes through the air, so each rail is its own grind;
 //  - `highest_air`: the most an air streak rose above where it left the ground (the position at the poll before it), in units;
 //  - `biggest_drop`: the most an air streak fell from its highest point (the take-off counts) to where it landed (the first poll of a streak that is not the
 //    air and not a bail), in units. It counts once the landing has gone kDropSettleTicks without a bail: a bail at the landing, or before it, counts for nothing.
@@ -310,6 +310,8 @@ private:
         streak_ticks_ = 0;
         streak_grind_ = 0.0;
         best_grind_dist_ = 0.0;
+        streak_manual_ = 0.0;
+        best_manual_dist_ = 0.0;
         takeoff_y_ = 0;
         highest_air_ = 0.0;
         peak_y_ = 0;
@@ -450,6 +452,9 @@ private:
                         streak_grind_ += whole / kQ12;
                         best_grind_dist_ = (std::max)(best_grind_dist_, streak_grind_);
                     }
+                } else if (prev_doing_ == Doing::manual && streak_ == Doing::manual) {
+                    streak_manual_ += whole / kQ12;
+                    best_manual_dist_ = (std::max)(best_manual_dist_, streak_manual_);
                 }
             }
         }
@@ -478,6 +483,7 @@ private:
             streak_ = now;
             streak_ticks_ = 0;
             streak_grind_ = 0.0;
+            streak_manual_ = 0.0;
             takeoff_y_ = prev_skating_ ? prev_pos_[1] : s.pos[1];
             peak_y_ = (std::min)(takeoff_y_, s.pos[1]);
         }
@@ -750,6 +756,7 @@ private:
             {"longest_grind_ms", best_millis(Doing::grind)},
             {"longest_grind_dist", static_cast<std::int64_t>(best_grind_dist_)},
             {"longest_manual_ms", best_millis(Doing::manual)},
+            {"longest_manual_dist", static_cast<std::int64_t>(best_manual_dist_)},
             {"longest_air_ms", best_millis(Doing::air)},
             {"highest_air", static_cast<std::int64_t>(highest_air_)},
             {"top_speed", static_cast<std::int64_t>(top_speed_)},   // kept in the file; the Stats pages no longer show it (2026-12-03)
@@ -835,6 +842,8 @@ private:
     std::int64_t streak_ticks_ = 0;
     double streak_grind_ = 0.0;
     double best_grind_dist_ = 0.0;
+    double streak_manual_ = 0.0;
+    double best_manual_dist_ = 0.0;
     std::int32_t takeoff_y_ = 0;
     double highest_air_ = 0.0;
     std::int32_t peak_y_ = 0;          // the air streak's highest point (the least y), Q12

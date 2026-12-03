@@ -238,8 +238,8 @@ void shuffle_quick_start(Settings& s, std::uint32_t random) {
     if (s.shuffle_time_of_day) {
         s.time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
     }
-    if (s.shuffle_weather) {
-        s.weather = draw(static_cast<int>(kWeatherNames.size()));
+    if (s.shuffle_weather) {   // never Default (off): a shuffle picks a weather
+        s.weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
     }
 }
 
@@ -256,8 +256,8 @@ void shuffle_split_screen(Settings& s, std::uint32_t random) {
     if (s.split_shuffle_time_of_day) {
         s.split_time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
     }
-    if (s.split_shuffle_weather) {
-        s.split_weather = draw(static_cast<int>(kWeatherNames.size()));
+    if (s.split_shuffle_weather) {   // never Default (off)
+        s.split_weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
     }
 }
 

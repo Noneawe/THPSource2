@@ -926,6 +926,9 @@ inline std::vector<Session> sessions(const std::vector<Visit>& visits) {
 // "12 h 34 min", "34 min", "45 s", "0 s": a time skated, to the minute above an hour
 inline std::string duration_text(std::int64_t millis) {
     const std::int64_t seconds = std::max<std::int64_t>(millis, 0) / 1000;
+    if (seconds >= 86400) {
+        return std::to_string(seconds / 86400) + " d " + std::to_string(seconds % 86400 / 3600) + " h";
+    }
     if (seconds >= 3600) {
         return std::to_string(seconds / 3600) + " h " + std::to_string(seconds % 3600 / 60) + " min";
     }
@@ -1002,10 +1005,10 @@ inline std::string key_label(const std::string& key) {
         {"tricks", "Tricks landed"}, {"bails", "Bails"}, {"dist", "Distance"}, {"grind_dist", "Grind distance"}, {"air_ms", "Time in the air"},
         {"grind_ms", "Time grinding"}, {"manual_ms", "Time in manuals"}, {"wall_ms", "Time riding walls"}, {"lip_ms", "Time on lips"},
         {"top_speed", "Top speed"}, {"biggest_drop", "Biggest drop"}, {"highest_air", "Highest air"}, {"longest_air_ms", "Longest air"}, {"longest_grind_ms", "Longest grind"},
-        {"longest_grind_dist", "Longest grind (distance)"}, {"longest_manual_ms", "Longest manual"}, {"longest_clean_ms", "Longest clean run"},
+        {"longest_grind_dist", "Furthest grind"}, {"longest_manual_ms", "Longest manual"}, {"longest_manual_dist", "Furthest manual"}, {"longest_clean_ms", "Longest clean run"},
         {"lines_landed", "Trick lines landed"}, {"perfect", "Perfect landings"}, {"sloppy", "Sloppy landings"}, {"switch", "Switch tricks"},
         {"gaps", "Gaps landed"}, {"cash", "Cash collected"}, {"longest_line", "Longest trick line"}, {"best_combo", "Biggest combo"},
-        {"specials", "Specials landed"}, {"special_ms", "Time with special"}, {"goals", "Career goals completed"},
+        {"specials", "Specials landed"}, {"special_ms", "Time with special"}, {"goals", "Career goals completed"}, {"points", "Total points"},
     };
     for (const auto& [k, name] : kNames) {
         if (key == k) {
@@ -1022,7 +1025,7 @@ struct Row {
 };
 
 // How a counter's or a record's number reads: `_ms` ones are milliseconds (a total as "1 h 2 min", a moment as "3.4 s"), `_s` seconds, distances (`dist`,
-// `grind_dist`, `longest_grind_dist`, `highest_air`) the game's units, `top_speed` units a second, `cash` dollars, `longest_line` tricks, the rest counts with
+// `grind_dist`, `longest_grind_dist`, `longest_manual_dist`, `highest_air`) the game's units, `top_speed` units a second, `cash` dollars, `longest_line` tricks, the rest counts with
 // thousands separators
 inline std::string counter_text(const std::string& key, std::int64_t value, Units u = Units::metric) {
     const auto ends = [&key](const char* tail) {
@@ -1213,7 +1216,7 @@ inline StyleMix style_mix(const std::vector<Visit>& visits) {
 
 // The archetype: the style the player leans to, measured against a typical share of each (the person's own file of 2026-12-02, 20 minutes of every kind of
 // play: air 26 %, grind 7 %, manual 3.7 %, wall 0.2 %). A style leads when its share is at least 1.5 times its typical one and 1.25 times ahead of the next
-// style's lean; else "Shredder" (no line under it: the style bar shows the mix). Ground and lip name none (ground is the rest of the time; lip tricks were never reached). Five minutes of motion first.
+// style's lean; else "Skater" (no line under it: the style bar shows the mix). Ground and lip name none (ground is the rest of the time; lip tricks were never reached). Five minutes of motion first.
 inline constexpr std::int64_t kArchetypeMinMillis = 5 * 60 * 1000;
 struct ArchetypeRule {
     Style style;
@@ -1225,8 +1228,8 @@ inline constexpr ArchetypeRule kArchetypes[] = {
 
 struct Archetype {
     bool known = false;     // false: not enough skating yet (`need` says what)
-    std::string title;      // "Air Junkie", ..., "Shredder"
-    std::string why;        // "38 % of your time in the air (typical: 25 %)"; empty for a Shredder
+    std::string title;      // "Air Junkie", ..., "Skater"
+    std::string why;        // "38 % of your time in the air (typical: 25 %)"; empty for a Skater
     std::string need;
 };
 
@@ -1269,7 +1272,7 @@ inline Archetype archetype(const StyleMix& mix) {
         out.title = rule.title;
         out.why = percent_text(share) + " of your time " + kWhere[best] + " (average: " + percent_text(rule.typical_permille) + ")";
     } else {
-        out.title = "Shredder";   // no style leads (was "All-Rounder" with a "Balanced: ..." line, taken out 2026-12-03)
+        out.title = "Skater";   // no style leads (was "All-Rounder" with a "Balanced: ..." line, then "Shredder", 2026-12-03)
     }
     return out;
 }
@@ -1535,10 +1538,14 @@ inline std::vector<Place> level_places(const std::vector<Visit>& visits) {
     return out;
 }
 
-// Every skater in the game's order (0..19), skated or not; visits of an unknown skater are not a card
+// Every skater in the game's order (0..19), skated or not, but the fourth created skater (16, kUnusedSkater below: the game offers three); visits of an unknown
+// skater are not a card
 inline std::vector<Place> skater_places(const std::vector<Visit>& visits) {
     std::vector<Place> out;
     for (int skater = 0; skater < static_cast<int>(opentony::scores::kSkaterNames.size()); ++skater) {
+        if (skater == 16) {
+            continue;
+        }
         Place p;
         p.id = skater;
         p.name = opentony::scores::skater_name(skater);
@@ -1567,8 +1574,8 @@ inline std::pair<int, int> visited_count(const std::vector<Place>& places, bool 
 
 // The records the Stats pages show, in this order: the single moments and the longest line. Never `best_combo`: a level's biggest combo is on its Levels card
 // (level_best_combo), not a record. A key the page does not know (a later version's) comes after, by its key.
-inline constexpr const char* kRecordKeys[] = {"longest_grind_ms", "longest_grind_dist", "longest_manual_ms", "longest_air_ms", "highest_air",
-                                              "biggest_drop",     "longest_clean_ms",   "longest_line"};
+inline constexpr const char* kRecordKeys[] = {"longest_grind_ms",    "longest_grind_dist", "longest_manual_ms", "longest_manual_dist", "longest_air_ms",
+                                              "highest_air",         "biggest_drop",       "longest_clean_ms",  "longest_line"};
 // `top_speed` is still written but not shown (2026-12-03): the game caps the speed (about 2,450 units a second at any stat), so it was nearly the same everywhere
 inline bool shown_record(const std::string& key) { return key != "best_combo" && key != "top_speed" && key != kGapKey && key != kGoalKey; }
 
@@ -2234,40 +2241,33 @@ inline ContestGolds contest_golds(const std::vector<opentony::scores::Record>& r
     return out;
 }
 
-// ---- the pros, completion and points ----
+// ---- the skaters, completion and points ----
 
-// The career's pros: the roster's first 13 (Tony Hawk .. Jamie Thomas). The four created skaters and the three secret ones (Officer Dick, Private Carrera,
-// Spider-Man) are bonus skaters: what they do shows, and counts toward no completion.
-inline constexpr int kProCount = 13;
-inline constexpr int kBonusCount = static_cast<int>(opentony::scores::kSkaterNames.size()) - kProCount;
-inline bool is_pro(int skater) { return skater >= 0 && skater < kProCount; }
+// The roster the launcher counts: the game's 20 character rows but the fourth created skater (character 16), which the game never offers (its create screens keep
+// three): the 13 pros, the three created skaters and the three secret ones (Officer Dick, Private Carrera, Spider-Man). Each one counts toward completion.
+inline constexpr int kUnusedSkater = 16;
+inline constexpr int kSkaterCount = static_cast<int>(opentony::scores::kSkaterNames.size()) - 1;   // 19
+inline bool is_listed_skater(int skater) { return skater >= 0 && skater < static_cast<int>(opentony::scores::kSkaterNames.size()) && skater != kUnusedSkater; }
 
-// Of a set of skaters, the pros and the bonus skaters
-struct ProCount {
-    int pros = 0;
-    int bonus = 0;
-};
-inline ProCount pro_count(const std::vector<int>& skaters) {
-    ProCount out;
+// How many of the roster's skaters a set holds (each once)
+inline int skater_count(const std::vector<int>& skaters) {
     std::set<int> seen;
     for (const int s : skaters) {
-        if (seen.insert(s).second) {
-            (is_pro(s) ? out.pros : out.bonus) += 1;
+        if (is_listed_skater(s)) {
+            seen.insert(s);
         }
     }
-    return out;
+    return static_cast<int>(seen.size());
 }
-// "3 / 13 pros", "3 / 13 pros + 2 bonus" (the bonus part only when one did it)
-inline std::string pro_count_text(const ProCount& c) {
-    return std::to_string(c.pros) + " / " + std::to_string(kProCount) + " pros" + (c.bonus > 0 ? " + " + std::to_string(c.bonus) + " bonus" : std::string());
-}
+// "3 / 19 skaters"
+inline std::string skater_count_text(int count) { return std::to_string(count) + " / " + std::to_string(kSkaterCount) + " skaters"; }
 
-// A level's completion: every gap of the game's checklist found (any skater), every goal got with each of the 13 pros, and on a contest a gold with each pro,
+// A level's completion: every gap of the game's checklist found (any skater), every goal got with each of the 19 skaters, and on a contest a gold with each one,
 // each one item. `total` 0: the level has none of them (Downhill Jam, the Skate Park, the Warehouse, a park)
 struct Completion {
     int gaps = 0, gaps_total = 0;
-    int goals = 0, goals_total = 0;   // goal-pro pairs: 10 goals x 13 pros on a goal level
-    int golds = 0, golds_total = 0;   // pros with a gold: 13 on a contest
+    int goals = 0, goals_total = 0;   // goal-skater pairs: 10 goals x 19 skaters on a goal level
+    int golds = 0, golds_total = 0;   // skaters with a gold: 19 on a contest
     int got() const { return gaps + goals + golds; }
     int total() const { return gaps_total + goals_total + golds_total; }
 };
@@ -2284,14 +2284,14 @@ inline Completion level_completion(const std::vector<Visit>& visits, const std::
         out.gaps = std::min(static_cast<int>(gaps_found(here).size()), out.gaps_total);
     }
     if (level_goals(level) != nullptr) {
-        out.goals_total = kGoalsALevel * kProCount;
+        out.goals_total = kGoalsALevel * kSkaterCount;
         for (const GoalRow& g : goal_checklist(here, level)) {
-            out.goals += g.got ? pro_count(g.time.skater_ids).pros : 0;
+            out.goals += g.got ? skater_count(g.time.skater_ids) : 0;
         }
     }
     if (is_contest_level(level)) {
-        out.golds_total = kProCount;
-        out.golds = pro_count(contest_golds(runs, level).skaters).pros;
+        out.golds_total = kSkaterCount;
+        out.golds = skater_count(contest_golds(runs, level).skaters);
     }
     return out;
 }

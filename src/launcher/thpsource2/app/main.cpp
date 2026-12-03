@@ -1475,7 +1475,7 @@ private:
         {   // as Stats; a gold dot at its corner after a run that set a new best, until the page is opened
             ImGui::SetCursorPos(ImVec2(x, y));
             lit(on_scores);
-            const bool pressed = ImGui::Button("Leaderboards", ImVec2(scores_w, height));
+            const bool pressed = ImGui::Button("Leaderboard", ImVec2(scores_w, height));
             if (on_scores) {
                 ImGui::PopStyleColor();
             }
@@ -2142,7 +2142,7 @@ private:
             ImGui::EndChild();
         };
         if (view == View::Scores) {   // the header's gold button opens the board: a page of its own, the footer is the settings' (Quick Start and PLAY stay)
-            page_title("Leaderboards", "");
+            page_title("Leaderboard", "");
             ImGui::BeginChild("##scorespage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
             scores_page();
             ImGui::EndChild();
@@ -3071,11 +3071,14 @@ private:
     }
 
     // One of the top row's big numbers: its value large, its name small under it
+    // one group, so a tooltip after it shows over the number as well as over its label
     void big_number(const char* label, const std::string& value) {
+        ImGui::BeginGroup();
         ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 2.0f);
         ImGui::TextUnformatted(value.c_str());
         ImGui::PopFont();
         ImGui::TextColored(kDim, "%s", label);
+        ImGui::EndGroup();
     }
 
     // The Stats page's sub-pages (remembered while the launcher runs; --page stats-<name>)
@@ -3090,7 +3093,10 @@ private:
             const float row_left = ImGui::GetCursorPosX();
             const float row_right = row_left + ImGui::GetContentRegionAvail().x;
             ImGui::BeginGroup();
-            segmented("##statssub", stats_sub, kStatsPages, kStatsPageCount);
+            if (segmented("##statssub", stats_sub, kStatsPages, kStatsPageCount)) {   // another tab: each opens on its grid, never on a level or skater left open
+                stats_level = -1;
+                stats_skater = -1;
+            }
             ImGui::EndGroup();
             if (stat_file.bad_lines > 0) {
                 const std::string skipped = std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped";
@@ -3379,7 +3385,8 @@ private:
         ImGui::Dummy(ImVec2(box, box));
     }
 
-    void share_bar(float share, const std::string& text, ImVec4 colour, float width) {
+    // `right`: a second, dim text at the bar's right end (the Top ten's "77 times · 94% landed")
+    void share_bar(float share, const std::string& text, ImVec4 colour, float width, const std::string& right = std::string()) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const float h = ImGui::GetTextLineHeight();
@@ -3388,6 +3395,11 @@ private:
             draw->AddRectFilled(at, ImVec2(at.x + std::max(width * std::min(share, 1.0f), px(2.0f)), at.y + h), ImGui::GetColorU32(colour), px(3.0f));
         }
         draw->AddText(ImVec2(at.x + px(6.0f), at.y), ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+        if (!right.empty()) {
+            const float w = ImGui::CalcTextSize(right.c_str()).x;
+            const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            draw->AddText(ImVec2(at.x + width - w - px(6.0f), at.y), ImGui::GetColorU32(ImVec4(dim.x, dim.y, dim.z, 0.72f)), right.c_str());
+        }
         ImGui::Dummy(ImVec2(width, h));
     }
 
@@ -3555,9 +3567,7 @@ private:
                 } else {   // a skater's time and every point scored with them
                     const std::vector<st::Visit> theirs = st::skater_visits(visits, p.id);
                     if (st::has_points(theirs)) {
-                        ImGui::Text("%s, %s points", st::duration_text(p.millis).c_str(), st::points_text(st::total_points(theirs)).c_str());
-                    } else {
-                        ImGui::TextUnformatted(st::duration_text(p.millis).c_str());
+                        ImGui::Text("%s points", st::points_text(st::total_points(theirs)).c_str());
                     }
                 }
                 if (levels) {
@@ -3571,10 +3581,11 @@ private:
                 } else {
                     const std::vector<st::Visit> mine = st::skater_visits(visits, p.id);
                     const st::Pick trick = st::signature_trick(mine);
-                    const std::string line = p.has_dist ? st::distance_text(p.dist, units) : std::string();
-                    if (!line.empty()) {
-                        ImGui::TextColored(kDim, "%s", line.c_str());
+                    std::string line = st::duration_text(p.millis) + " skating";   // time first, then distance
+                    if (p.has_dist) {
+                        line += " \xC2\xB7 " + st::distance_text(p.dist, units);
                     }
+                    ImGui::TextColored(kDim, "%s", line.c_str());
                     if (trick.any) {
                         ImGui::TextColored(kDim, "Signature: %s", trick.name.c_str());
                     }
@@ -3661,7 +3672,7 @@ private:
         if (!board_loaded) {
             load_scores();
         }
-        // the completion first: a level's gaps, its goals with each pro and its contest's gold with each pro; a skater's career (every goal and the three golds)
+        // the completion first: a level's gaps, its goals with each skater and its contest's gold with each skater; a skater's career (every goal and the three golds)
         int done = 0, of = 0;
         std::string done_tip;
         if (level) {
@@ -3672,12 +3683,14 @@ private:
                 done_tip += "Gaps found: " + std::to_string(c.gaps) + " / " + std::to_string(c.gaps_total) + "\n";
             }
             if (c.goals_total > 0) {
-                done_tip += "Goals with each pro: " + std::to_string(c.goals) + " / " + std::to_string(c.goals_total) + "\n";
+                done_tip += "Goals with each skater: " + std::to_string(c.goals) + " / " + std::to_string(c.goals_total) + "\n";
             }
             if (c.golds_total > 0) {
-                done_tip += "Pros with a gold: " + std::to_string(c.golds) + " / " + std::to_string(c.golds_total) + "\n";
+                done_tip += "Skaters with a gold: " + std::to_string(c.golds) + " / " + std::to_string(c.golds_total) + "\n";
             }
-            done_tip += "Bonus skaters count toward none of it.";
+            if (!done_tip.empty()) {
+                done_tip.pop_back();   // no blank line at the end
+            }
         } else {
             const st::Career career = st::skater_career(all, id, board.records);
             done = career.got;
@@ -3755,8 +3768,8 @@ private:
                 if (tc.landed <= 0 || st::trick_kind(tc.name) == st::TrickKind::bonus) {
                     continue;
                 }
-                share_bar(static_cast<float>(tc.landed) / static_cast<float>(top), st::shown_name(tc.name) + "  " + sc::thousands(tc.landed),
-                          ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), bar_w);
+                share_bar(static_cast<float>(tc.landed) / static_cast<float>(top), st::shown_name(tc.name), ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), bar_w,
+                          sc::thousands(tc.landed) + (tc.landed == 1 ? " time" : " times"));   // as the Tricks page's Top ten
                 if (++shown == 5) {
                     break;
                 }
@@ -3803,9 +3816,12 @@ private:
                 if (gaps.empty()) {
                     ImGui::TextColored(kDim, "%s", "None yet.");
                 }
+                // the gaps found as tiles, as the trick checklists are (the ones not found stay hidden: the checklist has no names for them); the tip says how often
+                std::vector<st::ChecklistTrick> tiles;
                 for (const st::GapFound& g : gaps) {
-                    ImGui::BulletText("%s%s", g.name.c_str(), g.times > 1 ? (" x " + sc::thousands(g.times)).c_str() : "");
+                    tiles.push_back(st::ChecklistTrick{g.name, g.times});
                 }
+                stats_chips(tiles, bar_w);
             }
             ImGui::TableNextColumn();
             if (!level) {
@@ -3816,8 +3832,8 @@ private:
                 const auto got = std::count_if(goals.begin(), goals.end(), [](const st::GoalRow& g) { return g.got; });
                 stats_heading(("Career goals: " + std::to_string(got) + " / " + std::to_string(goals.size())).c_str());
                 for (const st::GoalRow& g : goals) {
-                    const st::ProCount who = st::pro_count(g.time.skater_ids);
-                    stats_mark(!g.got ? 0 : who.pros >= st::kProCount ? 2 : 1);   // a tick: every pro got it; a dot: someone did
+                    const int who = st::skater_count(g.time.skater_ids);
+                    stats_mark(!g.got ? 0 : who >= st::kSkaterCount ? 2 : 1);   // a tick: every skater got it; a dot: someone did
                     ImGui::SameLine(0.0f, px(6.0f));
                     if (!g.got) {
                         ImGui::TextColored(kDim, "%s", g.words.c_str());
@@ -3825,9 +3841,9 @@ private:
                     }
                     ImGui::TextUnformatted(g.words.c_str());
                     ImGui::SameLine(0.0f, px(8.0f));
-                    // "fastest 1:42 · 3 / 13 pros + 2 bonus": the fastest in every mode, the pros and the bonus skaters who got it (named in the tooltip with who set the fastest)
+                    // "fastest 1:42 · 3 / 19 skaters": the fastest in every mode and the skaters who got it (named in the tooltip with who set the fastest)
                     std::string line = g.time.best >= 0 ? "fastest " + st::moment_text(g.time.best) + " \xc2\xb7 " : std::string();
-                    line += st::pro_count_text(who);
+                    line += st::skater_count_text(who);
                     ImGui::TextColored(kDim, "%s", line.c_str());
                     if (ImGui::IsItemHovered()) {
                         std::string names;
@@ -3938,7 +3954,7 @@ private:
             ImGui::TextColored(kDim, "%s", "No gold yet");
         }
         ImGui::PopFont();
-        ImGui::TextColored(kDim, "%s", st::pro_count_text(st::pro_count(g.skaters)).c_str());
+        ImGui::TextColored(kDim, "%s", st::skater_count_text(st::skater_count(g.skaters)).c_str());
         ImGui::EndGroup();
         ImGui::EndGroup();
         if (ImGui::IsItemHovered()) {
@@ -4130,7 +4146,7 @@ private:
             }
             ImGui::Spacing();
         }
-        // the top ten: bars of landings, the switch share and (S11 on) the landing rate
+        // the top ten: bars of landings, the times and (S11 on) the landing rate
         if (ImGui::BeginTable("##trickcols", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
             ImGui::TableNextColumn();
             stats_heading("Top ten");
@@ -4142,14 +4158,12 @@ private:
                     continue;
                 }
                 top = std::max(top, t.landed);
-                std::string text = st::shown_name(t.name) + "  " + sc::thousands(t.landed);
-                if (t.switched > 0) {
-                    text += ", " + st::percent_text((t.switched * 1000 + t.landed / 2) / t.landed) + " switch";
-                }
+                // "Kickflip" at the left, "77 times · 94% landed" at the right (the rate once bails are counted)
+                std::string right = sc::thousands(t.landed) + (t.landed == 1 ? " time" : " times");
                 if (bailed) {
-                    text += ", lands " + st::percent_text(st::landing_rate(t));
+                    right += " \xc2\xb7 " + st::percent_text(st::landing_rate(t)) + " landed";
                 }
-                share_bar(static_cast<float>(t.landed) / static_cast<float>(top), text, ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), bar_w);
+                share_bar(static_cast<float>(t.landed) / static_cast<float>(top), st::shown_name(t.name), ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), bar_w, right);
                 if (++shown == 10) {
                     break;
                 }
@@ -4208,7 +4222,8 @@ private:
             ImGui::TextColored(kDim, "%s", "None yet: go skate.");
             return;
         }
-        const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
+        // at most three across: the nine records make a full 3 x 3
+        const int columns = std::clamp(static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)), 1, 3);
         const float tile_h = ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetFontSize() * 1.5f + px(24.0f);
         if (!ImGui::BeginTable("##records", columns, ImGuiTableFlags_SizingStretchSame)) {
             return;
@@ -4997,105 +5012,176 @@ private:
         }
     }
 
-    // The Last run card: how long the game was played and the session's runs (the last four), the new bests marked. The whole card is one button (a click,
-    // or A on it, opens High Scores on the last run's board); the x at its top right puts it away
-    // The Last run card's height: its title row and its lines (the last four runs or rounds, a Split Screen's tally)
-    float last_card_height() const {
+    // The Last run card: a gold strip down its left edge; "LAST RUN · played 12 min" and a round x; the session's last result in large type with a "New best"
+    // pill, what it was under it ("Speed run · School II · Tony Hawk"); then, under a hairline, the runs before it (up to three) a small row each. A Split Screen's
+    // card has its last round as the large line, the rounds before it as rows and the tally under them. The whole card is one button (a click, or A on it, opens
+    // the Leaderboard on the last run's board); the x puts it away.
+    struct LastCardLayout {
+        float pad = 0.0f, strip = 0.0f, title_h = 0.0f, hero_size = 0.0f, hero_h = 0.0f, rule_h = 0.0f, line_h = 0.0f;
+        std::size_t rows = 0;   // the small rows under the rule (the tally among them)
+        bool hero = false;
+        float height = 0.0f;
+    };
+    LastCardLayout last_card_layout() const {
         namespace sr = opentony::splitrounds;
-        const float pad = px(14.0f);
-        const std::size_t first = last_card_runs.size() > 4 ? last_card_runs.size() - 4 : 0;
-        const std::size_t first_round = last_card_rounds.size() > 4 ? last_card_rounds.size() - 4 : 0;
-        const std::string tally = sr::tally_text(last_card_rounds);
-        const std::size_t lines = !last_card_rounds.empty() ? last_card_rounds.size() - first_round + (tally.empty() ? 0 : 1)
-                                  : last_card_runs.empty()  ? 1
-                                                            : last_card_runs.size() - first;
-        return pad * 2.0f + ImGui::GetFrameHeight() + px(4.0f) + static_cast<float>(lines) * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().ItemSpacing.y;
+        LastCardLayout l;
+        l.pad = px(14.0f);
+        l.strip = px(5.0f);
+        l.title_h = ImGui::GetFrameHeight();
+        l.line_h = ImGui::GetTextLineHeightWithSpacing();
+        l.hero_size = ImGui::GetStyle().FontSizeBase * 1.85f;
+        if (!last_card_rounds.empty()) {
+            l.hero = true;
+            l.rows = std::min<std::size_t>(last_card_rounds.size() - 1, 3) + (sr::tally_text(last_card_rounds).empty() ? 0 : 1);
+        } else if (!last_card_runs.empty()) {
+            l.hero = true;
+            l.rows = std::min<std::size_t>(last_card_runs.size() - 1, 3);
+        }
+        l.hero_h = l.hero ? px(6.0f) + l.hero_size + px(2.0f) + ImGui::GetTextLineHeight() : px(4.0f) + ImGui::GetTextLineHeight();
+        l.rule_h = l.rows > 0 ? px(14.0f) : 0.0f;
+        l.height = l.pad * 2.0f + l.title_h + l.hero_h + l.rule_h + static_cast<float>(l.rows) * l.line_h - (l.rows > 0 ? ImGui::GetStyle().ItemSpacing.y : 0.0f);
+        return l;
     }
+    float last_card_height() const { return last_card_layout().height; }
 
     void last_run_card(float width) {
         namespace sc = opentony::scores;
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float pad = px(14.0f);
-        const float title_h = ImGui::GetFrameHeight();
-        const float line_h = ImGui::GetTextLineHeightWithSpacing();
-        const std::size_t first = last_card_runs.size() > 4 ? last_card_runs.size() - 4 : 0;   // the last four
-        // a Split Screen's card: its rounds (the last four) and, after more than one, the tally
         namespace sr = opentony::splitrounds;
-        const std::size_t first_round = last_card_rounds.size() > 4 ? last_card_rounds.size() - 4 : 0;
-        const std::string tally = sr::tally_text(last_card_rounds);
-        const float height = last_card_height();
+        const LastCardLayout l = last_card_layout();
         const ImVec2 min = ImGui::GetCursorScreenPos();
         nav_target(0, 7);   // the left column's last stop, under the form
         ImGui::SetNextItemAllowOverlap();   // the x over it takes the pointer first
-        const bool open = ImGui::InvisibleButton("##lastrun", ImVec2(width, height)) && !last_card_runs.empty();
+        const bool open = ImGui::InvisibleButton("##lastrun", ImVec2(width, l.height)) && !last_card_runs.empty();
         nav_spot(0, 7, true);
         const bool hot = !last_card_runs.empty() && (ImGui::IsItemHovered() || ImGui::IsItemFocused());
         if (!last_card_runs.empty()) {
-            tooltip("View in Leaderboards.");
+            tooltip("View in Leaderboard.");
         }
         const ImVec2 max = ImGui::GetItemRectMax();
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        const float rounding = px(6.0f);
-        draw->AddRectFilled(min, max, ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hot ? 0.17f : 0.10f)), rounding);
-        draw->AddRect(min, max, ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hot ? 0.95f : 0.45f)), rounding, hot ? px(2.0f) : px(1.0f));
-        // the title row: "Last run", how long it was played, and the x
         ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
-        const float base = style.FontSizeBase;
-        const float title_size = base * 1.1f;
-        const float title_y = min.y + pad + (title_h - title_size) * 0.5f;
-        draw->AddText(heading, title_size, ImVec2(min.x + pad, title_y), ImGui::GetColorU32(ImGuiCol_Text), "Last run");
+        const float base = ImGui::GetStyle().FontSizeBase;
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        const auto tint = [&gold](float a) { return ImGui::GetColorU32(ImVec4(gold.x, gold.y, gold.z, a)); };
+        const ImU32 dim = ImGui::GetColorU32(kDim);
+        const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+        const float rounding = px(8.0f);
+        // the card: a gold wash that fades to the right, the strip at the left edge, a fine edge (brighter under the pointer)
+        draw->AddRectFilled(min, max, tint(hot ? 0.10f : 0.05f), rounding);
+        {
+            const float fade_w = std::min(width * 0.55f, px(260.0f));
+            const ImVec2 lo(min.x + l.strip, min.y + px(1.0f)), hi(min.x + l.strip + fade_w, max.y - px(1.0f));
+            draw->AddRectFilledMultiColor(lo, hi, tint(0.12f), tint(0.0f), tint(0.0f), tint(0.12f));
+        }
+        draw->AddRectFilled(min, ImVec2(min.x + l.strip, max.y), tint(hot ? 1.0f : 0.85f), rounding, ImDrawFlags_RoundCornersLeft);
+        draw->AddRect(min, max, tint(hot ? 0.85f : 0.28f), rounding, hot ? px(1.5f) : px(1.0f));
+        const float left = min.x + l.strip + l.pad;
+        // the title row: LAST RUN in small gold capitals, then how long it was played
+        const float label_size = base * 0.9f;
+        const float title_mid = min.y + l.pad + l.title_h * 0.5f;
+        draw->AddText(heading, label_size, ImVec2(left, title_mid - label_size * 0.5f), tint(1.0f), "LAST RUN");
         if (!last_card_played.empty()) {
-            const float after = heading->CalcTextSizeA(title_size, FLT_MAX, 0.0f, "Last run").x + px(10.0f);
-            draw->AddText(ImVec2(min.x + pad + after, min.y + pad + (title_h - ImGui::GetFontSize()) * 0.5f), ImGui::GetColorU32(kDim), last_card_played.c_str());
+            const float after = left + heading->CalcTextSizeA(label_size, FLT_MAX, 0.0f, "LAST RUN").x + px(8.0f);
+            const std::string played = "\xc2\xb7  " + last_card_played;
+            draw->AddText(ImVec2(after, title_mid - ImGui::GetFontSize() * 0.5f), dim, played.c_str());
         }
-        // the runs, under it
-        float y = min.y + pad + title_h + px(4.0f);
-        for (std::size_t k = first_round; k < last_card_rounds.size(); ++k, y += line_h) {
-            const sr::Round& r = last_card_rounds[k];
+        // the large line and what it was
+        float y = min.y + l.pad + l.title_h;
+        const auto pill = [&](float x, float mid, const char* text) {   // a gold "New best" pill, centred on `mid`
+            const float size = base * 0.8f;
+            const ImVec2 t = heading->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+            const float ph = size + px(6.0f);
+            const ImVec2 lo(x, mid - ph * 0.5f), hi(x + t.x + px(16.0f), mid + ph * 0.5f);
+            draw->AddRectFilled(lo, hi, tint(0.22f), ph * 0.5f);
+            draw->AddRect(lo, hi, tint(0.70f), ph * 0.5f);
+            draw->AddText(heading, size, ImVec2(lo.x + px(8.0f), mid - size * 0.5f), tint(1.0f), text);
+        };
+        const auto is_best = [this](const sc::Record& r) {
+            return std::any_of(last_card_bests.begin(), last_card_bests.end(), [&r](const sc::Record& b) { return b.order == r.order; });
+        };
+        const auto round_where = [](const sr::Round& r) {
             const std::string level = r.level >= 0 && r.level < static_cast<int>(kLevelNames.size()) ? kLevelNames[static_cast<std::size_t>(r.level)] : "?";
-            const std::string what = sr::mode_name(r.mode) + ", " + level + ":";
-            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(ImGuiCol_Text), what.c_str());
-            const float x = min.x + pad + ImGui::CalcTextSize(what.c_str()).x + px(8.0f);
-            draw->AddText(heading, base, ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), sr::round_text(r).c_str());
-        }
-        if (!tally.empty()) {
-            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(kDim), tally.c_str());
-            y += line_h;
-        }
-        if (last_card_runs.empty() && last_card_rounds.empty()) {
-            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(kDim),
-                          last_mode == kLastModeSplit ? "No results recorded for this session."
-                                                      : "No results recorded for this session.");
-        }
-        for (std::size_t k = first; k < last_card_runs.size(); ++k, y += line_h) {
-            const sc::Record& r = last_card_runs[k];
-            const bool fresh = std::any_of(last_card_bests.begin(), last_card_bests.end(), [&r](const sc::Record& b) { return b.order == r.order; });
-            const std::string what = std::string(run_kind(r.mode)) + ", " + r.level_name + ":";
-            float x = min.x + pad;
-            draw->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), what.c_str());
-            x += ImGui::CalcTextSize(what.c_str()).x + px(8.0f);
-            const std::string value = run_value(r);
-            draw->AddText(heading, base, ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), value.c_str());
-            x += heading->CalcTextSizeA(base, FLT_MAX, 0.0f, value.c_str()).x + px(10.0f);
+            return sr::mode_name(r.mode) + " \xc2\xb7 " + level;
+        };
+        const auto run_where = [](const sc::Record& r) {
+            std::string where = std::string(run_kind(r.mode)) + " \xc2\xb7 " + r.level_name;
+            if (!r.skater_name.empty()) {
+                where += " \xc2\xb7 " + r.skater_name;
+            }
+            return where;
+        };
+        if (!l.hero) {
+            draw->AddText(ImVec2(left, y + px(4.0f)), dim, "No results recorded for this session.");
+        } else {
+            std::string big, under;
+            bool fresh = false;
+            if (!last_card_rounds.empty()) {
+                big = sr::round_text(last_card_rounds.back());
+                under = round_where(last_card_rounds.back());
+            } else {
+                const sc::Record& r = last_card_runs.back();
+                big = run_value(r);
+                under = run_where(r);
+                fresh = is_best(r);
+            }
+            const float hero_y = y + px(6.0f);
+            draw->AddText(heading, l.hero_size, ImVec2(left, hero_y), ink, big.c_str());
             if (fresh) {
-                draw->AddText(heading, base, ImVec2(x, y), ImGui::GetColorU32(kGold), "New best!");
+                pill(left + heading->CalcTextSizeA(l.hero_size, FLT_MAX, 0.0f, big.c_str()).x + px(12.0f), hero_y + l.hero_size * 0.55f, "NEW BEST");
+            }
+            draw->AddText(ImVec2(left, hero_y + l.hero_size + px(2.0f)), dim, under.c_str());
+        }
+        y += l.hero_h;
+        // the rows before it, under a hairline
+        if (l.rows > 0) {
+            const float rule_y = std::floor(y + l.rule_h * 0.5f) + 0.5f;
+            draw->AddLine(ImVec2(left, rule_y), ImVec2(max.x - l.pad, rule_y), tint(0.25f), 1.0f);
+            y += l.rule_h;
+            const float value_w = heading->CalcTextSizeA(base, FLT_MAX, 0.0f, "00:00.00").x + px(14.0f);
+            const auto row = [&](const std::string& value, const std::string& where, bool best) {
+                draw->AddText(heading, base, ImVec2(left, y), ink, value.c_str());
+                const float x = left + std::max(value_w, heading->CalcTextSizeA(base, FLT_MAX, 0.0f, value.c_str()).x + px(10.0f));
+                draw->AddText(ImVec2(x, y), dim, where.c_str());
+                if (best) {
+                    const char* mark = "New best";
+                    const float w = heading->CalcTextSizeA(base * 0.85f, FLT_MAX, 0.0f, mark).x;
+                    draw->AddText(heading, base * 0.85f, ImVec2(max.x - l.pad - w, y + base * 0.08f), tint(1.0f), mark);
+                }
+                y += l.line_h;
+            };
+            if (!last_card_rounds.empty()) {
+                const std::size_t end = last_card_rounds.size() - 1;
+                for (std::size_t k = end > 3 ? end - 3 : 0; k < end; ++k) {
+                    row(sr::round_text(last_card_rounds[k]), round_where(last_card_rounds[k]), false);
+                }
+                const std::string tally = sr::tally_text(last_card_rounds);
+                if (!tally.empty()) {
+                    draw->AddText(ImVec2(left, y), dim, tally.c_str());
+                    y += l.line_h;
+                }
+            } else {
+                const std::size_t end = last_card_runs.size() - 1;
+                for (std::size_t k = end; k-- > (end > 3 ? end - 3 : 0);) {   // newest first, under the newest of all
+                    row(run_value(last_card_runs[k]), run_where(last_card_runs[k]), is_best(last_card_runs[k]));
+                }
             }
         }
-        // the x: a round button at the top right, centred on the title row
-        const float d = title_h * 0.95f;
+        // the x: a round button on the title row, its cross on the pixel grid so it sits in the middle of the circle
+        const float d = std::floor(l.title_h * 0.9f);
         const ImVec2 after_card = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(max.x - pad * 0.6f - d, min.y + pad + (title_h - d) * 0.5f));
+        ImGui::SetCursorScreenPos(ImVec2(std::floor(max.x - l.pad * 0.65f - d), std::floor(title_mid - d * 0.5f)));
         const bool close = ImGui::InvisibleButton("##dismiss", ImVec2(d, d));
         const bool close_hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         tooltip("Put the card away.");
-        const ImVec2 c((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
-        if (close_hot) {
-            draw->AddCircleFilled(c, d * 0.5f, ImGui::GetColorU32(ImGuiCol_FrameBgHovered), 24);
-        }
-        const float arm = d * 0.2f;
-        const ImU32 ink = ImGui::GetColorU32(close_hot ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kDim);
-        draw->AddLine(ImVec2(c.x - arm, c.y - arm), ImVec2(c.x + arm, c.y + arm), ink, px(2.0f));
-        draw->AddLine(ImVec2(c.x - arm, c.y + arm), ImVec2(c.x + arm, c.y - arm), ink, px(2.0f));
+        const ImVec2 bmin = ImGui::GetItemRectMin();
+        const ImVec2 c(bmin.x + d * 0.5f, bmin.y + d * 0.5f);
+        draw->AddCircleFilled(c, d * 0.5f, close_hot ? ImGui::GetColorU32(ImGuiCol_FrameBgHovered) : tint(0.10f), 32);
+        draw->AddCircle(c, d * 0.5f - 0.5f, tint(close_hot ? 0.75f : 0.35f), 32, 1.0f);
+        const float arm = std::floor(d * 0.18f) + 0.5f;
+        const ImU32 cross = close_hot ? ink : ImGui::GetColorU32(ImVec4(kDim.x, kDim.y, kDim.z, 1.0f));
+        const float thick = std::max(px(1.8f), 1.0f);
+        draw->AddLine(ImVec2(c.x - arm, c.y - arm), ImVec2(c.x + arm, c.y + arm), cross, thick);
+        draw->AddLine(ImVec2(c.x - arm, c.y + arm), ImVec2(c.x + arm, c.y - arm), cross, thick);
         ImGui::SetCursorScreenPos(after_card);
         if (close) {
             last_card = false;
@@ -6312,7 +6398,7 @@ private:
             hints.push_back({SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, nullptr, "Board"});
         }
         if (view != View::Scores) {
-            hints.push_back({north, nullptr, "Leaderboards"});
+            hints.push_back({north, nullptr, "Leaderboard"});
         }
         hints.push_back({SDL_GAMEPAD_BUTTON_START, nullptr, view == View::Settings ? "Done" : "Settings"});
         hints.push_back({SDL_GAMEPAD_BUTTON_BACK, "F11", pad_input ? "Hold: Desktop" : "Desktop"});

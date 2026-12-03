@@ -386,15 +386,16 @@ void test_settings() {
             Settings pick = boxes;
             shuffle_quick_start(pick, k * 2654435761u);
             picks_ok = picks_ok && !skater_is_custom(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
-                       pick.time_of_day >= 0 && pick.time_of_day <= kDayToNight && pick.weather >= 0 && pick.weather < static_cast<int>(kWeatherNames.size()) && pick.quick_level >= 0 && pick.quick_level <= 12;
+                       pick.time_of_day >= 0 && pick.time_of_day <= kDayToNight && pick.weather >= 1 && pick.weather < static_cast<int>(kWeatherNames.size()) && pick.quick_level >= 0 && pick.quick_level <= 12;
             seen_skater[pick.quick_skater] = seen_hour[pick.time_of_day] = seen_weather[pick.weather] = seen_level[pick.quick_level] = true;
         }
         CHECK(picks_ok);
         for (bool seen : seen_hour) {
             CHECK(seen);   // Default and Day to Night too
         }
-        for (bool seen : seen_weather) {
-            CHECK(seen);
+        CHECK(!seen_weather[0]);   // never Default (off)
+        for (std::size_t w = 1; w < kWeatherNames.size(); ++w) {
+            CHECK(seen_weather[w]);
         }
         for (bool seen : seen_level) {
             CHECK(seen);
@@ -1364,7 +1365,8 @@ void test_stats(const fs::path& scratch) {
 
     // the Stats page: durations, distances, the lifetime rows and the newest session
     CHECK(st::duration_text(0) == "0 s" && st::duration_text(45999) == "45 s" && st::duration_text(60000) == "1 min" && st::duration_text(3599000) == "59 min" &&
-          st::duration_text(3600000) == "1 h 0 min" && st::duration_text(45240000) == "12 h 34 min" && st::duration_text(-5) == "0 s");
+          st::duration_text(3600000) == "1 h 0 min" && st::duration_text(45240000) == "12 h 34 min" && st::duration_text(-5) == "0 s" &&
+          st::duration_text(86400000) == "1 d 0 h" && st::duration_text(183600000) == "2 d 3 h");
     CHECK(st::distance_text(0) == "0 m" && st::distance_text(291 * 1234) == "1.2 km" && st::distance_text(291 * 999) == "999 m" && st::distance_text(291 * 12345) == "12.3 km");
     CHECK(st::distance_text(5) == "0 m" && st::distance_text(700) == "2.4 m" && st::distance_text(291 * 99) == "99.0 m" && st::distance_text(291 * 100) == "100 m");
     CHECK(st::speed_text(2110) == "26 km/h" && st::speed_text(0) == "0 km/h" && st::moment_text(3449) == "3.4 s" && st::moment_text(3450) == "3.5 s" && st::moment_text(61000) == "1 min");
@@ -1462,18 +1464,18 @@ void test_stats(const fs::path& scratch) {
         // parts over the whole (a hand edit): the whole grows, ground is 0
         const st::StyleMix over = st::style_mix({motion(3, 1, 0, 1000, 900, 900, 0, 0)});
         CHECK(over.total == 1800 && over.millis[static_cast<int>(st::Style::ground)] == 0);
-        // the archetype: under 5 minutes needs time; the typical mix (the person's file) is a Shredder (no line under it); a clear lean names the style
+        // the archetype: under 5 minutes needs time; the typical mix (the person's file) is a Skater (no line under it); a clear lean names the style
         CHECK(!st::archetype(st::style_mix({motion(4, 1, 0, 299999, 200000, 0, 0, 0)})).known);
-        CHECK(st::archetype(mix).known && st::archetype(mix).title == "Shredder" && st::archetype(mix).why.empty());
+        CHECK(st::archetype(mix).known && st::archetype(mix).title == "Skater" && st::archetype(mix).why.empty());
         const st::Archetype air = st::archetype(st::style_mix({motion(5, 1, 0, 600000, 240000, 42000, 24000, 6000)}));   // air 40 %: 1.6 x typical
         CHECK(air.known && air.title == "Air Junkie" && air.why == "40 % of your time in the air (average: 25 %)");
         CHECK(st::archetype(st::style_mix({motion(6, 1, 0, 600000, 150000, 66000, 24000, 6000)})).title == "Rail Rat");          // grind 11 %
         CHECK(st::archetype(st::style_mix({motion(7, 1, 0, 600000, 150000, 42000, 36000, 6000)})).title == "Manual Merchant");   // manual 6 %
         CHECK(st::archetype(st::style_mix({motion(8, 1, 0, 600000, 150000, 42000, 24000, 15000)})).title == "Wall Crawler");     // wall 2.5 %
         // two styles lean alike (grind 1.6 x, manual 1.5 x: under 1.25 x apart): no single one leads
-        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title == "Shredder");
+        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title == "Skater");
         // a lean at 1.4 x is not enough
-        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title == "Shredder");
+        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title == "Skater");
         CHECK(st::percent_text(37) == "3.7 %" && st::percent_text(30) == "3 %" && st::percent_text(264) == "26 %" && st::percent_text(1000) == "100 %");
 
         // Home Turf: most time, a tie to the level visited first
@@ -1543,7 +1545,7 @@ void test_stats(const fs::path& scratch) {
               levels[13].id == 13 && levels[13].bails == 9 && levels[1].has_dist && levels[1].dist == 2000);
         CHECK(st::level_places({one}).size() == 13 && st::visited_count(levels, true) == std::make_pair(1, 13));
         const std::vector<st::Place> skaters = st::skater_places(vs);
-        CHECK(skaters.size() == 20 && skaters[1].visits == 1 && skaters[2].millis == 300000 && st::visited_count(skaters, false) == std::make_pair(3, 20));
+        CHECK(skaters.size() == 19 && skaters[1].visits == 1 && skaters[2].millis == 300000 && st::visited_count(skaters, false) == std::make_pair(3, 19));
         // a level's page works on its visits; a marked visit counts in the time and sets no record
         const std::vector<st::Visit> school = st::level_visits(vs, 1);
         CHECK(school.size() == 2 && st::skater_visits(vs, 0).size() == 1 && st::level_visits(vs, 5).empty());
@@ -1580,7 +1582,7 @@ void test_stats(const fs::path& scratch) {
         // gaps: a bracketed trick line is a gap, not a trick; with the S5 records
         CHECK(st::trick_counts({one}).size() == 1 && st::gaps_found({one}).size() == 1 && st::gaps_found({one})[0].name == "Table transfer" &&
               st::gaps_found({one})[0].times == 2 && st::gaps_found({one})[0].level == 1);
-        CHECK(st::level_places({}).size() == 13 && !st::level_places({})[1].any() && st::skater_places({}).size() == 20);
+        CHECK(st::level_places({}).size() == 13 && !st::level_places({})[1].any() && st::skater_places({}).size() == 19);
     }
     // what a trick's name says
     {
@@ -1770,18 +1772,20 @@ void test_stats(const fs::path& scratch) {
         CHECK((skate_street.golds == 3 && skate_street.skaters == std::vector<int>{0, 4}));
         CHECK(st::contest_golds({silver}, 2).golds == 0 && st::contest_golds({silver}, 2).skaters.empty() && st::contest_golds({other}, 7).golds == 1);
         CHECK(st::is_contest_level(2) && st::is_contest_level(5) && st::is_contest_level(7) && !st::is_contest_level(0) && !st::is_contest_level(8));
-        // the pros (the first 13) and the bonus skaters (the created and secret ones): "3 / 13 pros + 2 bonus"
-        CHECK(st::is_pro(0) && st::is_pro(12) && !st::is_pro(13) && !st::is_pro(19) && !st::is_pro(-1) && st::kBonusCount == 7);
-        CHECK(st::pro_count_text(st::pro_count({0, 4, 4, 12, 17, 19})) == "3 / 13 pros + 2 bonus" && st::pro_count_text(st::pro_count({})) == "0 / 13 pros");
+        // the roster: every character but the fourth created skater (16), which the game never offers: "5 / 19 skaters"
+        CHECK(st::is_listed_skater(0) && st::is_listed_skater(13) && st::is_listed_skater(15) && !st::is_listed_skater(16) && st::is_listed_skater(19) &&
+              !st::is_listed_skater(20) && !st::is_listed_skater(-1) && st::kSkaterCount == 19);
+        CHECK(st::skater_count({0, 4, 4, 12, 16, 17, 19}) == 5 && st::skater_count_text(5) == "5 / 19 skaters" && st::skater_count_text(st::skater_count({})) == "0 / 19 skaters");
+        CHECK(st::skater_places({}).size() == 19);
         CHECK(goals[1].skater_ids == std::vector<int>({0, 1}));
-        // a level's completion: its gaps (any skater), each goal with each pro, a contest's gold with each pro; one item each
-        st::Visit spidey = make(75, "2026-12-02 10:25:00", "career", 0, 19, 120000);   // a bonus skater's goal counts for nothing
+        // a level's completion: its gaps (any skater), each goal with each of the 19 skaters, a contest's gold with each; one item each
+        st::Visit spidey = make(75, "2026-12-02 10:25:00", "career", 0, 19, 120000);   // a secret skater's goal counts as any other
         spidey.records = {{"goal", 1000, "4. Barrel Hunt"}, {"gap", 2, "[SOME GAP]"}};
         const st::Completion hangar_done = st::level_completion({g1, g2, g3, g4, spidey}, {}, 0);
-        CHECK(hangar_done.goals_total == 130 && hangar_done.goals == 3 && hangar_done.gaps == 1 && hangar_done.gaps_total == st::level_gap_total(0) &&
-              hangar_done.golds_total == 0 && hangar_done.total() == 130 + st::level_gap_total(0) && hangar_done.got() == 4);
+        CHECK(hangar_done.goals_total == 190 && hangar_done.goals == 4 && hangar_done.gaps == 1 && hangar_done.gaps_total == st::level_gap_total(0) &&
+              hangar_done.golds_total == 0 && hangar_done.total() == 190 + st::level_gap_total(0) && hangar_done.got() == 5);
         const st::Completion street = st::level_completion({}, {silver, gold, other, again, third, single}, 5);
-        CHECK(street.golds == 2 && street.golds_total == 13 && street.goals_total == 0 && street.total() == 13 + st::level_gap_total(5));
+        CHECK(street.golds == 2 && street.golds_total == 19 && street.goals_total == 0 && street.total() == 19 + st::level_gap_total(5));
         CHECK(st::level_completion({}, {}, 10).total() == 0);   // Downhill Jam: no goals, no gaps, no contest
         CHECK(st::percent_of(0, 10) == "0%" && st::percent_of(199, 200) == "99%" && st::percent_of(3, 3) == "100%" && st::percent_of(1, 0) == "-");
     }
@@ -2586,7 +2590,7 @@ void test_split_screen() {
             Settings one = shuffled;
             shuffle_split_screen(one, seed);
             CHECK(one.split_time_of_day >= 0 && one.split_time_of_day < static_cast<int>(kTimeOfDayNames.size()));
-            CHECK(one.split_weather >= 0 && one.split_weather < static_cast<int>(kWeatherNames.size()));
+            CHECK(one.split_weather >= 1 && one.split_weather < static_cast<int>(kWeatherNames.size()));   // never Default (off)
             CHECK(one.time_of_day == shuffled.time_of_day && one.weather == shuffled.weather);   // the home page's pair is not touched
             varied = varied || one.split_time_of_day != 0 || one.split_weather != 0;
         }
