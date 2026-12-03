@@ -25,6 +25,9 @@
 //  - a streak is one unbroken stay in one of those (a pause does not break it, it only adds no time). Records `longest_grind_ms`, `longest_grind_dist`,
 //    `longest_manual_ms`, `longest_air_ms`. Hopping from one rail to the next goes through the air, so each rail is its own grind;
 //  - `highest_air`: the most an air streak rose above where it left the ground (the position at the poll before it), in units;
+//  - `biggest_drop`: the most an air streak fell from its highest point (the take-off counts) to where it landed (the first poll of a streak that is not the
+//    air and not a bail), in units. It counts once the landing has gone kDropSettleTicks without a bail: a bail at the landing, or before it, counts for nothing.
+//    A landing step faster than kMaxUnitsPerSecond (a reset to a start point while in the air) is no landing;
 //  - `top_speed`: the length of the velocity (Q12 units per 30 Hz frame at every frame rate, so units a second = |v| x 30 / 4096) held for at least a quarter of a
 //    second of game time: the lowest speed of the last 15 ticks, so a one-poll spike (a collision) never wins. In units a second;
 //  - `longest_clean_ms`: the most skating time between two bails (or the visit's start or end and a bail).
@@ -88,6 +91,7 @@ constexpr std::int64_t kLongestStepTicks = 10 * 60;    // a step longer than thi
 constexpr std::int64_t kIdSpan = 10000;                // visits of one game start: id = start * kIdSpan + the visit's number
 constexpr double kMaxUnitsPerSecond = 6000.0;          // faster than this between two polls is a teleport (top speed ~2,100 units/s; a bail's throw ~3,600)
 constexpr std::uint32_t kSpeedHoldTicks = 15;          // a top speed counts when held for a quarter of a second
+constexpr std::uint32_t kDropSettleTicks = 30;         // a drop counts when half a second after its landing has gone without a bail
 constexpr double kQ12 = 4096.0;
 constexpr std::uint32_t kStackMax = 200;               // the trick stack's entries (Panel, hud_panel.hpp)
 constexpr std::size_t kNameMax = 64;                   // a trick's or a gap's name is read up to this many bytes
@@ -307,6 +311,10 @@ private:
         best_grind_dist_ = 0.0;
         takeoff_y_ = 0;
         highest_air_ = 0.0;
+        peak_y_ = 0;
+        drop_pending_ = 0.0;
+        drop_since_ = 0;
+        biggest_drop_ = 0.0;
         speeds_ = 0;
         top_speed_ = 0.0;
         clean_ticks_ = 0;
@@ -442,13 +450,36 @@ private:
                 }
             }
         }
+        // a drop waiting on its landing: a bail drops it; half a second clean keeps it
+        if (drop_pending_ > 0.0) {
+            if (bailing) {
+                drop_pending_ = 0.0;
+            } else if (static_cast<std::int64_t>(s.game_time) - static_cast<std::int64_t>(drop_since_) >= kDropSettleTicks) {
+                biggest_drop_ = (std::max)(biggest_drop_, drop_pending_);
+                drop_pending_ = 0.0;
+            }
+        }
         if (now != streak_) {   // a new streak; the air's take-off is where the skater was at the poll before
+            if (streak_ == Doing::air && now != Doing::none && prev_skating_ && prev_doing_ == Doing::air && delta <= kLongestStepTicks) {   // a landing
+                const double dx = static_cast<double>(s.pos[0]) - prev_pos_[0];
+                const double dy = static_cast<double>(s.pos[1]) - prev_pos_[1];
+                const double dz = static_cast<double>(s.pos[2]) - prev_pos_[2];
+                const double limit = kMaxUnitsPerSecond * kQ12 * static_cast<double>((std::max)(delta, std::int64_t{1})) / kTicksPerSecond;
+                const double fell = (static_cast<double>(s.pos[1]) - peak_y_) / kQ12;   // y points down
+                if (std::sqrt(dx * dx + dy * dy + dz * dz) <= limit && fell > 0.0) {
+                    biggest_drop_ = (std::max)(biggest_drop_, drop_pending_);   // one still waiting was not bailed: it reached this next landing
+                    drop_pending_ = fell;
+                    drop_since_ = s.game_time;
+                }
+            }
             streak_ = now;
             streak_ticks_ = 0;
             streak_grind_ = 0.0;
             takeoff_y_ = prev_skating_ ? prev_pos_[1] : s.pos[1];
+            peak_y_ = (std::min)(takeoff_y_, s.pos[1]);
         }
         if (now == Doing::air) {
+            peak_y_ = (std::min)(peak_y_, s.pos[1]);
             highest_air_ = (std::max)(highest_air_, (static_cast<double>(takeoff_y_) - s.pos[1]) / kQ12);   // y points down
         }
         // the top speed: the lowest of the last quarter second's speeds, once a quarter second of them is there
@@ -714,7 +745,8 @@ private:
             {"longest_manual_ms", best_millis(Doing::manual)},
             {"longest_air_ms", best_millis(Doing::air)},
             {"highest_air", static_cast<std::int64_t>(highest_air_)},
-            {"top_speed", static_cast<std::int64_t>(top_speed_)},
+            {"top_speed", static_cast<std::int64_t>(top_speed_)},   // kept in the file; the Stats pages no longer show it (2026-12-03)
+            {"biggest_drop", static_cast<std::int64_t>(biggest_drop_)},
             {"longest_clean_ms", ticks_to_millis(best_clean_)},
         };
         for (const auto& [key, value] : records) {
@@ -798,6 +830,10 @@ private:
     double best_grind_dist_ = 0.0;
     std::int32_t takeoff_y_ = 0;
     double highest_air_ = 0.0;
+    std::int32_t peak_y_ = 0;          // the air streak's highest point (the least y), Q12
+    double drop_pending_ = 0.0;        // a landed drop waiting out kDropSettleTicks, units
+    std::uint32_t drop_since_ = 0;     // its landing's game time
+    double biggest_drop_ = 0.0;
     std::array<SpeedAt, 256> speed_ring_{};   // a quarter second at up to 1,000 polls a second
     std::size_t speed_next_ = 0;
     std::size_t speeds_ = 0;

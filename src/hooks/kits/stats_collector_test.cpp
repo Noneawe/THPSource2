@@ -669,6 +669,58 @@ void test_the_highest_air() {   // up 700 units from the lip and back down below
     CHECK(near(record(v, "longest_air_ms"), 1100, 34));
 }
 
+void test_the_biggest_drop() {   // up 150 from a roof, then 1,300 down to the ground below it: a drop of 1,300 from the top (y points down)
+    Rig r("drop");
+    r.level_start();
+    r.s.landed = 1;
+    r.moving(1000, 0, 0);
+    r.play(60);
+    r.doing(2);
+    r.moving(1000, -600, 0);
+    r.play(15);   // up 150
+    r.moving(1000, 1300, 0);
+    r.play(60);   // down 1,300: 1,150 below the take-off
+    r.doing(0);
+    r.moving(1000, 0, 0);
+    r.play(60);   // landed clean
+    // a bigger one bailed at the landing counts for nothing
+    r.doing(2);
+    r.moving(1000, 4000, 0);
+    r.play(60);   // down 4,000
+    r.doing(0, 0, 1);
+    r.moving(0, 0, 0);
+    r.play(60);
+    r.doing(0);
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(near(record(v, "biggest_drop"), 1300, 25));
+    CHECK(near(record(v, "highest_air"), 150, 25));
+    CHECK(record(v, "top_speed") > 1000);   // still recorded (the falls are faster than the roll)
+}
+
+void test_a_drop_bailed_after_landing_does_not_count() {   // lands, then bails within half a second
+    Rig r("dropbail");
+    r.level_start();
+    r.s.landed = 1;
+    r.moving(1000, 0, 0);
+    r.play(60);
+    r.doing(2);
+    r.moving(1000, 1000, 0);
+    r.play(60);   // down 1,000
+    r.doing(0);
+    r.moving(1000, 0, 0);
+    r.play(6);
+    r.doing(0, 0, 1);   // the bail comes a fifth of a second after touching down
+    r.moving(0, 0, 0);
+    r.play(60);
+    r.doing(0);
+    r.play(30);
+    r.to_shell();
+    const st::Visit v = r.read().visits.at(0);
+    CHECK(record(v, "biggest_drop") == 0);
+}
+
 void test_a_bail_is_not_air_and_breaks_the_clean_run() {
     Rig r("bail");
     r.level_start();
@@ -1142,6 +1194,8 @@ int main() {
     test_a_teleport_is_no_distance();
     test_a_spike_is_no_top_speed();
     test_the_highest_air();
+    test_the_biggest_drop();
+    test_a_drop_bailed_after_landing_does_not_count();
     test_a_bail_is_not_air_and_breaks_the_clean_run();
     test_a_pause_does_not_break_a_grind();
     test_a_checkpoint_has_the_motion_so_far();

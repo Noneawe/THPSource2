@@ -3659,7 +3659,7 @@ private:
         }
         ImGui::Spacing();
         const st::Totals t = st::lifetime(mine);
-        if (ImGui::BeginTable("##placenumbers", 4, ImGuiTableFlags_SizingStretchSame)) {
+        if (ImGui::BeginTable("##placenumbers", 5, ImGuiTableFlags_SizingStretchSame)) {
             const auto cell = [this](const char* label, const std::string& value) {
                 ImGui::TableNextColumn();
                 big_number(label, value);
@@ -3668,6 +3668,8 @@ private:
             cell("Visits", sc::thousands(t.visits));
             cell("Sessions", sc::thousands(static_cast<std::int64_t>(st::sessions(mine).size())));
             cell("Distance", t.counters.count("dist") != 0 ? st::distance_text(t.counter("dist"), units) : std::string("-"));
+            const std::int64_t pace = st::average_speed(mine);
+            cell("Average speed", pace >= 0 ? st::speed_text(pace, units) : std::string("-"));
             ImGui::EndTable();
         }
         if (level) {   // the level's bests, as on its card

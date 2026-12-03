@@ -1551,8 +1551,20 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::level_best_combo(vs, 1) == 9000 && st::level_best_combo(vs, 0) == -1 && st::level_best_combo(vs, 13) == -1);
         CHECK(st::level_best_combo({one, cheat_combo, free_combo}, 1) == 12000 && st::level_best_combo({cheat_combo}, 1) == -1);
         const auto records = st::record_list(school);   // best_combo is the Levels card's (level_best_combo): not a record
-        CHECK(records.size() == 2 && records[0].first == "top_speed" && records[0].second.value == 2000 && records[1].first == "longest_line");
-        CHECK(st::shown_record("top_speed") && !st::shown_record("best_combo") && !st::shown_record("gap") && !st::shown_record("goal") && st::shown_record("future"));
+        CHECK(records.size() == 1 && records[0].first == "longest_line");   // top_speed is still in the file, no longer shown
+        std::vector<st::Visit> dropped = school;
+        dropped[0].records.push_back({"biggest_drop", 1455, ""});
+        const auto with_drop = st::record_list(dropped);
+        CHECK(with_drop.size() == 2 && with_drop[0].first == "biggest_drop" && st::counter_text("biggest_drop", 1455) == "5.0 m" &&
+              st::key_label("biggest_drop") == "Biggest drop");
+        // the average speed: the distance over the time skating of the visits that count distance (school's: 2,000 units over 420 s)
+        CHECK(st::average_speed(school) == 5 && st::average_speed({}) == -1 && st::average_speed({at(1, "d", 0, 0, 1000, 0)}) == 1000);
+        st::Visit no_dist = at(2, "d", 0, 0, 1000, 0);
+        no_dist.counters.erase("dist");
+        CHECK(st::average_speed({no_dist}) == -1);
+        const auto pace = st::lifetime_rows({at(1, "d", 0, 0, 1000, 0)});
+        CHECK(std::any_of(pace.begin(), pace.end(), [](const st::Row& r) { return r.label == "Average speed" && r.value == "12 km/h"; }));
+        CHECK(!st::shown_record("top_speed") && !st::shown_record("best_combo") && !st::shown_record("gap") && !st::shown_record("goal") && st::shown_record("future"));
         CHECK(st::worst_day(school).any && st::worst_day(school).index == 1 && st::worst_day(school).value == 4 && st::marathon(school).index == 1);
         CHECK(!st::worst_day({at(1, "d", 0, 0, 1000, 0)}).any && !st::marathon({}).any);
         CHECK(st::worst_day({at(1, "d", 0, 0, 1000, 3), at(2, "d", 0, 0, 1000, 3)}).index == 0);   // a tie: the earlier

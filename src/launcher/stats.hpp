@@ -1001,7 +1001,7 @@ inline std::string key_label(const std::string& key) {
     static const std::pair<const char*, const char*> kNames[] = {
         {"tricks", "Tricks landed"}, {"bails", "Bails"}, {"dist", "Distance"}, {"grind_dist", "Grind distance"}, {"air_ms", "Time in the air"},
         {"grind_ms", "Time grinding"}, {"manual_ms", "Time in manuals"}, {"wall_ms", "Time riding walls"}, {"lip_ms", "Time on lips"},
-        {"top_speed", "Top speed"}, {"highest_air", "Highest air"}, {"longest_air_ms", "Longest air"}, {"longest_grind_ms", "Longest grind"},
+        {"top_speed", "Top speed"}, {"biggest_drop", "Biggest drop"}, {"highest_air", "Highest air"}, {"longest_air_ms", "Longest air"}, {"longest_grind_ms", "Longest grind"},
         {"longest_grind_dist", "Longest grind (distance)"}, {"longest_manual_ms", "Longest manual"}, {"longest_clean_ms", "Longest clean run"},
         {"lines_landed", "Trick lines landed"}, {"perfect", "Perfect landings"}, {"sloppy", "Sloppy landings"}, {"switch", "Switch tricks"},
         {"gaps", "Gaps landed"}, {"cash", "Cash collected"}, {"longest_line", "Longest trick line"}, {"best_combo", "Biggest combo"},
@@ -1035,7 +1035,7 @@ inline std::string counter_text(const std::string& key, std::int64_t value, Unit
     if (ends("_s")) {
         return duration_text(value * 1000);
     }
-    if (key == "dist" || ends("_dist") || key == "highest_air") {
+    if (key == "dist" || ends("_dist") || key == "highest_air" || key == "biggest_drop") {
         return distance_text(value, u);
     }
     if (key == "top_speed") {
@@ -1054,6 +1054,19 @@ inline std::string counter_text(const std::string& key, std::int64_t value, Unit
 }
 
 // Every total the file has, in a fixed order: the time and the visits, then the counters the plan lists first, then any other counter by its key
+// The average speed: the distance over the time skating, of the visits that count distance (S4 on), in units a second; -1 with none. The time has the
+// stops, the bails and the standing in it, so it is the pace of a run, not of the moving parts.
+inline std::int64_t average_speed(const std::vector<Visit>& visits) {
+    std::int64_t dist = 0, millis = 0;
+    for (const Visit& v : visits) {
+        if (v.counters.count("dist") != 0 && v.millis > 0) {
+            dist += std::max<std::int64_t>(v.counter("dist"), 0);
+            millis += v.millis;
+        }
+    }
+    return millis > 0 ? (dist * 1000 + millis / 2) / millis : -1;
+}
+
 inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u = Units::metric) {
     const Totals t = lifetime(visits);
     std::vector<Row> rows;
@@ -1079,6 +1092,9 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
             }
             rows.push_back({key_label(key), counter_text(key, value, u)});
             done.insert(key);
+        }
+        if (std::string_view(key) == "dist" && average_speed(visits) >= 0) {
+            rows.push_back({"Average speed", speed_text(average_speed(visits), u)});
         }
         if (std::string_view(key) == "lines_landed") {
             // the share of trick lines that ended in a bail, over the visits that count lines (S5 on): every bail ends the line being built
@@ -1552,8 +1568,9 @@ inline std::pair<int, int> visited_count(const std::vector<Place>& places, bool 
 // The records the Stats pages show, in this order: the single moments and the longest line. Never `best_combo`: a level's biggest combo is on its Levels card
 // (level_best_combo), not a record. A key the page does not know (a later version's) comes after, by its key.
 inline constexpr const char* kRecordKeys[] = {"longest_grind_ms", "longest_grind_dist", "longest_manual_ms", "longest_air_ms", "highest_air",
-                                              "top_speed",        "longest_clean_ms",   "longest_line"};
-inline bool shown_record(const std::string& key) { return key != "best_combo" && key != kGapKey && key != kGoalKey; }
+                                              "biggest_drop",     "longest_clean_ms",   "longest_line"};
+// `top_speed` is still written but not shown (2026-12-03): the game caps the speed (about 2,450 units a second at any stat), so it was nearly the same everywhere
+inline bool shown_record(const std::string& key) { return key != "best_combo" && key != "top_speed" && key != kGapKey && key != kGoalKey; }
 
 inline std::vector<std::pair<std::string, BestRecord>> record_list(const std::vector<Visit>& visits) {
     const std::map<std::string, BestRecord> best = best_records(visits);
