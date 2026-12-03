@@ -814,7 +814,10 @@ void Panel::display() {
                 if (net_remote_player(skater)) {
                     element(0x166, 0x2d, [&] { display_score(skater, 0x166, 0x2d); });
                 } else {
+                    // (the horse game draws both players' words here: they record an element per player, host_options.hpp)
+                    host_options().hud_horse_words = lay && mode == 7;
                     element(0x19, 0x2d, [&] { display_score(skater, 0x19, 0x2d); });
+                    host_options().hud_horse_words = false;
                 }
                 break;
             case 2:   // (side by side: this player's view is the right half)

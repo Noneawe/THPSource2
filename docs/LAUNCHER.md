@@ -155,7 +155,7 @@ columns (a table in one scrolling area, so the controller's left and right reach
 on the left the Player (Initials, Skater and Style with Shuffle, the Tricks row and Edit Tricks...), the Level with Shuffle, and the experimental Time of day and Weather
 (their finer rows are on Settings > Advanced); on the right the ways to start, as big buttons: **Career** first in steel blue ("The original game, menus
 and saves": the game as it starts, at its title screen, with the save; what PLAY was), then the four quick starts in green, Free Skate, Single Session, Goals Speed Run (a
-click opens its All goals and Goals and cash under it) and Competition; under them a **Together** heading and the orange Split Screen tile, which opens its page ("Split Screen" below). Each quick start shows the chosen level's best at its right from the score file , named for what it
+click opens its All goals and Goals and cash under it) and Competition; under them a **Together** heading and the orange Split Screen tile, which opens its page ("Split Screen" below), then a grey Network Play tile (coming soon: greyed, a "Coming soon." tooltip, no keyboard or pad stop). Each quick start shows the chosen level's best at its right from the score file , named for what it
 is: "Hangar Best Combo 411,449" for Free Skate, "Hangar High Score 27,770" for Single Session, "Hangar Fastest Time" with the All goals time and the 100% one for the
 speed run, "Hangar Highest Rating 87.3" for Competition, the judged total; no initials, and nothing while the level is shuffled). After a game, a **Last run** card heads the column: how long it was played (from the run's `sessions.txt` line) and each run the session wrote (the
 last four) with "New best!" on those that are now their level's best. The whole card is one button (a click, or A on it, opens High Scores on the last run's board); the
@@ -166,7 +166,7 @@ it), the item on the other side nearest in height. Up and down stay in their col
 bottom row stays put; on the desktop the initials box is reached by the menu's own move, as the focus call would start typing in it). Up from the top row (Career,
 or the Last run card above it; Initials) reaches the header. The Edit Tricks page (the Tricks row's button) is a page of its own with a back
 arrow and Done. The header's buttons are, from the right: the cog (hidden on the settings), the TV (Console mode; its power menu there), High Scores and Stats (the same
-size and look) and Trophies (coming soon); Trophies, Stats and High Scores are on every page, the page's own button lit (pressing it does nothing). The icon and title at the top left go back to the home page from any other
+size and look) and Trophies (coming soon, greyed, the same width); Trophies, Stats and High Scores are on every page, the page's own button lit (pressing it does nothing). The icon and title at the top left go back to the home page from any other
 page (a big round back arrow at the far left shows it, the logo and title shifting over, and the group highlights on hover); so do the footer's Done or Back and Esc.
 When the game returns after a session that set a new best (`scores.hpp` `new_bests`, a tie does not count), a small gold dot sits at the High Scores button's top right
 until the page is opened or another run starts, and the button opens that best's board. The High Scores page lists the session's runs under its tabs ("This session": up to five, newest first, each with its place on its level) whether or not they made the board. The launcher always waits
@@ -410,6 +410,9 @@ Multiplayer goes to the network lobby, which stays as it is). The plan and the f
 - **The draw** (`CoreKit::display`): retail writes layout 0 to the viewport word (`0x0056a928`) every frame, which is what switches the split screen off; with
   `HostOptions::split_screen` it keeps the word `LaunchGame` set: 1 side by side or 2 top / bottom where retail sets 1 (two players, not Horse). Horse keeps 0: it
   has one skater, and a second view of a null player faults.
+- **The music** (`CoreKit::game_level_loop`): retail stops the music at the start of a two-player mode's level (game modes 5..9 call `Redbook_Stop`) and never runs its per-frame update (`Redbook_Update`: the fade, the next song); with
+  `HostOptions::split_screen` both run as in a single session (`CoreKit::game_display` too), so the music level, the custom soundtrack, Shuffle and Now Playing all apply.
+  A two-player game reached any other way keeps retail's silence.
 - **The rules** (`CoreKit::split_rules`, in `LaunchGame` where it clears their flags): the time goes to `0x005685fc` and both skaters' `+0x2cc8` with the time
   select's flag `0x00568618` set, so the in-level time select (GStatus `0x33`) is not shown; Horse's word to `0x0056a478`, `0x0055fccc` and the two lengths with
   `0x0056a8c0` set, so the word entry (`0x2b`) is not. Over Two Minutes the end menu has no Watch replay, as the time select would have made it.

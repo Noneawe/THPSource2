@@ -15,6 +15,7 @@ constexpr std::uint32_t kDemoFont = 0x005619e0;
 constexpr std::uint32_t kDemoBlink = 0x0052bf3c;
 constexpr std::uint32_t kCashBuffer = 0x00561bd0;
 constexpr std::uint32_t kHorseWord = 0x0056a478;
+constexpr std::uint32_t kArenaCursor = 0x00560fd0;   // RenderPolygonArenaCursor
 constexpr std::uint32_t kHorseRestarts = 0x0056e208;
 constexpr std::uint32_t kHorseRestartNames = 0x0056e1b8;
 constexpr std::uint32_t kHorseRestartIndex = 0x0056867c;
@@ -181,6 +182,9 @@ void FrontScreens::horse_display_words(std::uint32_t counts) {
                 word.push_back(static_cast<char>(byte_at(m_, at)));
             }
         }
+        // the host's HUD layout (host_options.hpp, hud_horse_words): this player's words are an element of their own
+        const bool record = host_options().hud_horse_words;
+        const std::uint32_t begin = record ? global_word(m_, kArenaCursor) : 0;
         if (player == 0) {
             mess_rgb(0x50, 0x50, 0x80);
             mess_text(0x56, 0x20, str(0x0052e488));
@@ -189,6 +193,14 @@ void FrontScreens::horse_display_words(std::uint32_t counts) {
             mess_text(0x1aa, 0x20, str(0x0052e48c));
         }
         mess_line(static_cast<std::int32_t>(player * 0x154 + 0x56), 0x30, word);
+        if (record && global_word(m_, kArenaCursor) > begin) {
+            HostOptions::HudGroup group;
+            group.begin = begin;
+            group.end = global_word(m_, kArenaCursor);
+            group.fx = static_cast<float>(player * 0x154 + 0x56) / 512.0f;
+            group.fy = static_cast<float>(0x20) / 240.0f;
+            host_options().hud_groups.push_back(group);
+        }
     }
 }
 

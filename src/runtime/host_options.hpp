@@ -34,6 +34,7 @@ struct HostOptions {
     // The rules the game asks for in the level are answered before it: split_time (ticks, 0: the game asks) goes to 0x005685fc with the time select's flag 0x00568618 set,
     // and split_word (Horse, 1..10 letters, empty: the game asks) to the word entry's words with 0x0056a8c0 set. The results screen of Trick Attack, Graffiti and Tag goes
     // to the end-of-run menu (Retry plays again, Quit goes back to the launcher) instead of the shell, and the end menu's Main Menu is greyed.
+    // The level's music plays as in a single session (CoreKit::game_level_loop and game_display; retail stops it in modes 5..9).
     bool split_screen = false;
     int split_layout = 1;
     std::uint32_t split_time = 0;
@@ -89,6 +90,10 @@ struct HostOptions {
         float to_y = 0.0f;
     };
     std::vector<HudGroup> hud_groups;
+    // Panel::display sets it while the horse game's words are drawn into a laid-out HUD (Horse_DisplayWords draws both players' at once): the words then record each
+    // player's label and letters as an element of its own, so the second player's follow the right edge as the first's follow the left, instead of riding along with the
+    // first's group into the clock. Read only inside the runtime's own module, like hud_groups.
+    bool hud_horse_words = false;
     // The host's own banner messages that are laid out with the HUD (the song's name, standalone_music.cpp): Mess::display records a message whose text is at `text` as one
     // more element of hud_groups about (x, y) in the 512 x 240 units of the layout, so on a wide picture it follows the anchor, size and margin like the score does. The
     // game's own messages are not touched. Set once by the host; read only inside the runtime's own module, like hud_groups.

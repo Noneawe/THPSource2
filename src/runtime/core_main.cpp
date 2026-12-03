@@ -733,7 +733,7 @@ void CoreKit::game_display() {
     }
     engine(0x00454e70, {argument});
     const std::int32_t mode = global_int(m_, globals::kGameMode);
-    if (mode < 5 || mode == 10) {
+    if (mode < 5 || mode == 10 || host_options().split_screen) {   // (the music's update: the launcher's Split Screen too, as at the level's start)
         engine(0x004abe50);
     }
     set_global_word(m_, 0x00563a4c, 0);
@@ -1191,7 +1191,8 @@ void CoreKit::game_level_loop() {
     set_global_byte(m_, 0x006a1400, 0);
     engine(0x004deb00);
     const std::int32_t mode = global_int(m_, globals::kGameMode);
-    if (mode < 5 || mode == 10) {
+    // (retail stops the music in its two-player modes, 5..9; the launcher's Split Screen plays it as a single session does: host_options.hpp, split_screen)
+    if (mode < 5 || mode == 10 || host_options().split_screen) {
         engine(0x004abcb0, {1});
     } else {
         engine(0x004abc80);

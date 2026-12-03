@@ -1408,7 +1408,7 @@ private:
     void header_buttons(float top, float size) {
         const float height = ImGui::GetFrameHeight() * 1.4f;
         const float gap = px(12.0f);
-        const float trophies_w = px(112.0f), stats_w = px(140.0f), scores_w = stats_w, cog_w = height, tv_w = height;   // Stats and High Scores alike
+        const float stats_w = px(140.0f), trophies_w = stats_w, scores_w = stats_w, cog_w = height, tv_w = height;   // Trophies, Stats and High Scores alike
         const bool on_stats = view == View::Stats, on_scores = view == View::Scores, show_cog = view != View::Settings;
         ImGui::SameLine();
         const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
@@ -4573,6 +4573,12 @@ private:
         chevron();
         nav_spot(1, 8, true);
         tooltip("Trick Attack, Graffiti, Tag, Horse and more for two players.");
+        // not made yet: greyed with a "Coming soon" tooltip, as the header's Trophies (no keyboard or pad stop)
+        ImGui::BeginDisabled();
+        const ImVec4 grey = ImVec4(0.42f, 0.44f, 0.47f, 1.0f);
+        mode_button("##network", "Network Play", "Two players, two PCs", "", {}, grey, grey, grey, size);
+        ImGui::EndDisabled();
+        tooltip("Coming soon.");
         ImGui::EndDisabled();
         if (blocked) {
             ImGui::TextColored(kBad, "%s", "Resolve binding conflicts in Settings > Controls to start.");
