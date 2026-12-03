@@ -704,7 +704,6 @@ private:
     int stats_sub = 0;              // its sub-page (kStatsPages): remembered while the launcher runs
     int stats_level = -1;           // the Levels sub-page's open level (-1 the grid of every level), the Skaters' open skater
     int stats_skater = -1;
-    std::uint64_t stats_fact = 0;   // the Overview's fun fact: a new one each time the page opens
     bool board_loaded = false;
     static constexpr int kAllLevels = -1;   // board_level: the best run of each level, best first
     static constexpr std::size_t kBoardRows = 20;
@@ -1451,7 +1450,7 @@ private:
             if (on_stats) {
                 ImGui::PopStyleColor();
             }
-            tooltip("What you have done in the game: time skating, tricks, bails, and your last session.");
+            tooltip("What you have done in the game: time skating, tricks, bails and your records.");
             if (stats_pressed && !on_stats) {
                 open_stats();
             }
@@ -3059,7 +3058,6 @@ private:
 
     void open_stats() {
         load_stats();   // read each time the page opens, and when the game returns
-        stats_fact = stats_fact == 0 ? SDL_GetPerformanceCounter() % 9973 + 1 : stats_fact + 1;
         view = View::Stats;
     }
 
@@ -3072,7 +3070,7 @@ private:
     }
 
     // The Stats page's sub-pages (remembered while the launcher runs; --page stats-<name>)
-    static constexpr const char* kStatsPages[] = {"Overview", "Levels", "Skaters", "Tricks", "Records", "History"};
+    static constexpr const char* kStatsPages[] = {"Overview", "Levels", "Skaters", "Tricks"};
     static constexpr int kStatsPageCount = static_cast<int>(std::size(kStatsPages));
 
     // The width segmented() takes for these names
@@ -3135,8 +3133,6 @@ private:
                 }
                 break;
             case 3: stats_tricks(); break;
-            case 4: stats_records(units); break;
-            case 5: stats_history(); break;
             default: stats_overview(units); break;
         }
     }
@@ -3313,58 +3309,9 @@ private:
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        // the last session: what the newest game start added, and any record it holds
-        const st::SessionSummary last = st::last_session(visits);
-        if (last.any) {
-            stats_card("##lastsession", "Last session", 0.0f, [&]() {
-                std::string line = st::duration_text(last.millis) + " skating, " + std::to_string(last.visits) + (last.visits == 1 ? " visit" : " visits");
-                for (const char* key : {"tricks", "bails"}) {
-                    const auto found = last.counters.find(key);
-                    const std::int64_t n = found == last.counters.end() ? 0 : found->second;
-                    const bool tricks = std::string(key) == "tricks";
-                    line += ", " + sc::thousands(n) + (tricks ? (n == 1 ? " trick landed" : " tricks landed") : (n == 1 ? " bail" : " bails"));
-                }
-                ImGui::TextUnformatted(line.c_str());
-                std::string levels;
-                for (std::size_t k = 0; k < last.levels.size(); ++k) {
-                    levels += (k == 0 ? "" : ", ") + last.levels[k];
-                }
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextColored(kDim, "%s", ("Played: " + levels).c_str());
-                ImGui::PopTextWrapPos();
-                std::string records;   // the records it holds now, on one wrapped line (a sitting of many visits may set most of them)
-                int count = 0;
-                for (const auto& [key, best] : last.new_records) {
-                    if (!st::shown_record(key)) {
-                        continue;   // the biggest combo is High Scores' (its Combos board)
-                    }
-                    records += (records.empty() ? "" : ", ") + st::key_label(key) + " " + st::counter_text(key, best.value, units);
-                    ++count;
-                }
-                if (count > 0) {
-                    ImGui::PushTextWrapPos(0.0f);
-                    ImGui::TextColored(kAccent, "%s %s", count == 1 ? "New record:" : "New records:", records.c_str());
-                    ImGui::PopTextWrapPos();
-                }
-            });
-        }
-        // a fun fact, a different one each time the page opens (a click shows the next)
-        const std::vector<std::string> facts = st::fun_facts(visits, units);
-        if (!facts.empty()) {
-            ImGui::Spacing();
-            const std::string& fact = facts[stats_fact % facts.size()];
-            ImGui::TextColored(kNote, "%s", "Did you know?");
-            ImGui::SameLine(0.0f, px(8.0f));
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextUnformatted(fact.c_str());
-            ImGui::PopTextWrapPos();
-            if (ImGui::IsItemClicked()) {
-                ++stats_fact;
-            }
-            if (ImGui::IsItemHovered() && facts.size() > 1) {
-                ImGui::SetTooltip("%s", "Click for another.");
-            }
-        }
+        ImGui::Spacing();
+        stats_heading("Records");
+        stats_records(units);
         ImGui::Spacing();
         ImGui::Spacing();
         // lifetime: every total the file has, folded away
@@ -3514,65 +3461,6 @@ private:
         dim_wrapped("A card for every level: click one for its page. Bails a minute is the level's bails for its time.");
         ImGui::Spacing();
         stats_place_cards(places, true, units);
-        ImGui::Spacing();
-        ImGui::Spacing();
-        stats_grid();
-    }
-
-    // The skater by level grid: a cell per pair played, its shade the time (the most-played pair is the brightest), its tooltip the time and the visits
-    void stats_grid() {
-        namespace st = opentony::stats;
-        namespace sc = opentony::scores;
-        const auto grid = st::skater_level_grid(stat_file.visits);
-        std::vector<int> skaters, levels;
-        std::int64_t most = 1;
-        for (const auto& [key, cell] : grid) {
-            if (std::find(skaters.begin(), skaters.end(), key.first) == skaters.end()) {
-                skaters.push_back(key.first);
-            }
-            if (std::find(levels.begin(), levels.end(), key.second) == levels.end()) {
-                levels.push_back(key.second);
-            }
-            most = std::max(most, cell.millis);
-        }
-        std::sort(skaters.begin(), skaters.end());
-        std::sort(levels.begin(), levels.end());
-        if (skaters.empty()) {
-            return;
-        }
-        stats_heading("Who you take where");
-        dim_wrapped("Time skated by each skater on each level.");
-        const int columns = static_cast<int>(levels.size()) + 1;
-        const float grid_h = ImGui::GetFrameHeight() * static_cast<float>(skaters.size() + 1) + ImGui::GetStyle().ScrollbarSize + px(6.0f);
-        if (!ImGui::BeginTable("##grid", columns, ImGuiTableFlags_BordersInner | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX,
-                               ImVec2(0.0f, grid_h))) {
-            return;
-        }
-        ImGui::TableSetupColumn("##who", ImGuiTableColumnFlags_WidthFixed, px(150.0f));
-        for (const int level : levels) {
-            ImGui::TableSetupColumn(sc::level_name(level), ImGuiTableColumnFlags_WidthFixed, px(86.0f));
-        }
-        ImGui::TableHeadersRow();
-        for (const int skater : skaters) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(sc::skater_name(skater));
-            for (const int level : levels) {
-                ImGui::TableNextColumn();
-                const auto found = grid.find({skater, level});
-                if (found == grid.end()) {
-                    continue;
-                }
-                const float shade = 0.15f + 0.85f * std::sqrt(static_cast<float>(found->second.millis) / static_cast<float>(most));
-                ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.8f * shade)));
-                ImGui::TextUnformatted(st::duration_text(found->second.millis).c_str());
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s on %s: %s, %lld %s", sc::skater_name(skater), sc::level_name(level), st::duration_text(found->second.millis).c_str(),
-                                      static_cast<long long>(found->second.visits), found->second.visits == 1 ? "visit" : "visits");
-                }
-            }
-        }
-        ImGui::EndTable();
     }
 
     void stats_skaters(opentony::stats::Units units) {
@@ -4049,182 +3937,6 @@ private:
         ImGui::EndTable();
     }
 
-    // When you play: a calendar of the last 26 weeks, the hours and the days, the streaks, the bail trend and every session
-    void stats_history() {
-        namespace st = opentony::stats;
-        namespace sc = opentony::scores;
-        const std::vector<st::Visit>& visits = stat_file.visits;
-        const std::int64_t today = today_number();
-        const st::WhenTitle when = st::when_title(visits);
-        if (when.known) {
-            ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
-            ImGui::TextColored(kAccent, "%s", when.title.c_str());
-            ImGui::PopFont();
-            ImGui::SameLine(0.0f, px(12.0f));
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(kDim, "%s", when.why.c_str());
-        } else {
-            stats_heading("When you play");
-            ImGui::TextColored(kDim, "A title once you have %s.", when.need.c_str());
-        }
-        const st::Streaks streak = st::streaks(visits, today);
-        ImGui::Text("Streak: %lld %s in a row now, longest %lld (to %s)", static_cast<long long>(streak.current), streak.current == 1 ? "day" : "days",
-                    static_cast<long long>(streak.longest), streak.longest > 0 ? st::day_text(streak.longest_end).c_str() : "-");
-        ImGui::Spacing();
-        // the calendar: 26 columns of weeks (Monday at the top), today's week at the right
-        const std::map<std::int64_t, std::int64_t> days = st::millis_per_day(visits);
-        std::int64_t most = 1;
-        for (const auto& [day, ms] : days) {
-            most = std::max(most, ms);
-        }
-        const float box = px(13.0f), gap = px(3.0f), label_w = px(34.0f);
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const std::int64_t last_monday = today - st::weekday(today), first_monday = last_monday - 25 * 7;
-        for (int d = 0; d < 7; d += 2) {
-            draw->AddText(ImVec2(at.x, at.y + static_cast<float>(d) * (box + gap) - px(1.0f)), ImGui::GetColorU32(kDim), st::kWeekdayNames[d]);
-        }
-        std::int64_t hovered = -1;
-        const ImVec2 mouse = ImGui::GetMousePos();
-        for (int w = 0; w < 26; ++w) {
-            for (int d = 0; d < 7; ++d) {
-                const std::int64_t day = first_monday + w * 7 + d;
-                if (day > today) {
-                    continue;
-                }
-                const ImVec2 a(at.x + label_w + static_cast<float>(w) * (box + gap), at.y + static_cast<float>(d) * (box + gap));
-                const ImVec2 b(a.x + box, a.y + box);
-                const auto found = days.find(day);
-                ImU32 colour = ImGui::GetColorU32(ImGuiCol_FrameBg);
-                if (found != days.end()) {
-                    const float shade = 0.25f + 0.75f * std::sqrt(static_cast<float>(found->second) / static_cast<float>(most));
-                    colour = ImGui::GetColorU32(ImVec4(kAccent.x, kAccent.y, kAccent.z, shade));
-                }
-                draw->AddRectFilled(a, b, colour, px(2.0f));
-                if (day == today) {
-                    draw->AddRect(a, b, ImGui::GetColorU32(kNote), px(2.0f));
-                }
-                if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
-                    hovered = day;
-                }
-                if (st::civil_from_days(day).day == 1) {   // the month's name under the week that holds its first day
-                    draw->AddText(ImVec2(at.x + label_w + static_cast<float>(w) * (box + gap), at.y + 7.0f * (box + gap)), ImGui::GetColorU32(kDim),
-                                  st::kMonthNames[st::civil_from_days(day).month - 1]);
-                }
-            }
-        }
-        ImGui::Dummy(ImVec2(label_w + 26.0f * (box + gap), 7.0f * (box + gap) + ImGui::GetTextLineHeight()));
-        if (hovered >= 0 && ImGui::IsItemHovered()) {
-            const auto found = days.find(hovered);
-            ImGui::SetTooltip("%s: %s", st::day_text(hovered).c_str(), found == days.end() ? "no skating" : st::duration_text(found->second).c_str());
-        }
-        ImGui::Spacing();
-        // the hours and the days of the week, as bars
-        const st::WhenProfile profile = st::when_profile(visits);
-        if (ImGui::BeginTable("##whencols", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) {
-            ImGui::TableSetupColumn("##hours", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-            ImGui::TableSetupColumn("##days", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            const auto bars = [&](const std::int64_t* values, int n, const char* const* labels, int label_every, const char* tip_unit) {
-                std::int64_t top = 1;
-                for (int k = 0; k < n; ++k) {
-                    top = std::max(top, values[k]);
-                }
-                const ImVec2 base = ImGui::GetCursorScreenPos();
-                const float width = ImGui::GetContentRegionAvail().x - px(8.0f), height = px(70.0f);
-                const float bw = width / static_cast<float>(n);
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                int hover = -1;
-                for (int k = 0; k < n; ++k) {
-                    const float h = height * static_cast<float>(values[k]) / static_cast<float>(top);
-                    const ImVec2 a(base.x + static_cast<float>(k) * bw + px(1.0f), base.y + height - h), b(base.x + static_cast<float>(k + 1) * bw - px(1.0f), base.y + height);
-                    dl->AddRectFilled(ImVec2(a.x, base.y), ImVec2(b.x, b.y), ImGui::GetColorU32(ImGuiCol_FrameBg), px(2.0f));
-                    if (values[k] > 0) {
-                        dl->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4(0.30f, 0.62f, 0.95f, 0.9f)), px(2.0f));
-                    }
-                    if (k % label_every == 0) {
-                        dl->AddText(ImVec2(a.x, base.y + height + px(2.0f)), ImGui::GetColorU32(kDim), labels[k]);
-                    }
-                    if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= base.y && mouse.y < base.y + height) {
-                        hover = k;
-                    }
-                }
-                ImGui::Dummy(ImVec2(width, height + ImGui::GetTextLineHeight() + px(2.0f)));
-                if (hover >= 0 && ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s %s: %s", tip_unit, labels[hover], st::duration_text(values[hover]).c_str());
-                }
-            };
-            static const char* const kHours[24] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23"};
-            ImGui::TableNextColumn();
-            ImGui::TextColored(kDim, "%s", "By the hour you start");
-            bars(profile.by_hour, 24, kHours, 3, "From");
-            ImGui::TableNextColumn();
-            ImGui::TextColored(kDim, "%s", "By the day");
-            bars(profile.by_weekday, 7, st::kWeekdayNames, 1, "On a");
-            ImGui::EndTable();
-        }
-        ImGui::Spacing();
-        // bails a minute by week, as a line, and the trend
-        const std::vector<st::WeekRate> weeks = st::weekly_bails(visits);
-        const st::Trend trend = st::bail_trend(weeks);
-        stats_heading("Bails a minute, by week");
-        if (trend.known) {
-            ImGui::TextColored(trend.title == "Getting better" ? kGood : trend.title == "Steady" ? kDim : kBad, "%s", trend.title.c_str());
-            ImGui::SameLine();
-            ImGui::TextColored(kDim, "%s", trend.why.c_str());
-        } else {
-            ImGui::TextColored(kDim, "A trend once there are %s.", trend.need.c_str());
-        }
-        if (weeks.size() >= 2) {
-            std::vector<float> rates;
-            for (const st::WeekRate& w : weeks) {
-                rates.push_back(w.millis > 0 ? static_cast<float>(w.bails) * 60000.0f / static_cast<float>(w.millis) : 0.0f);
-            }
-            ImGui::PushStyleColor(ImGuiCol_PlotLines, kAccent);
-            ImGui::PlotLines("##bailweeks", rates.data(), static_cast<int>(rates.size()), 0, nullptr, 0.0f, FLT_MAX, ImVec2(ImGui::GetContentRegionAvail().x, px(60.0f)));
-            ImGui::PopStyleColor();
-        }
-        ImGui::Spacing();
-        // every session, newest first; one opens to its visits
-        const std::vector<st::SessionRow> rows = st::session_rows(visits);
-        stats_heading(("Sessions: " + sc::thousands(static_cast<std::int64_t>(rows.size()))).c_str());
-        const std::size_t limit = std::min<std::size_t>(rows.size(), 60);
-        for (std::size_t r = 0; r < limit; ++r) {
-            const st::SessionRow& s = rows[r];
-            ImGui::PushID((std::to_string(s.key) + ":" + std::to_string(s.visits.front())).c_str());   // stable as new sessions come in on top
-            std::vector<std::string> names;   // the levels, in the order first skated: three named, the rest counted (a row does not wrap)
-            for (const std::size_t i : s.visits) {
-                if (std::find(names.begin(), names.end(), visits[i].level_name) == names.end()) {
-                    names.push_back(visits[i].level_name);
-                }
-            }
-            std::string levels;
-            for (std::size_t k = 0; k < names.size() && k < 3; ++k) {
-                levels += (k == 0 ? "" : ", ") + names[k];
-            }
-            if (names.size() > 3) {
-                levels += " and " + std::to_string(names.size() - 3) + " more";
-            }
-            const std::string head = date_short(s.date) + " " + (s.date.size() >= 16 ? s.date.substr(11, 5) : std::string()) + "   " + st::duration_text(s.millis) + ", " +
-                                     count_text(s.tricks, "trick", "tricks") + ", " + count_text(s.bails, "bail", "bails") + "   " + levels + "###session";
-            if (ImGui::TreeNodeEx(head.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)) {
-                for (const std::size_t i : s.visits) {
-                    const st::Visit& v = visits[i];
-                    ImGui::BulletText("%s, %s, %s: %s, %s, %s%s", v.date.size() >= 16 ? v.date.substr(11, 5).c_str() : v.date.c_str(), v.level_name.c_str(),
-                                      v.skater_name.c_str(), st::duration_text(v.millis).c_str(), count_text(v.counter("tricks"), "trick", "tricks").c_str(),
-                                      count_text(v.counter("bails"), "bail", "bails").c_str(), v.cheat ? " (cheat on)" : "");
-                }
-                ImGui::TreePop();
-            }
-            ImGui::PopID();
-        }
-        if (rows.size() > limit) {
-            ImGui::TextColored(kDim, "and %s older sessions", sc::thousands(static_cast<std::int64_t>(rows.size() - limit)).c_str());
-        }
-    }
-
-    // The Quick Start page on one of its tabs
-    // The High Scores page (the header's button; docs/LAUNCHER.md, "Scores"): the top runs of every level or of one, on the board last
-    // shown (scores, speed runs, competitions). It always opens on All.
     void open_scores() {
         if (!board_loaded) {   // read when the page first opens; the game's return reads it again (poll_task)
             load_scores();
