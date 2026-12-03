@@ -976,7 +976,7 @@ void test_disc_image(const fs::path& scratch) {
         ImportProgress progress;
         std::string import_error;
         const fs::path game = scratch / (std::string(layout.name) + ".game");
-        CHECK(!run_import(plan, game, progress, import_error) && import_error.find("neither the Activision Value") != std::string::npos);
+        CHECK(!run_import(plan, game, progress, import_error) && import_error.find("is not a supported version") != std::string::npos);
         CHECK(read_file(game / "THawk2.exe") == exe && !fs::exists(game / "ALL.PKR"));
     }
     std::string not_an_image;
@@ -1006,7 +1006,7 @@ void test_folder_import(const fs::path& scratch) {
     CHECK(!missing.usable() && missing.summary() == "ALL.PKR is missing");
     const GameCheck wrong = check_game_folder(disc / "Setup" / "DATA", scratch / "unpacked");
     CHECK(!wrong.exe.empty() && !wrong.pkr.empty() && !wrong.exe_supported() && !wrong.usable() && wrong.music);
-    CHECK(wrong.build == GameBuild::Unknown && wrong.summary().find("neither") != std::string::npos);
+    CHECK(wrong.build == GameBuild::Unknown && wrong.summary().find("not a supported version") != std::string::npos);
 
     // the builds by their SHA-256: the Value re-release and the original 2000 release's unprotected executable run, the 2000 disc's own is named
     CHECK(build_of_sha256(kCanonicalSha256) == GameBuild::ValueRerelease && build_of_sha256(kOriginal2000Sha256) == GameBuild::Original2000);

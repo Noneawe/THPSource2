@@ -24,13 +24,13 @@ constexpr const char* kPlayer2 = "Player2";           // player two's device and
 }  // namespace
 
 const std::array<HotkeyInfo, kHotkeyCount> kHotkeys = {{
-    {"Screenshot", "Screenshot", "SCREENSHOT", "Saves a PNG to the Screenshots folder."},
-    {"Retry", "Retry", "RETRY", "Restarts the current run. In a level only."},
-    {"Quit to launcher", "Quit", "QUIT", "Closes the game and returns to the launcher."},
-    {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Switches between windowed and fullscreen."},
-    {"Hour back", "HourBack", "HOUR_BACK", "Half an hour earlier (held: repeats). Only in a Quick Start with a time of day or a weather set."},
-    {"Hour forward", "HourForward", "HOUR_FORWARD", "Half an hour later (held: repeats). Only in a Quick Start with a time of day or a weather set."},
-    {"Next weather", "Weather", "WEATHER", "The next weather: Default, Overcast, Rainy, Snowy and round again. Only in a Quick Start with a time of day or a weather set."},
+    {"Screenshot", "Screenshot", "SCREENSHOT", "Save a screenshot to the Screenshots folder."},
+    {"Retry", "Retry", "RETRY", "Restart the current run."},
+    {"Quit to launcher", "Quit", "QUIT", "Quit to the launcher."},
+    {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Toggle fullscreen."},
+    {"Hour back", "HourBack", "HOUR_BACK", "Move the time of day back. Quick Start with time or weather only."},
+    {"Hour forward", "HourForward", "HOUR_FORWARD", "Move the time of day forward. Quick Start with time or weather only."},
+    {"Next weather", "Weather", "WEATHER", "Cycle the weather. Quick Start with time or weather only."},
 }};
 
 HotkeyBinding default_hotkey(Hotkey which) {
@@ -196,7 +196,7 @@ std::string split_device_clash(const Settings& s) {
     const int one = player_one_pad(s.player_one_device);
     const int two = player_two_pad(s.player_two_device);
     if (one >= 0 && one == two) {
-        return std::string("Both players are on Controller ") + std::to_string(one + 1) + ": give player two another device (Settings > Controls > Player 2).";
+        return std::string("Both players are on Controller ") + std::to_string(one + 1) + ". Choose another device for player 2 in Settings > Controls > Player 2.";
     }
     return "";
 }
