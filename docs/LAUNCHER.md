@@ -703,10 +703,11 @@ style's lean: Air Junkie, Rail Rat, Manual Merchant, Wall Crawler, else All-Roun
 first), `fun_facts` (only the facts whose numbers exist: the Hangar end to end at about 86 m, running-track laps, air time in songs or feature films, a bail every N seconds, a trick every N seconds, the grinds end to
 end against a bus, a pool, a football pitch, the Eiffel Tower or the Golden Gate Bridge, the share of Perfect landings and of tricks done switch, different gaps found). `scripts/play/s7/shot.sh` takes the pictures.
 
-**Levels, Skaters, Tricks, Records, History** (S8 to S13). Stats never shows a run's score or the biggest combo's points: those are High Scores' (its Combos board), and the Records leave
-`best_combo` out too; trophies are a feature of their own. **Levels**: "Tourist: N of 13 levels skated", a card for every level (time, visits, bails a minute, the Home Turf and Nemesis tags; one never skated is dim)
-that opens its page. **A level's page** (and **a skater's**, the same shape with the levels skated in place of the skaters used):
-`< All levels` (Back and Esc too) back to the grid; time, visits, sessions, distance; the archetype and style bar of its visits; the top five tricks, Kryptonite (S11), the skaters used (a skater's page: their
+**Levels, Skaters, Tricks, Records, History** (S8 to S13). The Records leave `best_combo` out; trophies are a feature of their own. **Levels**: "Select a level for details." and a card for every level (time, visits, bails a minute, and a row of three
+gold tiles: **Score**, the level's best on the High Scores score board; **Combo**, its biggest combo in any mode (`level_best_combo`: the visits' `best_combo` records, a cheat-marked visit sets none);
+**Speed Run**, the fastest on its Speed Run board (not the cash one); a dash where there is none; one never skated is dim, with no tiles) that opens its page. Neither the cards nor a level's page carry the
+Home Turf or Nemesis tag (the Overview's cards still name them). **A level's page** (and **a skater's**, the same shape with the levels skated in place of the skaters used):
+`< All levels` (Back and Esc too) back to the grid (a skater's page has the Main Skater tag); time, visits, sessions, distance; the archetype and style bar of its visits; the top five tricks, Kryptonite (S11), the skaters used (a skater's page: their
 specials), the gaps found there; its records (from `record_list`, the visit's skater or level and date in a tooltip), "Most bails in a session" and "Marathon" (the longest visit);
 on a level, the career goals with the fastest time to each (S12) and "Heat map" (S13): the ride cells seen from above (x to the right, z up), brighter for more time, the bails as red dots and a
 ringed "Bail hotspot" (the patch of three by three cells, about 6 m, with most bails: three or more). **Skaters**: "Crew: N of 20 skaters played" and a card each (time, visits, distance, archetype, signature trick). **Tricks**: four cards (Signature Trick, the

@@ -3328,7 +3328,7 @@ private:
         return opentony::scores::thousands(n) + " " + (n == 1 ? one : many);
     }
 
-    // A small tag beside a name: "Home Turf", "Nemesis". Drawn centred on the item before it (a heading is taller than the tag), and it takes that item's height,
+    // A small tag beside a name: "Main Skater". Drawn centred on the item before it (a heading is taller than the tag), and it takes that item's height,
     // so a second tag beside it lines up the same way
     void stats_tag(const char* text, ImVec4 colour) {
         const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
@@ -3356,15 +3356,47 @@ private:
         ImGui::Dummy(ImVec2(width, h));
     }
 
+    // A row of small tiles inside a card, as wide as the card: each a dim label in capitals over its value in gold (a dash, dim, when there is none)
+    void stats_mini_tiles(std::initializer_list<std::pair<const char*, std::string>> tiles) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;   // the light theme's gold, dark enough to read on its cream
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float gap = px(6.0f), pad = px(6.0f), small = ImGui::GetFontSize() * 0.8f, big = ImGui::GetFontSize() * 1.1f;
+        const float h = pad * 2.0f + small + big + px(2.0f);
+        const float w = (ImGui::GetContentRegionAvail().x - gap * static_cast<float>(tiles.size() - 1)) / static_cast<float>(tiles.size());
+        float x = at.x;
+        for (const auto& [label, value] : tiles) {
+            draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.08f)), px(4.0f));
+            draw->AddRect(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.22f)), px(4.0f));
+            draw->AddText(ImGui::GetFont(), small, ImVec2(x + pad, at.y + pad), ImGui::GetColorU32(kDim), label);
+            const bool none = value == "-";
+            // the value shrinks to fit a narrow tile
+            float size = big;
+            const float room = w - pad * 2.0f;
+            const float width = heading->CalcTextSizeA(size, FLT_MAX, 0.0f, value.c_str()).x;
+            if (width > room && width > 0.0f) {
+                size *= room / width;
+            }
+            draw->AddText(heading, size, ImVec2(x + pad, at.y + pad + small + px(2.0f) + (big - size)), ImGui::GetColorU32(none ? kDim : gold), value.c_str());
+            x += w + gap;
+        }
+        ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
+    }
+
     // The grid of cards of the Levels and Skaters sub-pages: a click opens the one's page
     void stats_place_cards(const std::vector<opentony::stats::Place>& places, bool levels, opentony::stats::Units units) {
         namespace st = opentony::stats;
         namespace sc = opentony::scores;
         const std::vector<st::Visit>& visits = stat_file.visits;
-        const st::Pick home = levels ? st::home_turf(visits) : st::main_skater(visits);
-        const st::Pick foe = levels ? st::nemesis(visits) : st::Pick{};
+        const st::Pick home = levels ? st::Pick{} : st::main_skater(visits);   // a level's card has no Home Turf or Nemesis tag
+        if (levels && !board_loaded) {   // the cards' best score and speed run
+            load_scores();
+        }
         const int columns = std::max(2, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
-        const float card_h = ImGui::GetTextLineHeightWithSpacing() * (levels ? 3.0f : 4.0f) + ImGui::GetFontSize() * 1.15f + px(22.0f);   // a skater's has the signature
+        // a level's card has the tiles of its bests, a skater's the signature
+        const float tiles_h = px(12.0f) + ImGui::GetFontSize() * 1.9f + px(2.0f) + ImGui::GetStyle().ItemSpacing.y;
+        const float card_h = ImGui::GetTextLineHeightWithSpacing() * (levels ? 3.0f : 4.0f) + ImGui::GetFontSize() * 1.15f + px(22.0f) + (levels ? tiles_h : 0.0f);
         if (!ImGui::BeginTable(levels ? "##levelcards" : "##skatercards", columns, ImGuiTableFlags_SizingStretchSame)) {
             return;
         }
@@ -3380,10 +3412,7 @@ private:
                 ImGui::TextUnformatted(p.name.c_str());
                 ImGui::PopFont();
                 if (home.any && home.id == p.id) {
-                    stats_tag(levels ? "Home Turf" : "Main", kGold);
-                }
-                if (foe.any && foe.id == p.id) {
-                    stats_tag("Nemesis", kBad);
+                    stats_tag("Main", kGold);
                 }
                 if (dim) {
                     ImGui::TextColored(kDim, "%s", levels ? "Never skated" : "Never played");
@@ -3392,6 +3421,12 @@ private:
                 ImGui::Text("%s, %s %s", st::duration_text(p.millis).c_str(), sc::thousands(p.visits).c_str(), p.visits == 1 ? "visit" : "visits");
                 if (levels) {
                     ImGui::TextColored(kDim, "%s bails a minute", st::per_minute_text(p.bails, p.millis).c_str());
+                    const std::vector<sc::Record> score = sc::best(board.records, p.id, sc::Board::Scores, 1);
+                    const std::vector<sc::Record> speed = sc::best(board.records, p.id, sc::Board::SpeedRuns, 1);
+                    const std::int64_t combo = st::level_best_combo(visits, p.id);
+                    stats_mini_tiles({{"SCORE", score.empty() ? std::string("-") : sc::thousands(score.front().score)},
+                                      {"COMBO", combo < 0 ? std::string("-") : sc::thousands(combo)},
+                                      {"SPEED RUN", speed.empty() ? std::string("-") : sc::run_time(speed.front().time_ms)}});
                 } else {
                     const std::vector<st::Visit> mine = st::skater_visits(visits, p.id);
                     const st::Pick trick = st::signature_trick(mine);
@@ -3422,8 +3457,6 @@ private:
     void stats_levels(opentony::stats::Units units) {
         namespace st = opentony::stats;
         const std::vector<st::Place> places = st::level_places(stat_file.visits);
-        const auto [visited, of] = st::visited_count(places, true);
-        stats_heading(("Tourist: " + std::to_string(visited) + " of " + std::to_string(of) + " levels skated").c_str());
         dim_wrapped("Select a level for details.");
         ImGui::Spacing();
         stats_place_cards(places, true, units);
@@ -3454,13 +3487,11 @@ private:
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(level ? sc::level_name(id) : sc::skater_name(id));
         ImGui::PopFont();
-        const st::Pick home = level ? st::home_turf(all) : st::main_skater(all);
-        const st::Pick foe = level ? st::nemesis(all) : st::Pick{};
-        if (home.any && home.id == id) {
-            stats_tag(level ? "Home Turf" : "Main Skater", kGold);
-        }
-        if (foe.any && foe.id == id) {
-            stats_tag("Nemesis", kBad);
+        if (!level) {   // a level's page has no Home Turf or Nemesis tag
+            const st::Pick home = st::main_skater(all);
+            if (home.any && home.id == id) {
+                stats_tag("Main Skater", kGold);
+            }
         }
         if (mine.empty()) {
             ImGui::TextColored(kDim, "%s", level ? "Never skated here yet." : "Never played yet.");

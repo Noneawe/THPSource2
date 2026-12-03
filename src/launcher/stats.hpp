@@ -1465,8 +1465,8 @@ inline std::pair<int, int> visited_count(const std::vector<Place>& places, bool 
     return {visited, of};
 }
 
-// The records the Stats pages show, in this order: the single moments and the longest line. Never `best_combo`: the biggest combo is High Scores' (its Combos
-// board), so Stats does not show it again. A key the page does not know (a later version's) comes after, by its key.
+// The records the Stats pages show, in this order: the single moments and the longest line. Never `best_combo`: a level's biggest combo is on its Levels card
+// (level_best_combo), not a record. A key the page does not know (a later version's) comes after, by its key.
 inline constexpr const char* kRecordKeys[] = {"longest_grind_ms", "longest_grind_dist", "longest_manual_ms", "longest_air_ms", "highest_air",
                                               "top_speed",        "longest_clean_ms",   "longest_line"};
 inline bool shown_record(const std::string& key) { return key != "best_combo" && key != kGapKey && key != kGoalKey; }
@@ -1488,6 +1488,23 @@ inline std::vector<std::pair<std::string, BestRecord>> record_list(const std::ve
         }
     }
     return out;
+}
+
+// A level's biggest combo (the `best_combo` records of its visits, in any mode): the points, -1 when none. A visit marked for a cheat sets none. The Records
+// leave it out; the Levels cards show it beside the level's best score and speed run.
+inline std::int64_t level_best_combo(const std::vector<Visit>& visits, int level) {
+    std::int64_t best = -1;
+    for (const Visit& v : visits) {
+        if (v.cheat || v.level != level) {
+            continue;
+        }
+        for (const Record& r : v.records) {
+            if (r.key == "best_combo" && r.value > best) {
+                best = r.value;
+            }
+        }
+    }
+    return best;
 }
 
 // One visit picked out of a list: the one with most bails ("Worst day at the office"), the longest ("Marathon"). A tie goes to the earlier visit.

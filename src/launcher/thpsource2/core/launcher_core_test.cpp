@@ -1539,7 +1539,14 @@ void test_stats(const fs::path& scratch) {
         // a level's page works on its visits; a marked visit counts in the time and sets no record
         const std::vector<st::Visit> school = st::level_visits(vs, 1);
         CHECK(school.size() == 2 && st::skater_visits(vs, 0).size() == 1 && st::level_visits(vs, 5).empty());
-        const auto records = st::record_list(school);   // best_combo is High Scores': not on the Stats pages
+        // a level card's biggest combo: its visits' best_combo in any mode; a marked visit sets none; none at all is -1
+        st::Visit cheat_combo = at(40, "2026-12-01 10:00:00", 1, 2, 1000, 0, true);
+        cheat_combo.records = {{"best_combo", 99999, ""}};
+        st::Visit free_combo = at(50, "2026-12-01 11:00:00", 1, 2, 1000, 0);
+        free_combo.records = {{"best_combo", 12000, ""}};
+        CHECK(st::level_best_combo(vs, 1) == 9000 && st::level_best_combo(vs, 0) == -1 && st::level_best_combo(vs, 13) == -1);
+        CHECK(st::level_best_combo({one, cheat_combo, free_combo}, 1) == 12000 && st::level_best_combo({cheat_combo}, 1) == -1);
+        const auto records = st::record_list(school);   // best_combo is the Levels card's (level_best_combo): not a record
         CHECK(records.size() == 2 && records[0].first == "top_speed" && records[0].second.value == 2000 && records[1].first == "longest_line");
         CHECK(st::shown_record("top_speed") && !st::shown_record("best_combo") && !st::shown_record("gap") && !st::shown_record("goal") && st::shown_record("future"));
         CHECK(st::worst_day(school).any && st::worst_day(school).index == 1 && st::worst_day(school).value == 4 && st::marathon(school).index == 1);
