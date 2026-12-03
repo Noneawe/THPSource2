@@ -56,6 +56,7 @@ constexpr std::uint32_t kEntryKind = 0x10;
 constexpr std::uint32_t kEntrySwitch = 0x1c;
 constexpr std::uint32_t kSkaterBestComboTricks = 0x176;   // u16
 constexpr std::uint32_t kSkaterBestCombo = 0x178;
+constexpr std::uint32_t kSkaterScore = 0x16c;             // the run's score
 constexpr std::uint32_t kSkaterBestComboText = 0x17c;     // three 0x64-byte lines
 constexpr std::uint32_t kSkaterPerfect = 0x3078;
 constexpr std::uint32_t kSkaterSloppy = 0x307c;
@@ -198,6 +199,7 @@ void stats_each_poll() {
         s.sloppy = retail<std::uint32_t>(s.player + kSkaterSloppy);
         s.best_combo = retail<std::int32_t>(s.player + kSkaterBestCombo);
         s.best_combo_tricks = retail<std::uint16_t>(s.player + kSkaterBestComboTricks);
+        s.score = retail<std::uint32_t>(s.player + kSkaterScore);
         if (s.mode == 1 && s.skater >= 0 && s.skater < static_cast<std::int32_t>(opentony::scores::kSkaterNames.size())) {
             s.cash = retail<std::uint32_t>(kCareerRecords + static_cast<std::uint32_t>(s.skater) * kCareerRecordSize + 4);
         }

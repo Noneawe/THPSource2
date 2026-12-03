@@ -2040,6 +2040,7 @@ struct GoalTime {
     std::string date;         // of the fastest
     std::string skater_name;
     std::vector<std::string> skaters;   // the different skaters who got it, by skater number (the first name seen for each)
+    std::vector<int> skater_ids;        // their numbers, in the same order
 };
 
 inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
@@ -2080,6 +2081,7 @@ inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
     for (auto& [key, g] : found) {
         for (const auto& [number, name] : skaters[key]) {
             g.skaters.push_back(name);
+            g.skater_ids.push_back(number);
         }
         out.push_back(std::move(g));
     }
@@ -2230,6 +2232,100 @@ inline ContestGolds contest_golds(const std::vector<opentony::scores::Record>& r
         }
     }
     return out;
+}
+
+// ---- the pros, completion and points ----
+
+// The career's pros: the roster's first 13 (Tony Hawk .. Jamie Thomas). The four created skaters and the three secret ones (Officer Dick, Private Carrera,
+// Spider-Man) are bonus skaters: what they do shows, and counts toward no completion.
+inline constexpr int kProCount = 13;
+inline constexpr int kBonusCount = static_cast<int>(opentony::scores::kSkaterNames.size()) - kProCount;
+inline bool is_pro(int skater) { return skater >= 0 && skater < kProCount; }
+
+// Of a set of skaters, the pros and the bonus skaters
+struct ProCount {
+    int pros = 0;
+    int bonus = 0;
+};
+inline ProCount pro_count(const std::vector<int>& skaters) {
+    ProCount out;
+    std::set<int> seen;
+    for (const int s : skaters) {
+        if (seen.insert(s).second) {
+            (is_pro(s) ? out.pros : out.bonus) += 1;
+        }
+    }
+    return out;
+}
+// "3 / 13 pros", "3 / 13 pros + 2 bonus" (the bonus part only when one did it)
+inline std::string pro_count_text(const ProCount& c) {
+    return std::to_string(c.pros) + " / " + std::to_string(kProCount) + " pros" + (c.bonus > 0 ? " + " + std::to_string(c.bonus) + " bonus" : std::string());
+}
+
+// A level's completion: every gap of the game's checklist found (any skater), every goal got with each of the 13 pros, and on a contest a gold with each pro,
+// each one item. `total` 0: the level has none of them (Downhill Jam, the Skate Park, the Warehouse, a park)
+struct Completion {
+    int gaps = 0, gaps_total = 0;
+    int goals = 0, goals_total = 0;   // goal-pro pairs: 10 goals x 13 pros on a goal level
+    int golds = 0, golds_total = 0;   // pros with a gold: 13 on a contest
+    int got() const { return gaps + goals + golds; }
+    int total() const { return gaps_total + goals_total + golds_total; }
+};
+inline Completion level_completion(const std::vector<Visit>& visits, const std::vector<opentony::scores::Record>& runs, int level) {
+    Completion out;
+    std::vector<Visit> here;
+    for (const Visit& v : visits) {
+        if (v.level == level) {
+            here.push_back(v);
+        }
+    }
+    out.gaps_total = level_gap_total(level);
+    if (out.gaps_total > 0) {
+        out.gaps = std::min(static_cast<int>(gaps_found(here).size()), out.gaps_total);
+    }
+    if (level_goals(level) != nullptr) {
+        out.goals_total = kGoalsALevel * kProCount;
+        for (const GoalRow& g : goal_checklist(here, level)) {
+            out.goals += g.got ? pro_count(g.time.skater_ids).pros : 0;
+        }
+    }
+    if (is_contest_level(level)) {
+        out.golds_total = kProCount;
+        out.golds = pro_count(contest_golds(runs, level).skaters).pros;
+    }
+    return out;
+}
+
+// A share as a whole percent, rounded down so 100% means all of it
+inline std::string percent_of(int got, int total) {
+    if (total <= 0) {
+        return "-";
+    }
+    return std::to_string(static_cast<std::int64_t>(got) * 100 / total) + "%";
+}
+
+// Every point scored (the `points` counter: what each run's score gained) in the visits with no cheat mark
+inline std::int64_t total_points(const std::vector<Visit>& visits) {
+    std::int64_t sum = 0;
+    for (const Visit& v : visits) {
+        if (!v.cheat) {
+            sum += std::max<std::int64_t>(v.counter("points"), 0);
+        }
+    }
+    return sum;
+}
+// Whether any visit counted points (a file from before the counter has none: the launcher shows "-", not 0)
+inline bool has_points(const std::vector<Visit>& visits) {
+    return std::any_of(visits.begin(), visits.end(), [](const Visit& v) { return v.counters.count("points") != 0; });
+}
+// 999,999, then 1.2m, then 1.2b (one decimal, rounded down, so 1,999,999 is 1.9m)
+inline std::string points_text(std::int64_t points) {
+    if (points < 1000000) {
+        return opentony::scores::thousands(points);
+    }
+    const bool billions = points >= 1000000000;
+    const std::int64_t tenths = points / (billions ? 100000000 : 100000);
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + (billions ? "b" : "m");
 }
 
 // ---- where you skate and bail (S13) ----

@@ -181,6 +181,11 @@ void speed_run_poll(std::uint32_t player, std::uint32_t status) {
     if (!r.running || r.ended) {
         return;
     }
+    // the animation clock falls back after the run's first poll on a Retry from the pause menu (the level is built again and the clock started again, with no goals
+    // screen to hold the start): taken from the clock's value at the first poll, the time stayed at 0 until the clock passed it again, as long as the run before the Retry
+    if (clock < r.start) {
+        r.start = clock - r.elapsed;
+    }
     // the goals screen comes up after the run's first poll in play and waits for the player's Play: the clock stays at 0 until it is gone (a Retry has no screen)
     if (!r.finished && runtime::host_options().goals_screen_up) {
         if (!r.held) {

@@ -186,12 +186,17 @@ void test_a_plain_visit() {
     r.level_start();
     r.play(60 * 20);
     r.s.landed = 3;
+    r.s.score = 500;
     r.play(60 * 10);
     r.s.bailed = 2;
-    r.play(30);
+    r.s.score = 1200;
+    r.play(16);
+    r.s.score = 200;   // the score went back (a new run): what it gains from there counts too
+    r.play(14);
     r.to_shell();
     const st::File f = r.read();
     CHECK(f.visits.size() == 1);
+    CHECK(f.visits.at(0).counter("points") == 1200 + 200);
     CHECK(f.bad_lines == 0);
     const st::Visit& v = f.visits.at(0);
     CHECK(v.mode == "free");

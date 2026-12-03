@@ -939,9 +939,11 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
             static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "rain", "snow", "sunny"};
             atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
                          kWeatherKeys[std::clamp(weather, 0, static_cast<int>(kWeatherNames.size()) - 1)];
-            // Day to Night: the hour passes from Morning over the run (a countdown's own length; else the day length, in seconds)
+            // Day to Night: the hour passes from Morning over the run (a countdown's own length; a Goals Speed Run's day is two minutes, as a Single Session's, and goes
+            // round after; else the day length, in seconds)
             if (time_of_day == kDayToNight) {
-                atmosphere += ",pass=day,day=" + std::to_string(std::clamp(s.day_length, 2, 30) * 60);
+                const bool speed_run = !split && s.quick_mode == 2;
+                atmosphere += ",pass=day,day=" + std::to_string(speed_run ? 120 : std::clamp(s.day_length, 2, 30) * 60);
             }
             // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
             const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };

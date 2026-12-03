@@ -157,6 +157,7 @@ struct Sample {
     std::uint32_t sloppy = 0;         // player +0x307c
     std::int32_t best_combo = 0;      // player +0x178: the best line's points this level loop
     std::uint32_t best_combo_tricks = 0;   // player +0x176 (u16)
+    std::uint32_t score = 0;          // player +0x16c: the run's score (0 again at a Retry or a new run)
     std::uint32_t cash = 0;           // career only: the character's all cash earned (0x00568a6c + character x 0x104 + 4)
     // goals and the special meter (S12)
     std::uint32_t goals = 0;          // career only: 0x0055fd7c, a bit per goal got this level
@@ -338,6 +339,8 @@ private:
         longest_line_ = 0;
         longest_line_text_.clear();
         combo_seen_ = s.best_combo;   // the skater is new at a level start (0); what is there now is not this visit's to claim
+        score_seen_ = s.score;        // likewise the score
+        points_ = 0;
         best_combo_ = 0;
         best_combo_tricks_ = 0;
         best_combo_text_.clear();
@@ -594,6 +597,9 @@ private:
                 best_combo_text_ = std::to_string(s.best_combo_tricks) + (s.best_combo_tricks == 1 ? " trick" : " tricks") + (names.empty() ? "" : ": " + names);
             }
         }
+        // `points`: every point the score gained in the visit (a score that went down was a new run: its points count from there)
+        points_ += s.score >= score_seen_ ? s.score - score_seen_ : s.score;   // (a run's score starts at 0)
+        score_seen_ = s.score;
         if (mode_ == 1 && s.cash > cash_seen_) {
             cash_ += s.cash - cash_seen_;
         }
@@ -727,6 +733,7 @@ private:
         visit_.counters["dist"] = static_cast<std::int64_t>(dist_);
         visit_.counters["grind_dist"] = static_cast<std::int64_t>(grind_dist_);
         visit_.counters["lines_landed"] = lines_landed_;
+        visit_.counters["points"] = points_;
         visit_.counters["gaps"] = gaps_;
         visit_.counters["switch"] = switched_;
         visit_.counters["perfect"] = perfect_;
@@ -891,6 +898,8 @@ private:
     std::array<stats::Spot, kBailSpotsMax> spots_{};
     std::size_t spots_used_ = 0;
     std::int64_t checkpoints_ = 0;
+    std::uint32_t score_seen_ = 0;
+    std::int64_t points_ = 0;
 
 public:
     // for the test: the cells in use and the spots kept

@@ -309,6 +309,10 @@ void test_settings() {
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=600");
         quick.day_length = 25;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=1500");
+        const int mode_was = quick.quick_mode;
+        quick.quick_mode = 2;   // a Goals Speed Run's day is two minutes whatever the day length
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=120");
+        quick.quick_mode = mode_was;
         quick.time_of_day = 0;
         quick.day_length = 10;
         // the speed run's levels: the five with goals of their own
@@ -1766,6 +1770,31 @@ void test_stats(const fs::path& scratch) {
         CHECK((skate_street.golds == 3 && skate_street.skaters == std::vector<int>{0, 4}));
         CHECK(st::contest_golds({silver}, 2).golds == 0 && st::contest_golds({silver}, 2).skaters.empty() && st::contest_golds({other}, 7).golds == 1);
         CHECK(st::is_contest_level(2) && st::is_contest_level(5) && st::is_contest_level(7) && !st::is_contest_level(0) && !st::is_contest_level(8));
+        // the pros (the first 13) and the bonus skaters (the created and secret ones): "3 / 13 pros + 2 bonus"
+        CHECK(st::is_pro(0) && st::is_pro(12) && !st::is_pro(13) && !st::is_pro(19) && !st::is_pro(-1) && st::kBonusCount == 7);
+        CHECK(st::pro_count_text(st::pro_count({0, 4, 4, 12, 17, 19})) == "3 / 13 pros + 2 bonus" && st::pro_count_text(st::pro_count({})) == "0 / 13 pros");
+        CHECK(goals[1].skater_ids == std::vector<int>({0, 1}));
+        // a level's completion: its gaps (any skater), each goal with each pro, a contest's gold with each pro; one item each
+        st::Visit spidey = make(75, "2026-12-02 10:25:00", "career", 0, 19, 120000);   // a bonus skater's goal counts for nothing
+        spidey.records = {{"goal", 1000, "4. Barrel Hunt"}, {"gap", 2, "[SOME GAP]"}};
+        const st::Completion hangar_done = st::level_completion({g1, g2, g3, g4, spidey}, {}, 0);
+        CHECK(hangar_done.goals_total == 130 && hangar_done.goals == 3 && hangar_done.gaps == 1 && hangar_done.gaps_total == st::level_gap_total(0) &&
+              hangar_done.golds_total == 0 && hangar_done.total() == 130 + st::level_gap_total(0) && hangar_done.got() == 4);
+        const st::Completion street = st::level_completion({}, {silver, gold, other, again, third, single}, 5);
+        CHECK(street.golds == 2 && street.golds_total == 13 && street.goals_total == 0 && street.total() == 13 + st::level_gap_total(5));
+        CHECK(st::level_completion({}, {}, 10).total() == 0);   // Downhill Jam: no goals, no gaps, no contest
+        CHECK(st::percent_of(0, 10) == "0%" && st::percent_of(199, 200) == "99%" && st::percent_of(3, 3) == "100%" && st::percent_of(1, 0) == "-");
+    }
+    // a skater's points: the `points` counter of the visits with no cheat mark, in short past a million
+    {
+        st::Visit a = make(90, "d", "free", 0, 0, 1000), b = make(91, "d", "free", 1, 0, 1000), c = make(92, "d", "free", 1, 0, 1000, true);
+        a.counters["points"] = 1500000;
+        b.counters["points"] = 250;
+        c.counters["points"] = 999999;   // a cheat's
+        CHECK(st::total_points({a, b, c}) == 1500250 && st::total_points({}) == 0);
+        CHECK(st::has_points({a}) && !st::has_points({make(93, "d", "free", 0, 0, 1000)}));
+        CHECK(st::points_text(0) == "0" && st::points_text(999999) == "999,999" && st::points_text(1000000) == "1.0m" && st::points_text(1999999) == "1.9m" &&
+              st::points_text(12345678) == "12.3m" && st::points_text(1200000000) == "1.2b" && st::points_text(25000000000LL) == "25.0b");
     }
     // a gap's name in sentence case: acronyms and the game's places and people kept, a new sentence after "!", not after "Co."
     CHECK(st::gap_case("[TC'S ROOF GAP]") == "TC's roof gap" && st::gap_case("[Table Transfer]") == "Table transfer" &&
@@ -2329,6 +2358,9 @@ void test_trick_sets(const char* tricks_bin) {
     CHECK(kickflip >= 0 && the_900 >= 0 && handplant >= 0 && bluntslide >= 0 && casper >= 0 && overturn >= 0);
     CHECK(catalog->tricks()[static_cast<std::size_t>(the_900)].special && catalog->tricks()[static_cast<std::size_t>(the_900)].kind == TrickKind::Grab);
     CHECK(catalog->tricks()[static_cast<std::size_t>(casper)].kind == TrickKind::Manual);
+    // each trick's base score, from its script (the editor's "Kickflip (100)")
+    CHECK(catalog->tricks()[static_cast<std::size_t>(kickflip)].points == 100 && catalog->tricks()[static_cast<std::size_t>(the_900)].points == 8000);
+    CHECK(catalog->tricks()[static_cast<std::size_t>(handplant)].points == 750 && catalog->tricks()[static_cast<std::size_t>(casper)].points == 500);
     CHECK(catalog->fits(6, kickflip) && catalog->fits(14, kickflip) && !catalog->fits(0, kickflip) && !catalog->fits(6, the_900));
     CHECK(catalog->fits(0, handplant) && !catalog->fits(4, handplant) && catalog->fits(4, bluntslide) && !catalog->fits(6, bluntslide));
     const int grab_special = find_special_combo("Right,Down+Grab");
@@ -2362,7 +2394,8 @@ void test_trick_sets(const char* tricks_bin) {
     const auto left_out = catalog->block(wrong, &problems);
     CHECK(problems.size() == 6 && left_out[0] == 0xff && left_out[1] == 0xff);
     CHECK(left_out[0x2b] == the_900 && left_out[0x2c] == 0xff && left_out[0x30] == grab_special && left_out[0x31] == 0xff);
-    // Shuffle: a page's tricks change to others of the page's kind, none twice, the rest of the set untouched; the specials keep their buttons and their kind
+    // Shuffle: a page's tricks change to others of the page's kind, none twice, none left None, the rest of the set untouched; the specials keep their buttons and their
+    // kind, and an empty slot gets buttons and a special
     for (std::uint32_t seed = 1; seed <= 40; ++seed) {
         for (std::size_t page = 0; page < kTrickPageCount; ++page) {
             TrickSet mixed = hawk;
@@ -2377,10 +2410,7 @@ void test_trick_sets(const char* tricks_bin) {
                     CHECK(mixed.combos[k] == hawk.combos[k]);
                     continue;
                 }
-                CHECK(mixed.combos[k].empty() == hawk.combos[k].empty());
-                if (mixed.combos[k].empty()) {
-                    continue;
-                }
+                CHECK(!mixed.combos[k].empty());
                 const TrickInfo& info = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(mixed.combos[k]))];
                 CHECK(static_cast<std::size_t>(info.kind) == page && !info.special);   // TrickPage and TrickKind share the first four
                 CHECK(std::find(seen.begin(), seen.end(), mixed.combos[k]) == seen.end());
@@ -2388,19 +2418,43 @@ void test_trick_sets(const char* tricks_bin) {
                 changed += mixed.combos[k] != hawk.combos[k] ? 1 : 0;
             }
             if (static_cast<TrickPage>(page) == TrickPage::Flip || static_cast<TrickPage>(page) == TrickPage::Grab) {
-                CHECK(changed == static_cast<int>(seen.size()));   // plenty of flips and grabs: every row gets another
+                int had = 0;
+                for (std::size_t k = 0; k < kTrickCombos; ++k) {
+                    had += trick_combos()[k].page == static_cast<TrickPage>(page) && !hawk.combos[k].empty() ? 1 : 0;
+                }
+                CHECK(changed >= had);   // plenty of flips and grabs: every row gets another
             }
             const auto air = [](TrickKind k) { return k == TrickKind::Flip || k == TrickKind::Grab; };
             for (std::size_t slot = 0; slot < kSpecialSlots; ++slot) {
-                CHECK(mixed.specials[slot].combo == hawk.specials[slot].combo && mixed.specials[slot].trick.empty() == hawk.specials[slot].trick.empty());
                 if (static_cast<TrickPage>(page) != TrickPage::Special) {
                     CHECK(mixed.specials[slot] == hawk.specials[slot]);
-                } else if (!hawk.specials[slot].trick.empty()) {
+                    continue;
+                }
+                CHECK(!mixed.specials[slot].combo.empty() && !mixed.specials[slot].trick.empty());
+                if (!hawk.specials[slot].combo.empty()) {
+                    CHECK(mixed.specials[slot].combo == hawk.specials[slot].combo);
+                }
+                if (!hawk.specials[slot].trick.empty()) {
                     const TrickKind was = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(hawk.specials[slot].trick))].kind;
                     const TrickKind now = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(mixed.specials[slot].trick))].kind;
                     CHECK(air(was) ? air(now) : now == was);
                 }
             }
+        }
+    }
+    {   // an empty set: every page's Shuffle fills it whole, a set the game takes
+        TrickSet empty;
+        for (std::size_t page = 0; page < kTrickPageCount; ++page) {
+            catalog->shuffle(empty, static_cast<TrickPage>(page), 11);
+        }
+        problems.clear();
+        (void)catalog->block(empty, &problems);
+        CHECK(problems.empty());
+        for (std::size_t k = 0; k < kTrickCombos; ++k) {
+            CHECK(!empty.combos[k].empty());
+        }
+        for (const TrickSet::Special& special : empty.specials) {
+            CHECK(!special.combo.empty() && !special.trick.empty());
         }
     }
     {   // the same seed, the same set
