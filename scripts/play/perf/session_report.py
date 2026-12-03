@@ -33,7 +33,7 @@ SLOW = re.compile(r"diag: slow frame (\d+) \(([\d.]+) s into scene (\d+), (.*?)\
 SCENE_END = re.compile(r"diag: scene (\d+) end: (.*?) \| (.*)")
 SCENE = re.compile(r"diag: scene (\d+): (.*?) \| (.*)")
 # the game's assertions the original prints too (docs/working/FEATURES.md, Traps): not a lead
-ORIGINAL_ASSERTS = ("Failed to turn reverb on", "not four bits!")
+ORIGINAL_ASSERTS = ("Failed to turn reverb on", "not four bits!", "Bad powerup type")
 
 for given in args.runs:
     folder = run_folder(given)

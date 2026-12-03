@@ -25,6 +25,8 @@ they are tracked now.
 | `m12/fuzz_compare.sh`, `fuzz_to_yml.py` | a fuzz seed against retail (untracked scenario files, removed after) |
 | `m12/sym.py [--dll PATH] ADDR...` | names the addresses of a `CRASH c0000005` report |
 | `m10e/killgates.sh`, `m10/killall.sh`, `p46/kill.sh` | stop a stuck gates run / trace chain / probe and its leaked Xvfb and Wine (by PID) |
+| `retail/level_log.sh SECONDS LEVEL...` | retail headless into each level (no input): its own `THPCERR.LOG`, the game's prints with their numbers filled, kept as `build/retail_log/levelN.LOG` (the original's side of a `game:` line in a run.txt) |
+| `retail/bank_table.py LEVEL OUT [SOUND ...]` | retail's sound bank table at the level's first skater frame: which sound numbers the level has (a `Playing unloaded sound N` that is empty there is the original's too) |
 | `nb/bisect_gates.sh` | the smoke beside groups of the CPU lane (the open "gates full in one go" item) |
 
 ## Feature checks and pictures (templates: copy and adapt)

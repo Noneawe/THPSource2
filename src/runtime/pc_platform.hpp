@@ -72,6 +72,8 @@ protected:
     }
     // printf_log(text): the probe's stub is named "printf_log" and reports the address of the format
     void log_line(std::uint32_t format) { s_.note("printf_log", {format}); }
+    // printf_log(format, value): a format with one conversion, the value pushed after it as the retail call does
+    void log_line(std::uint32_t format, std::uint32_t value) { s_.note("printf_log", {format, value}); }
 
     // NUL-terminated text into memory
     void set_string(std::uint32_t address, const std::string& text) {
