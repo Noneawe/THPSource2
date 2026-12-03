@@ -3728,17 +3728,23 @@ private:
                     }
                     ImGui::TextUnformatted(g.words.c_str());
                     ImGui::SameLine(0.0f, px(8.0f));
-                    if (g.time.best >= 0) {
-                        ImGui::TextColored(kDim, "fastest %s", st::moment_text(g.time.best).c_str());
-                        if (ImGui::IsItemHovered()) {
-                            ImGui::SetTooltip("%s, %s; got %lld %s", g.time.skater_name.c_str(), date_short(g.time.date).c_str(), static_cast<long long>(g.time.times),
-                                              g.time.times == 1 ? "time" : "times");
+                    // "fastest 1:42 · 7× · 3 skaters": the times got in every mode, the different skaters (named in the tooltip with who set the fastest)
+                    std::string line = g.time.best >= 0 ? "fastest " + st::moment_text(g.time.best) + " \xc2\xb7 " : std::string();
+                    line += std::to_string(g.time.times) + "\xc3\x97 \xc2\xb7 " + std::to_string(g.time.skaters.size()) + (g.time.skaters.size() == 1 ? " skater" : " skaters");
+                    ImGui::TextColored(kDim, "%s", line.c_str());
+                    if (ImGui::IsItemHovered()) {
+                        std::string names;
+                        for (const std::string& name : g.time.skaters) {
+                            names += (names.empty() ? "" : ", ") + name;
                         }
-                    } else {
-                        ImGui::TextColored(kDim, "%s", "with cheats");
+                        if (g.time.best >= 0) {
+                            ImGui::SetTooltip("Fastest: %s, %s\nGot %lld %s by %s", g.time.skater_name.c_str(), date_short(g.time.date).c_str(),
+                                              static_cast<long long>(g.time.times), g.time.times == 1 ? "time" : "times", names.c_str());
+                        } else {
+                            ImGui::SetTooltip("Got %lld %s by %s", static_cast<long long>(g.time.times), g.time.times == 1 ? "time" : "times", names.c_str());
+                        }
                     }
                 }
-                dim_wrapped("Ticked when got with stats on. The game never gives a goal already on your career save again, so one got before stays unticked.");
             }
             ImGui::EndTable();
         }

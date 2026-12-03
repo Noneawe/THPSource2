@@ -638,6 +638,17 @@ struct TrickCount {
     std::int64_t attempts() const { return landed + bailed; }
 };
 
+// The visits with no cheat mark: what the checklists (tricks, specials, gaps found, career goals) go by, so a cheat ticks nothing
+inline std::vector<Visit> clean_visits(const std::vector<Visit>& visits) {
+    std::vector<Visit> out;
+    for (const Visit& v : visits) {
+        if (!v.cheat) {
+            out.push_back(v);
+        }
+    }
+    return out;
+}
+
 // Most landed first, ties by name
 inline std::vector<TrickCount> trick_counts(const std::vector<Visit>& visits) {
     std::map<std::string, std::size_t> at;
@@ -708,8 +719,7 @@ inline std::vector<std::pair<std::string, int>> visits_per_day(const std::vector
     return {days.begin(), days.end()};
 }
 
-// The gaps landed: one a level and name (without case: the first spelling seen), with the times landed in every visit (cheat or not: a gap found is found),
-// by level then name
+// The gaps landed: one a level and name (without case: the first spelling seen), with the times landed in the visits with no cheat mark, by level then name
 struct GapFound {
     int level = 0;
     std::string name;
@@ -732,6 +742,9 @@ inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
         g.times += std::max<std::int64_t>(times, 0);
     };
     for (const Visit& v : visits) {
+        if (v.cheat) {
+            continue;
+        }
         for (const Record& r : v.records) {
             if (r.key == kGapKey && !r.text.empty()) {
                 add(v.level, r.text, r.value);
@@ -1814,9 +1827,10 @@ struct ChecklistGroup {
     }
 };
 
-// Every ordinary trick of the game, by page, each with the times it was landed: the catalog's flip, grab, lip and manual tricks, then the 26 grinds.
-// Specials are special_checklist's.
-inline std::vector<ChecklistGroup> trick_checklist(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog) {
+// Every ordinary trick of the game, by page, each with the times it was landed in a visit with no cheat mark: the catalog's flip, grab, lip and manual tricks,
+// then the 26 grinds. Specials are special_checklist's.
+inline std::vector<ChecklistGroup> trick_checklist(const std::vector<Visit>& all, const std::vector<CatalogTrick>& catalog) {
+    const std::vector<Visit> visits = clean_visits(all);
     const std::vector<std::int64_t> landed = catalog_landed(visits, catalog);
     std::vector<ChecklistGroup> out;
     const auto group = [&out](const std::string& title) -> ChecklistGroup& {
@@ -1855,9 +1869,9 @@ inline std::vector<ChecklistGroup> trick_checklist(const std::vector<Visit>& vis
     return out;
 }
 
-// Every special of the game, in the list's order, each with the times it was landed
+// Every special of the game, in the list's order, each with the times it was landed in a visit with no cheat mark
 inline std::vector<ChecklistTrick> special_checklist(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog) {
-    const std::vector<std::int64_t> landed = catalog_landed(visits, catalog);
+    const std::vector<std::int64_t> landed = catalog_landed(clean_visits(visits), catalog);
     std::vector<ChecklistTrick> out;
     for (std::size_t k = 0; k < catalog.size(); ++k) {
         if (catalog[k].special) {
@@ -1871,7 +1885,7 @@ inline std::vector<ChecklistTrick> special_checklist(const std::vector<Visit>& v
 // be given any special, so this is only the skater's own few; a name the catalog does not hold is left out.
 inline std::vector<ChecklistTrick> own_specials(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog, int skater,
                                                 const std::vector<std::string>& own) {
-    const std::vector<Visit> mine = skater_visits(visits, skater);
+    const std::vector<Visit> mine = clean_visits(skater_visits(visits, skater));   // no cheat mark, as the checklists
     const std::vector<std::int64_t> landed = catalog_landed(mine, catalog);
     std::vector<ChecklistTrick> out;
     for (const std::string& name : own) {
@@ -1950,21 +1964,26 @@ inline Pick most_attempted(const std::vector<Visit>& visits) {
 
 // ---- career goals (S12) ----
 
-// The fastest time to each goal got (the `goal` records: the ms of skating into the visit), one a level and goal, by level and goal number. A visit marked for a
-// cheat counts in `times` and sets no fastest.
+// Each goal got (the `goal` records: the ms of skating into the visit), one a level and goal, by level and goal number: the fastest, the times got (a career save
+// gives a goal once a skater; a speed run every run) and the skaters who got it. A visit marked for a cheat counts for nothing.
 struct GoalTime {
     int level = 0;
     int number = -1;          // the goal's place on its level (0..9), -1 when the text has none
     std::string words;        // "Collect S-K-A-T-E"
-    std::int64_t best = -1;   // ms; -1 when only cheat-marked visits got it
+    std::int64_t best = -1;   // ms; -1 when no record had a time
     std::int64_t times = 0;   // visits that got it
     std::string date;         // of the fastest
     std::string skater_name;
+    std::vector<std::string> skaters;   // the different skaters who got it, by skater number (the first name seen for each)
 };
 
 inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
     std::map<std::pair<int, std::string>, GoalTime> found;
+    std::map<std::pair<int, std::string>, std::map<int, std::string>> skaters;
     for (const Visit& v : visits) {
+        if (v.cheat) {
+            continue;
+        }
         for (const Record& r : v.records) {
             if (r.key != kGoalKey || r.text.empty()) {
                 continue;
@@ -1976,14 +1995,16 @@ inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
                 number = std::stoi(r.text.substr(0, dot));
                 words = r.text.substr(dot + 2);
             }
-            GoalTime& g = found[{v.level, detail::lower(words)}];
+            const std::pair<int, std::string> key{v.level, detail::lower(words)};
+            GoalTime& g = found[key];
+            skaters[key].emplace(v.skater, v.skater_name);
             if (g.words.empty()) {
                 g.level = v.level;
                 g.number = number;
                 g.words = words;
             }
             ++g.times;
-            if (!v.cheat && r.value >= 0 && (g.best < 0 || r.value < g.best)) {
+            if (r.value >= 0 && (g.best < 0 || r.value < g.best)) {
                 g.best = r.value;
                 g.date = v.date;
                 g.skater_name = v.skater_name;
@@ -1992,6 +2013,9 @@ inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
     }
     std::vector<GoalTime> out;
     for (auto& [key, g] : found) {
+        for (const auto& [number, name] : skaters[key]) {
+            g.skaters.push_back(name);
+        }
         out.push_back(std::move(g));
     }
     std::stable_sort(out.begin(), out.end(), [](const GoalTime& a, const GoalTime& b) {

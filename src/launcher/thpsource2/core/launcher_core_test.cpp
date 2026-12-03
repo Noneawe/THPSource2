@@ -1412,6 +1412,10 @@ void test_stats(const fs::path& scratch) {
         };
         CHECK(row("Trick lines landed") == "8" && row("Lines bailed") == "20 %" && row("Gaps landed") == "4" && row("Unique gaps") == "3");
         CHECK(st::gaps_found({}).empty() && row("Bails") == "52");
+        st::Visit marked = g2;   // a gap landed with a cheat on is not found
+        marked.cheat = true;
+        marked.records = {{"gap", 1, "Secret Gap"}};
+        CHECK(st::gaps_found({marked}).empty() && st::gaps_found({g1, marked}).size() == 2);
         // a gap in a trick line (an older file's "[TABLE TRANSFER]") counts in Gaps landed as on the Tricks page's list
         st::Visit g4 = make(204, "2026-11-30 10:20:00", "free", 1, 0, 60000);
         g4.counters = {{"gaps", 0}};
@@ -1608,6 +1612,10 @@ void test_stats(const fs::path& scratch) {
         CHECK(specials.size() == 2 && specials[0].label == "Layback Grind" && specials[0].landed == 2 && specials[1].landed == 0);
         const auto own = st::own_specials({gv}, catalog, 0, {"the 900", "LAYBACK GRIND", "no such special"});
         CHECK(own.size() == 2 && own[0].label == "The 900" && own[0].landed == 0 && own[1].landed == 2 && st::own_specials({gv}, catalog, 1, {"layback grind"})[0].landed == 0);
+        st::Visit cheated = gv;   // landed with a cheat on: no chip lit
+        cheated.cheat = true;
+        CHECK(st::special_checklist({cheated}, catalog)[0].landed == 0 && st::trick_checklist({cheated}, catalog)[0].got() == 0 &&
+              st::own_specials({cheated}, catalog, 0, {"layback grind"})[0].landed == 0 && st::special_checklist({gv, cheated}, catalog)[0].landed == 2);
         const st::TrickSplit split = st::trick_split({tv});
         CHECK(split.landed[static_cast<int>(st::TrickKind::air)] == 12 && split.landed[static_cast<int>(st::TrickKind::grind)] == 2 &&
               split.landed[static_cast<int>(st::TrickKind::bonus)] == 9 && split.landed[static_cast<int>(st::TrickKind::gap)] == 4 && split.specials == 2 && split.total() == 27);
@@ -1705,7 +1713,7 @@ void test_stats(const fs::path& scratch) {
         // the signature trick still counts landings only: a trick with bails and no landing never wins
         CHECK(st::signature_trick({v}).name == "kickflip");
     }
-    // career goals (S12): the fastest time to each, by level and number; a marked visit sets none
+    // career goals (S12): the fastest time to each, the times got and the different skaters, by level and number; a marked visit counts for nothing
     {
         st::Visit g1 = make(70, "2026-12-02 10:00:00", "career", 0, 0, 120000), g2 = make(71, "2026-12-02 10:05:00", "career", 0, 1, 120000),
                   g3 = make(72, "2026-12-02 10:10:00", "career", 0, 0, 120000, true), g4 = make(73, "2026-12-02 10:15:00", "career", 1, 0, 120000);
@@ -1714,13 +1722,17 @@ void test_stats(const fs::path& scratch) {
         g3.records = {{"goal", 1000, "3. Collect S-K-A-T-E"}, {"goal", 2000, "5. Collect 5 Pilot Wings"}};
         g4.records = {{"goal", 60000, "Barrel Hunt"}};   // no number: kept, after the numbered ones
         const auto goals = st::goal_times({g1, g2, g3, g4});
-        CHECK(goals.size() == 4 && goals[0].number == 0 && goals[0].words == "High Score - 10,000" && goals[1].number == 3 && goals[1].best == 35500 && goals[1].times == 3 &&
-              goals[1].skater_name == "Bob Burnquist" && goals[2].number == 5 && goals[2].best == -1 && goals[3].level == 1 && goals[3].number == -1);
+        CHECK(goals.size() == 3 && goals[0].number == 0 && goals[0].words == "High Score - 10,000" && goals[0].skaters.size() == 1 && goals[1].number == 3 &&
+              goals[1].best == 35500 && goals[1].times == 2 && goals[1].skater_name == "Bob Burnquist" && goals[1].skaters.size() == 2 &&
+              goals[1].skaters[1] == "Bob Burnquist" && goals[2].level == 1 && goals[2].number == -1);
+        st::Visit g5 = make(74, "2026-12-02 10:20:00", "career", 0, 1, 120000);   // the same skater again (a speed run): one more time, no more skaters
+        g5.records = {{"goal", 50000, "3. Collect S-K-A-T-E"}};
+        CHECK(st::goal_times({g1, g2, g5})[1].times == 3 && st::goal_times({g1, g2, g5})[1].skaters.size() == 2);
         CHECK(st::best_records({g1}).empty() && st::goal_times({}).empty());   // goals are not records
         // the level's whole list: ten rows, got by number (or by words when the record has none), the rest not got; a level with no goals has no list
         const auto hangar = st::goal_checklist({g1, g2, g3, g4}, 0);
         CHECK(hangar.size() == 10 && hangar[0].got && hangar[0].time.best == 90000 && hangar[3].got && hangar[3].time.best == 35500 && !hangar[4].got &&
-              hangar[5].got && hangar[5].time.best == -1 && !hangar[9].got && hangar[9].words == "100% Goals and Cash");
+              !hangar[5].got && !hangar[9].got && hangar[9].words == "100% Goals and Cash");
         const auto school = st::goal_checklist({g4}, 1);
         CHECK(school.size() == 10 && std::none_of(school.begin(), school.end(), [](const st::GoalRow& r) { return r.got; }));   // "Barrel Hunt" is the Hangar's
         g4.records = {{"goal", 60000, "wallride 5 bells"}};
