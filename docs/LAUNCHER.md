@@ -519,6 +519,8 @@ pipeline's `progress` callback) and Cancel:
    and does not exit is ended 15 s later (seen under Wine since T3); one that runs 20 minutes is ended and counted failed. The runs' dumps are merged into
    `Data\TextureDump` (a dump there already, from Debug mode, is kept; a known key's use, wrap and mod2x are widened as `scripts/texture_census.py` merges), then
    `census.done` holds the recipe's hash and `runs\` is removed. A finished census is not run again; a stopped one goes on from the runs it finished.
+   A created skater's own textures (its parts, baked from the player's part and colour choices, and its 20 decks) are not in the census and stay original by
+   design (decided 12-03: covering the default colours alone would add census runs for every player and still miss any recoloured part).
 3. **The pipeline** above, by the person's pick (`re/config/upscaler.yml` `chosen`), with the class table written from the copy compiled into the launcher
    (`Data\Upscaler\texture_classes.tsv`, byte for byte the repo's, so a set made before keeps its stamp).
 
