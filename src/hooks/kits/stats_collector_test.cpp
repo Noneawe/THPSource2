@@ -174,7 +174,7 @@ const st::Record* record_line(const st::Visit& v, const std::string& key, const 
 }
 const st::Trick* trick(const st::Visit& v, const std::string& name) {
     for (const st::Trick& t : v.tricks) {
-        if (t.name == name) {
+        if (t.name == st::trick_case(name)) {   // the file's names come back in one case
             return &t;
         }
     }
@@ -743,13 +743,13 @@ void test_a_landed_line_and_a_bailed_one() {
     r.play(60);
     r.to_shell();
     const st::Visit v = r.read().visits.at(0);
-    CHECK(v.tricks.size() == 5 && v.tricks[0].name == "kickflip" && v.tricks[1].name == "BS Boardslide" && v.tricks[2].name == "manual");
+    CHECK(v.tricks.size() == 5 && v.tricks[0].name == "Kickflip" && v.tricks[1].name == "BS Boardslide" && v.tricks[2].name == "Manual");
     CHECK(v.tricks[0].landed == 1 && v.tricks[0].switched == 0 && v.tricks[0].bailed == 0);
-    CHECK(trick(v, "heelflip") != nullptr && trick(v, "heelflip")->landed == 0 && trick(v, "heelflip")->bailed == 1 && trick(v, "heelflip")->bailed_on == 0 &&
+    CHECK(trick(v, "Heelflip") != nullptr && trick(v, "Heelflip")->landed == 0 && trick(v, "Heelflip")->bailed == 1 && trick(v, "Heelflip")->bailed_on == 0 &&
           trick(v, "50-50") != nullptr && trick(v, "50-50")->bailed == 1 && trick(v, "50-50")->bailed_on == 1);
     CHECK(v.counter("lines_landed") == 1 && v.counter("tricks") == 3 && v.counter("bails") == 1 && v.counter("gaps") == 0 && v.counter("switch") == 0);
     const st::Record* longest = record_line(v, "longest_line");
-    CHECK(longest != nullptr && longest->value == 3 && longest->text == "kickflip + BS Boardslide + manual");
+    CHECK(longest != nullptr && longest->value == 3 && longest->text == "Kickflip + BS Boardslide + Manual");
     CHECK(v.counters.count("cash") == 0);   // free skate: no cash
 }
 
@@ -776,14 +776,14 @@ void test_a_gap_a_switch_trick_and_case() {
     r.play(30);
     r.to_shell();
     const st::Visit v = r.read().visits.at(0);
-    const st::Trick* kickflip = trick(v, "kickflip");
-    CHECK(kickflip != nullptr && kickflip->landed == 2 && kickflip->switched == 1 && trick(v, "KICKFLIP") == nullptr);
+    const st::Trick* kickflip = trick(v, "Kickflip");   // the file's names come back in one case (stats::trick_case)
+    CHECK(kickflip != nullptr && kickflip->landed == 2 && kickflip->switched == 1);   // KICKFLIP and kickflip are one entry
     CHECK(trick(v, "50-50") != nullptr && trick(v, "50-50")->landed == 2 && trick(v, "Kicker Gap") == nullptr);
     CHECK(v.counter("gaps") == 3 && v.counter("switch") == 1 && v.counter("lines_landed") == 2 && v.counter("tricks") == 7);
     const st::Record* kicker = record_line(v, "gap", "Kicker Gap");
     const st::Record* pipe = record_line(v, "gap", "Over the Pipe");
     CHECK(kicker != nullptr && kicker->value == 2 && pipe != nullptr && pipe->value == 1 && record_line(v, "gap", "KICKER GAP") == nullptr);
-    CHECK(record_line(v, "longest_line") != nullptr && record_line(v, "longest_line")->value == 3 && record_line(v, "longest_line")->text == "KICKFLIP + 50-50 + 50-50");
+    CHECK(record_line(v, "longest_line") != nullptr && record_line(v, "longest_line")->value == 3 && record_line(v, "longest_line")->text == "Kickflip + 50-50 + 50-50");
     const auto gaps = st::gaps_found({v});
     CHECK(gaps.size() == 2 && st::best_records({v}).count("gap") == 0);
 }
@@ -998,7 +998,7 @@ void test_bailed_lines() {
     CHECK(trick(v, "heelflip") != nullptr && trick(v, "heelflip")->landed == 1 && trick(v, "heelflip")->bailed == 0 && trick(v, "50-50") == nullptr);
     CHECK(v.counter("bails") == 2 && v.counter("lines_landed") == 2 && v.counter("tricks") == 4);
     // the launcher reads it: the kryptonite needs five
-    CHECK(!st::kryptonite({v}).any && st::has_bailed_tricks({v}) && st::most_attempted({v}).name == "kickflip");
+    CHECK(!st::kryptonite({v}).any && st::has_bailed_tricks({v}) && st::most_attempted({v}).name == "Kickflip");
 }
 
 // S12: career goals got in the visit (one already on at the start is not this visit's), their time into it and words; time with the special meter full

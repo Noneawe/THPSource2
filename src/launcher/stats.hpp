@@ -159,6 +159,8 @@ inline std::string lower(std::string_view text) {
 
 }  // namespace detail
 
+inline std::string trick_case(std::string_view name);   // below, with the other rules for a trick's name
+
 inline std::string header_text() { return std::string(kMagic) + "\n"; }
 
 inline std::string format_visit_line(const Visit& v) {
@@ -385,14 +387,14 @@ inline File parse_text(std::string_view text) {
                     ++file.bad_lines;
                     continue;
                 }
-                visit.tricks.push_back(Trick{std::string(f[2]), *landed, *switched, *bailed, *bailed_on});
+                visit.tricks.push_back(Trick{trick_case(f[2]), *landed, *switched, *bailed, *bailed_on});
             } else {
                 const auto value = detail::number(f[3]);
                 if (!value) {
                     ++file.bad_lines;
                     continue;
                 }
-                visit.records.push_back(Record{std::string(f[2]), *value, f.size() > 4 ? std::string(f[4]) : std::string()});
+                visit.records.push_back(Record{std::string(f[2]), *value, f.size() > 4 ? (f[2] == "longest_line" ? trick_case(f[4]) : std::string(f[4])) : std::string()});
             }
         } else {
             ++file.unknown_lines;
@@ -502,6 +504,47 @@ inline std::map<std::string, Totals> by_mode(const std::vector<Visit>& visits) {
     std::map<std::string, Totals> out;
     for (const Visit& v : visits) {
         add(out[v.mode], v);
+    }
+    return out;
+}
+
+// A trick's name in one case, as the game writes some in capitals and some in lower case ("360 FLIP", "360 flip"): each word capitalised
+// ("360 Flip"), the stance prefixes in capitals ("BS", "FS"), and "the", "a", "of", "to" small inside a name ("Kissed the Rail"). The marks stay ("[Table Transfer]").
+inline std::string trick_case(std::string_view name) {
+    std::string out;
+    out.reserve(name.size());
+    std::size_t k = 0;
+    bool first = true;
+    while (k < name.size()) {
+        if (name[k] == ' ' || name[k] == '+') {
+            out += name[k++];
+            continue;
+        }
+        std::size_t end = k;
+        while (end < name.size() && name[end] != ' ' && name[end] != '+') {
+            ++end;
+        }
+        std::string word(name.substr(k, end - k));
+        for (char& c : word) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        std::string bare = word;   // the word without the marks, to compare
+        bare.erase(std::remove_if(bare.begin(), bare.end(), [](char c) { return c == '[' || c == ']' || c == '{' || c == '}'; }), bare.end());
+        if (bare == "bs" || bare == "fs") {
+            for (char& c : word) {
+                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            }
+        } else if (first || (bare != "the" && bare != "a" && bare != "of" && bare != "to")) {
+            for (char& c : word) {
+                if (std::isalpha(static_cast<unsigned char>(c))) {
+                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                    break;
+                }
+            }
+        }
+        first = false;
+        out += word;
+        k = end;
     }
     return out;
 }
@@ -809,7 +852,7 @@ inline std::string duration_text(std::int64_t millis) {
 // How the page shows distances and speeds: metric (m, km, km/h) or imperial (ft, mi, mph). The launcher's [Launcher] StatsUnits remembers the choice.
 enum class Units { metric, imperial };
 
-// The game's units to a distance: 291 units a metre (an estimate from the game's gravity, the plan's S1). Metric: "12.3 m" below 100 m, "1,234 m" below 10 km, "12.3 km"
+// The game's units to a distance: 291 units a metre (an estimate from the game's gravity, the plan's S1). Metric: "12.3 m" below 100 m, "123 m" below 1 km, "4.4 km"
 // above. Imperial (a foot is 0.3048 m, a mile 5,280 ft): "12.3 ft" below 100 ft, "1,234 ft" below a mile, "12.3 mi" above
 inline std::string distance_text(std::int64_t units, Units u = Units::metric) {
     units = std::max<std::int64_t>(units, 0);
@@ -838,7 +881,7 @@ inline std::string distance_text(std::int64_t units, Units u = Units::metric) {
         return tenths_text(decimetres, "m");
     }
     const std::int64_t metres = decimetres / 10;
-    if (metres < 10000) {
+    if (metres < 1000) {
         return opentony::scores::thousands(metres) + " m";
     }
     return tenths_text(metres / 100, "km");

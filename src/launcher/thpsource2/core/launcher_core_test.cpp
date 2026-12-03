@@ -1224,7 +1224,7 @@ void test_stats(const fs::path& scratch) {
         CHECK(v.id == 100 && v.date == "2026-11-26 21:04:33" && v.mode == "free" && v.level == 12 && v.level_name == "Warehouse" && v.skater == 0 &&
               v.skater_name == "Tony Hawk" && !v.cheat && v.millis == 312500);
         CHECK(v.counter("tricks") == 41 && v.counter("bails") == 7 && v.counter("future_thing") == 5 && v.counter("nothing") == 0);
-        CHECK(v.tricks.size() == 2 && v.tricks[0].name == "kickflip" && v.tricks[0].landed == 12 && v.tricks[0].switched == 3 && v.tricks[1].name == "BS Boardslide");
+        CHECK(v.tricks.size() == 2 && v.tricks[0].name == "Kickflip" && v.tricks[0].landed == 12 && v.tricks[0].switched == 3 && v.tricks[1].name == "BS Boardslide");
         CHECK(v.records.size() == 2 && v.records[0].key == "top_speed" && v.records[0].value == 2110 && v.records[0].text == "Warehouse" && v.records[1].text.empty());
     }
 
@@ -1294,7 +1294,7 @@ void test_stats(const fs::path& scratch) {
         odd.counters = {{"k=ey", 1}};
         odd.tricks = {{"two\twords", 1, 0}};
         const st::File g = st::parse_text(st::format_visit(odd));
-        CHECK(g.visits.size() == 1 && g.bad_lines == 0 && g.visits[0].level_name == "a b c" && g.visits[0].counter("k_ey") == 1 && g.visits[0].tricks[0].name == "two words");
+        CHECK(g.visits.size() == 1 && g.bad_lines == 0 && g.visits[0].level_name == "a b c" && g.visits[0].counter("k_ey") == 1 && g.visits[0].tricks[0].name == "Two Words");
     }
 
     // the totals
@@ -1361,12 +1361,12 @@ void test_stats(const fs::path& scratch) {
     // the Stats page: durations, distances, the lifetime rows and the newest session
     CHECK(st::duration_text(0) == "0 s" && st::duration_text(45999) == "45 s" && st::duration_text(60000) == "1 min" && st::duration_text(3599000) == "59 min" &&
           st::duration_text(3600000) == "1 h 0 min" && st::duration_text(45240000) == "12 h 34 min" && st::duration_text(-5) == "0 s");
-    CHECK(st::distance_text(0) == "0 m" && st::distance_text(291 * 1234) == "1,234 m" && st::distance_text(291 * 12345) == "12.3 km");
+    CHECK(st::distance_text(0) == "0 m" && st::distance_text(291 * 1234) == "1.2 km" && st::distance_text(291 * 999) == "999 m" && st::distance_text(291 * 12345) == "12.3 km");
     CHECK(st::distance_text(5) == "0 m" && st::distance_text(700) == "2.4 m" && st::distance_text(291 * 99) == "99.0 m" && st::distance_text(291 * 100) == "100 m");
     CHECK(st::speed_text(2110) == "26 km/h" && st::speed_text(0) == "0 km/h" && st::moment_text(3449) == "3.4 s" && st::moment_text(3450) == "3.5 s" && st::moment_text(61000) == "1 min");
     CHECK(st::counter_text("air_ms", 90000) == "1 min" && st::counter_text("longest_grind_ms", 3400) == "3.4 s" && st::counter_text("longest_clean_ms", 125000) == "2 min" &&
           st::counter_text("highest_air", 695) == "2.3 m" && st::counter_text("longest_grind_dist", 4571) == "15.7 m" && st::counter_text("top_speed", 2110) == "26 km/h" &&
-          st::counter_text("dist", 291 * 1234) == "1,234 m" && st::key_label("longest_grind_ms") == "Longest grind" && st::key_label("grind_ms") == "Time grinding");
+          st::counter_text("dist", 291 * 1234) == "1.2 km" && st::key_label("longest_grind_ms") == "Longest grind" && st::key_label("grind_ms") == "Time grinding");
     CHECK(st::key_label("tricks") == "Tricks landed" && st::key_label("future_thing") == "future_thing" && st::counter_text("air_s", 90) == "1 min" && st::counter_text("tricks", 12345) == "12,345");
     // imperial: 291 units a metre, 0.3048 m a foot, 5,280 ft a mile
     {
@@ -1376,7 +1376,7 @@ void test_stats(const fs::path& scratch) {
               st::distance_text(291 * 1610, imp) == "1.0 mi" && st::distance_text(291 * 16093, imp) == "9.9 mi" && st::distance_text(291 * 1609344, imp) == "1,000.0 mi");
         CHECK(st::speed_text(2110, imp) == "16 mph" && st::speed_text(0, imp) == "0 mph" && st::counter_text("top_speed", 2110, imp) == "16 mph" &&
               st::counter_text("highest_air", 695, imp) == "7.8 ft" && st::counter_text("tricks", 5, imp) == "5" && st::counter_text("air_ms", 90000, imp) == "1 min");
-        CHECK(st::distance_text(291 * 1234, st::Units::metric) == "1,234 m" && st::speed_text(2110, st::Units::metric) == "26 km/h");
+        CHECK(st::distance_text(291 * 1234, st::Units::metric) == "1.2 km" && st::speed_text(2110, st::Units::metric) == "26 km/h");
     }
     // S5's keys: labels and words
     CHECK(st::key_label("best_combo") == "Biggest combo" && st::key_label("longest_line") == "Longest trick line" && st::key_label("gaps") == "Gaps landed" &&
@@ -1500,7 +1500,7 @@ void test_stats(const fs::path& scratch) {
         const std::vector<std::string> facts = st::fun_facts({big});
         const auto has = [&facts](const std::string& text) { return std::find(facts.begin(), facts.end(), text) != facts.end(); };
         CHECK(has("You have skated the Hangar end to end 11 times."));            // 300,000 / (86 x 291)
-        CHECK(has("You have skated 1,030 m: 2 laps of a running track."));
+        CHECK(has("You have skated 1.0 km: 2 laps of a running track."));
         CHECK(has("Your air time is 7 min: 2 songs spent off the ground."));
         CHECK(has("You bail once every 60 s of skating.") && has("You land a trick every 6 s."));
         CHECK(has("Your grinds laid end to end: 137 m, longer than a football pitch (105 m)."));
@@ -1567,6 +1567,9 @@ void test_stats(const fs::path& scratch) {
               st::trick_kind("{layback grind}") == st::TrickKind::grind && st::trick_kind("{the 900}") == st::TrickKind::air && st::trick_kind("fs 540") == st::TrickKind::air);
         CHECK(st::is_special_name("{layback grind}") && !st::is_special_name("layback grind") && st::shown_name("{layback grind}") == "layback grind" &&
               st::shown_name("[GYM RAIL 2 RAIL]") == "GYM RAIL 2 RAIL" && st::match_key("BS Boardslide") == "boardslide");
+        CHECK(st::trick_case("360 FLIP") == "360 Flip" && st::trick_case("360 flip") == "360 Flip" && st::trick_case("fs 50-50") == "FS 50-50" &&
+              st::trick_case("Kissed the Rail") == "Kissed the Rail" && st::trick_case("[TABLE TRANSFER]") == "[Table Transfer]" &&
+              st::trick_case("{layback grind}") == "{Layback Grind}" && st::trick_case("varial kickflip + nose manual") == "Varial Kickflip + Nose Manual");
         // the catalog: words agree without case or marks; a word cut short with a full stop is the start of the landed one; a stance prefix either way
         CHECK(st::catalog_matches("front foot impos.", "front foot impossible") && st::catalog_matches("kickflip", "KICKFLIP") && !st::catalog_matches("kickflip", "kickflip to indy") &&
               st::catalog_matches("fs shove it", "FS SHOVE IT") && st::catalog_matches("layback grind", "{layback grind}") && st::catalog_matches("bluntslide", "BS Bluntslide") &&

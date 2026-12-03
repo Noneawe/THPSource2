@@ -701,6 +701,7 @@ private:
     // the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv as last read (when the page opens and when the game returns)
     opentony::stats::File stat_file;
     bool stat_loaded = false;
+    float records_card_h = 0.0f;   // the Records cards' height: the tallest of the last frame, so every card in the grid is the same size
     int stats_sub = 0;              // its sub-page (kStatsPages): remembered while the launcher runs
     int stats_level = -1;           // the Levels sub-page's open level (-1 the grid of every level), the Skaters' open skater
     int stats_skater = -1;
@@ -3314,26 +3315,25 @@ private:
         stats_records(units);
         ImGui::Spacing();
         ImGui::Spacing();
-        // lifetime: every total the file has, folded away
-        const ImVec4 frame = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
-        ImGui::PushStyleColor(ImGuiCol_Header, frame);   // a quiet fold, not the accent's band
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGui::GetStyle().Colors[ImGuiCol_FrameBgHovered]);
-        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGui::GetStyle().Colors[ImGuiCol_FrameBgActive]);
-        const bool open = ImGui::CollapsingHeader("Lifetime: every total");
-        ImGui::PopStyleColor(3);
-        if (open) {
-            if (ImGui::BeginTable("##lifetime", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp, ImVec2(px(520.0f), 0))) {
-                ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-                ImGui::TableSetupColumn("##total", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                for (const st::Row& row : st::lifetime_rows(visits, units)) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(row.label.c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(row.value.c_str());
-                }
-                ImGui::EndTable();
+        // lifetime: every total the file has, as tiles like the records'
+        stats_heading("Lifetime");
+        dim_wrapped("Every total the file has.");
+        ImGui::Spacing();
+        const std::vector<st::Row> rows = st::lifetime_rows(visits, units);
+        const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
+        const float tile_h = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFontSize() * 1.5f + px(24.0f);
+        if (!rows.empty() && ImGui::BeginTable("##lifetime", columns, ImGuiTableFlags_SizingStretchSame)) {
+            for (std::size_t k = 0; k < rows.size(); ++k) {
+                ImGui::TableNextColumn();
+                ImGui::PushID(static_cast<int>(k));
+                stats_card("##total", rows[k].label.c_str(), tile_h, [&]() {
+                    ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
+                    ImGui::TextUnformatted(rows[k].value.c_str());
+                    ImGui::PopFont();
+                });
+                ImGui::PopID();
             }
+            ImGui::EndTable();
         }
     }
 
@@ -3851,7 +3851,7 @@ private:
                 dim_wrapped("Grinds are left out: the game names a grind by its stance and a base its trick list does not hold.");
                 std::string list;
                 for (std::size_t k = 0; k < never.size(); ++k) {
-                    list += (k == 0 ? "" : ", ") + catalog[never[k]].label;
+                    list += (k == 0 ? "" : ", ") + st::trick_case(catalog[never[k]].label);
                 }
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextUnformatted(list.empty() ? "Every one of them. Respect." : list.c_str());
@@ -3871,7 +3871,7 @@ private:
                 if (!snever.empty() && ImGui::TreeNode("##snever", "Specials never landed yet: %d", static_cast<int>(snever.size()))) {
                     std::string slist;
                     for (std::size_t k = 0; k < snever.size(); ++k) {
-                        slist += (k == 0 ? "" : ", ") + catalog[snever[k]].label;
+                        slist += (k == 0 ? "" : ", ") + st::trick_case(catalog[snever[k]].label);
                     }
                     ImGui::PushTextWrapPos(0.0f);
                     ImGui::TextColored(kDim, "%s", slist.c_str());
@@ -3899,10 +3899,11 @@ private:
         if (!ImGui::BeginTable("##records", columns, ImGuiTableFlags_SizingStretchSame)) {
             return;
         }
+        float tallest = 0.0f;
         for (const auto& [key, best] : records) {
             ImGui::TableNextColumn();
             ImGui::PushID(key.c_str());
-            stats_card("##record", st::key_label(key).c_str(), 0.0f, [&]() {
+            stats_card("##record", st::key_label(key).c_str(), records_card_h, [&]() {
                 ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
                 ImGui::TextUnformatted(st::counter_text(key, best.value, units).c_str());
                 ImGui::PopFont();
@@ -3931,9 +3932,11 @@ private:
                         ImGui::SetTooltip("%s", all.c_str());
                     }
                 }
+                tallest = std::max(tallest, ImGui::GetCursorPosY() + px(10.0f) - ImGui::GetStyle().ItemSpacing.y);   // the content and the card's bottom padding
             });
             ImGui::PopID();
         }
+        records_card_h = tallest;
         ImGui::EndTable();
     }
 
