@@ -701,7 +701,6 @@ private:
     // the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv as last read (when the page opens and when the game returns)
     opentony::stats::File stat_file;
     bool stat_loaded = false;
-    float records_card_h = 0.0f;   // the Records cards' height: the tallest of the last frame, so every card in the grid is the same size
     int stats_sub = 0;              // its sub-page (kStatsPages): remembered while the launcher runs
     int stats_level = -1;           // the Levels sub-page's open level (-1 the grid of every level), the Skaters' open skater
     int stats_skater = -1;
@@ -3317,7 +3316,6 @@ private:
         ImGui::Spacing();
         // lifetime: every total the file has, as tiles like the records'
         stats_heading("Lifetime");
-        dim_wrapped("Every total the file has.");
         ImGui::Spacing();
         const std::vector<st::Row> rows = st::lifetime_rows(visits, units);
         const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
@@ -3883,60 +3881,34 @@ private:
         }
     }
 
-    // Personal bests: a card per record with where, who, when, how long it has stood, and each date it moved
+    // Personal bests: a tile per record (its value, then where, who and when), as dense as the Lifetime tiles
     void stats_records(opentony::stats::Units units) {
         namespace st = opentony::stats;
-        const std::vector<st::Visit>& visits = stat_file.visits;
-        const auto records = st::record_list(visits);
-        dim_wrapped("Your best single moments. A visit with a cheat on sets none. The biggest combo is on High Scores (its Combos board).");
-        ImGui::Spacing();
+        const auto records = st::record_list(stat_file.visits);
         if (records.empty()) {
             ImGui::TextColored(kDim, "%s", "None yet: go skate.");
             return;
         }
-        const std::int64_t today = today_number();
-        const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / px(380.0f)));
+        const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
+        const float tile_h = ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetFontSize() * 1.5f + px(24.0f);
         if (!ImGui::BeginTable("##records", columns, ImGuiTableFlags_SizingStretchSame)) {
             return;
         }
-        float tallest = 0.0f;
         for (const auto& [key, best] : records) {
             ImGui::TableNextColumn();
             ImGui::PushID(key.c_str());
-            stats_card("##record", st::key_label(key).c_str(), records_card_h, [&]() {
+            stats_card("##record", st::key_label(key).c_str(), tile_h, [&]() {
                 ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
                 ImGui::TextUnformatted(st::counter_text(key, best.value, units).c_str());
                 ImGui::PopFont();
-                ImGui::SameLine(0.0f, px(10.0f));
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(kGood, "%s", st::standing_text(st::standing_days(best.date, today)).c_str());
-                ImGui::TextColored(kDim, "%s, %s, %s", best.level_name.c_str(), best.skater_name.c_str(), date_short(best.date).c_str());
-                if (!best.text.empty()) {
-                    ImGui::PushTextWrapPos(0.0f);
-                    ImGui::TextUnformatted(best.text.c_str());
-                    ImGui::PopTextWrapPos();
-                }
-                const std::vector<st::RecordStep> steps = st::record_timeline(visits, key);
-                if (steps.size() > 1) {   // the first mark, and how often it moved since
-                    const std::string line = "First " + st::counter_text(key, steps.front().value, units) + " on " + date_short(steps.front().date) + ", beaten " +
-                                             count_text(static_cast<std::int64_t>(steps.size() - 1), "time", "times") + " since";
-                    ImGui::PushTextWrapPos(0.0f);
-                    ImGui::TextColored(kDim, "%s", line.c_str());
-                    ImGui::PopTextWrapPos();
-                    if (ImGui::IsItemHovered()) {
-                        std::string all;
-                        for (const st::RecordStep& step : steps) {
-                            all += (all.empty() ? "" : "\n") + date_short(step.date) + (step.date.size() >= 16 ? " " + step.date.substr(11, 5) : std::string()) + "  " +
-                                   st::counter_text(key, step.value, units);
-                        }
-                        ImGui::SetTooltip("%s", all.c_str());
-                    }
-                }
-                tallest = std::max(tallest, ImGui::GetCursorPosY() + px(10.0f) - ImGui::GetStyle().ItemSpacing.y);   // the content and the card's bottom padding
+                ImGui::TextColored(kDim, "%s", best.level_name.c_str());   // where, then who and when: two short lines, as a tile is narrow
+                ImGui::TextColored(kDim, "%s, %s", best.skater_name.c_str(), date_short(best.date).c_str());
             });
+            if (!best.text.empty() && ImGui::IsItemHovered()) {   // the longest line's tricks
+                ImGui::SetTooltip("%s", best.text.c_str());
+            }
             ImGui::PopID();
         }
-        records_card_h = tallest;
         ImGui::EndTable();
     }
 
