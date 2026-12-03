@@ -210,6 +210,8 @@ void read() {
     if (o.variant != SplitVariant::none) {
         host.before_level_draw = &split_keep_scores;   // the score word set again after the frame's play, before the draw
     }
+    host.hud_score_kept = o.variant != SplitVariant::none;   // the HUD's score does not add a landed line's points (Panel::display_score)
+    host.hud_gaps_label = o.variant == SplitVariant::gaps;
     host.split_layout = o.layout;
     host.split_time = o.time_ticks;
     host.split_word = o.word;
@@ -429,7 +431,7 @@ constexpr std::uint32_t kPlayerSkaters = 0x0056a858;     // the two skaters (sta
 constexpr std::uint32_t kLevelNumber = 0x0056a898;
 constexpr std::uint32_t kTagWinner = 0x006a3d48;         // byte: Tag's results, 0 player one has won (GoalScreens::tag_draw_boxes)
 constexpr std::uint32_t kSkScore = 0x16c;                // the skater's score: Trick Attack's GAME OVER compares the two (FrontScreens::display_statistics)
-constexpr std::uint32_t kSkLanded = 0x172;               // u16: tricks landed (grows by a line's entries when it lands)
+constexpr std::uint32_t kSkLanded = 0x172;              // u16: tricks landed (grows by a line's entries when it lands)
 constexpr std::uint32_t kSkBailed = 0x174;               // u16
 constexpr std::uint32_t kSkBestCombo = 0x178;            // the best combo's points (the one-player results' BEST COMBO)
 constexpr std::uint32_t kSkGraffiti = 0x2cdc;            // Graffiti: the objects the skater holds (display_statistics compares them)

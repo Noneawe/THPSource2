@@ -71,7 +71,6 @@ constexpr int kSplitFirstNew = 5;                                        // the 
 bool split_mode_timed(int mode);                                         // a time limit: Trick Attack, Graffiti, Tag and the new modes
 extern const std::array<const char*, 4> kSplitTimeNames;                 // the game's time select: One Minute, Two Minutes, Five Minutes, Ten Minutes
 extern const std::array<int, 4> kSplitTimeMinutes;
-extern const std::array<const char*, 2> kSplitLayoutNames;               // Side by side, Top / bottom
 extern const std::array<const char*, 4> kPlayerOneDevices;               // Keyboard and Controller 1 (retail's), Keyboard, Controller 1, Controller 2
 extern const std::array<const char*, 3> kPlayerTwoDevices;               // Controller 2, Controller 1, Keyboard (second key set)
 constexpr int kPlayerTwoKeyboard = 2;
@@ -177,7 +176,11 @@ struct Settings {
     int split_mode = 0;            // kSplitModeNames
     int split_level = 0;
     bool split_shuffle_level = false;
-    int split_layout = 1;          // 0 side by side, 1 top / bottom (the default: it fills a wide screen)
+    // always side by side (layout=side): the page's Top / bottom choice was taken out on 2026-12-03 (a wide screen suits side by side)
+    int split_time_of_day = 0;     // the page's own Time of day and Weather (kTimeOfDayNames, kWeatherNames), as the home page's but kept apart; the Advanced tab's rows are shared
+    int split_weather = 0;
+    bool split_shuffle_time_of_day = false;
+    bool split_shuffle_weather = false;
     int split_time = 1;            // kSplitTimeNames: Two Minutes, the game's own first choice
     std::string split_word = "HORSE";
     std::array<SplitPlayer, 2> split_players = {SplitPlayer{0, 0, "", 0}, SplitPlayer{1, 0, "", 0}};
@@ -283,6 +286,7 @@ float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), 
 // A Quick Start launch's picks for the Shuffle boxes that are on, from `random` (any 32-bit number: the launcher gives a fresh one each launch); the level's pick follows
 // settings.quick_mode (set it first)
 void shuffle_quick_start(Settings& settings, std::uint32_t random);
+void shuffle_split_screen(Settings& settings, std::uint32_t random);   // the Split Screen page's time of day and weather Shuffle boxes, on the launch's copy
 bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters (placeholder models until the player makes one)
 // The Quick Start's Goals Speed Run takes a level with ten goals of its own: Hangar, School II, New York City, Venice Beach, Philadelphia (not the three
 // competitions, not Chopper Drop and Skatepark Heaven, which have none, nor Downhill Jam, Skate Park and Warehouse, whose rows are Hangar's copied and whose

@@ -1073,9 +1073,22 @@ private:
         Settings launch = settings;   // the quick start is for this launch only: it is neither saved nor set by PLAY
         launch.quick_start = quick >= 0;
         launch.split_start = split;
-        if (split && launch.split_shuffle_level) {   // the page's Shuffle box: any level, picked again at every Start (Retry in the game keeps it)
-            launch.split_level = static_cast<int>((std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS())) % kLevelNames.size());
-            shuffled_last = std::string("Split Screen level: ") + kLevelNames[static_cast<std::size_t>(launch.split_level)];
+        if (split) {   // the page's Shuffle boxes: picked again at every Start (Retry in the game keeps them)
+            std::string picked;
+            if (launch.split_shuffle_level) {
+                launch.split_level = static_cast<int>((std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS())) % kLevelNames.size());
+                picked = kLevelNames[static_cast<std::size_t>(launch.split_level)];
+            }
+            shuffle_split_screen(launch, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS() >> 7));
+            if (launch.split_shuffle_time_of_day) {
+                picked += (picked.empty() ? "" : ", ") + std::string(kTimeOfDayNames[static_cast<std::size_t>(launch.split_time_of_day)]);
+            }
+            if (launch.split_shuffle_weather) {
+                picked += (picked.empty() ? "" : ", ") + std::string(kWeatherNames[static_cast<std::size_t>(launch.split_weather)]);
+            }
+            if (!picked.empty()) {
+                shuffled_last = "Split Screen: " + picked;
+            }
         }
         if (quick >= 0) {   // the Shuffle boxes pick again for every Quick Start button (a restart in the game keeps the run's picks: the launcher is not asked)
             shuffle_quick_start(launch, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS()));
@@ -4608,7 +4621,7 @@ private:
     }
 
     // The Advanced tab (the settings' last): the weather's finer settings for a Quick Start with a weather or a time of day, every row shown so they can be set
-    // before one is chosen (Quick Start's Time of day and Weather are on the home page)
+    // before one is chosen (Quick Start's Time of day and Weather are on the home page, Split Screen's on its page)
     void advanced_tab() {
         section("Time of day");
         slider_row("Day length", "Length of a Day to Night Transition in Free Skate and Goals Speed Run.", settings.day_length, 2, 30, "%d min");
@@ -4624,7 +4637,7 @@ private:
         slider_row("Weather sound", "Rain and wind ambience. 0 is off.", settings.weather_sound, 0, 10);
         check_row("Crickets at night", "Crickets on clear nights outdoors.", settings.crickets);
         ImGui::Spacing();
-        dim_wrapped("Applies to Quick Start with a time of day or weather set. Not used in Career.");
+        dim_wrapped("Applies to Quick Start and Split Screen with a time of day or weather set. Not used in Career.");
     }
 
     // The chosen level's best on a board, as a mode button's corner shows it ("" none, or the level shuffled)
@@ -5016,11 +5029,17 @@ private:
         row("Level", nullptr);
         shuffle_combo("splitlevel", settings.split_level, kLevelNames.data(), kLevelNames.size(), settings.split_shuffle_level, nullptr);
         shuffle_box("splitlevel", settings.split_shuffle_level, "Random level each start.");
-        row("Layout", "Stacked or side by side.");
-        ImGui::BeginDisabled(horse);
-        segmented("##layout", settings.split_layout, kSplitLayoutNames.data(), kSplitLayoutNames.size());
-        ImGui::EndDisabled();
         note_if(horse, "Horse is played full screen, one turn at a time");
+        // the home page's experimental pair, the page's own choices (the Advanced tab's finer rows are shared)
+        section("Time and weather (experimental)");
+        static constexpr const char* kTimeTip = "Change the lighting and sky. Day to Night Transition runs from morning to night over the round. Use [ and ] in-game to change the hour.";
+        row("Time of day", kTimeTip);
+        shuffle_combo("splittime", settings.split_time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.split_shuffle_time_of_day, kTimeTip);
+        shuffle_box("splittime", settings.split_shuffle_time_of_day, "Random time of day each start.");
+        static constexpr const char* kWeatherTip = "Add overcast skies, rain, snow or sun. Sunny fades out as it gets dark. Indoor levels are unaffected.";
+        row("Weather", kWeatherTip);
+        shuffle_combo("splitweather", settings.split_weather, kWeatherNames.data(), kWeatherNames.size(), settings.split_shuffle_weather, kWeatherTip);
+        shuffle_box("splitweather", settings.split_shuffle_weather, "Random weather each start.");
         for (int p = 0; p < 2; ++p) {
             SplitPlayer& player = settings.split_players[static_cast<std::size_t>(p)];
             ImGui::PushID(p);
@@ -5644,7 +5663,8 @@ private:
         fresh.split_mode = settings.split_mode;
         fresh.split_level = settings.split_level;
         fresh.split_shuffle_level = settings.split_shuffle_level;
-        fresh.split_layout = settings.split_layout;
+        fresh.split_time_of_day = settings.split_time_of_day;
+        fresh.split_weather = settings.split_weather;
         fresh.split_time = settings.split_time;
         fresh.split_word = settings.split_word;
         fresh.split_players = settings.split_players;

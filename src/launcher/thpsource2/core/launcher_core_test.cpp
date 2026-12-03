@@ -2429,7 +2429,7 @@ void test_split_screen() {
         return std::string("<absent>");
     };
     const Settings d = default_settings();
-    CHECK(d.split_mode == 0 && d.split_layout == 1 && d.split_time == 1 && d.split_word == "HORSE" && d.player_one_device == 0 && d.player_two_device == 0);
+    CHECK(d.split_mode == 0 && d.split_time_of_day == 0 && d.split_weather == 0 && d.split_time == 1 && d.split_word == "HORSE" && d.player_one_device == 0 && d.player_two_device == 0);
     CHECK(d.split_players[0].skater == 0 && d.split_players[1].skater == 1 && d.split_players[0].handicap == 0);
     CHECK(kSplitModeValues[0] == 4 && kSplitModeValues[1] == 5 && kSplitModeValues[2] == 8 && kSplitModeValues[3] == 9 && kSplitModeValues[kSplitHorse] == 7);
     CHECK(!split_mode_timed(0) && split_mode_timed(1) && split_mode_timed(2) && split_mode_timed(3) && !split_mode_timed(kSplitHorse));
@@ -2440,7 +2440,7 @@ void test_split_screen() {
         quick.quick_start = true;
         CHECK(env_of(quick, name).empty());
     }
-    // a Split Screen launch: Free Skate by default, top / bottom, the level and player one through the quick start's variables, no Quick Start mode, stats or weather
+    // a Split Screen launch: Free Skate by default, side by side, the level and player one through the quick start's variables, no Quick Start mode, stats or weather
     Settings s = d;
     s.split_start = true;
     s.split_level = 6;
@@ -2448,14 +2448,38 @@ void test_split_screen() {
     s.split_players[1] = SplitPlayer{5, 0, "", -5};
     s.quick_mode = 1;   // a Quick Start's own choices do not reach it
     s.time_of_day = 2;
-    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=4,layout=stack,p2=5:0,hcap=2:-5");
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=4,layout=side,p2=5:0,hcap=2:-5");
     CHECK(env_of(s, "OT_QUICK_START") == "6,3" && env_of(s, "OT_QUICK_LOOK") == "1" && env_of(s, "OT_QUICK_MODE").empty() && env_of(s, "OT_MAX_STATS").empty());
+    CHECK(env_of(s, "OT_ATMOSPHERE").empty());   // the home page's time of day is not the page's
+    // the page's own time of day and weather (the Advanced tab's rows shared)
+    s.split_time_of_day = 4;
+    s.split_weather = 2;
+    CHECK(env_of(s, "OT_ATMOSPHERE").rfind("hour=", 0) == 0 && env_of(s, "OT_ATMOSPHERE").find(",weather=rain,") != std::string::npos);
+    s.split_time_of_day = 0;
+    s.split_weather = 0;
     CHECK(env_of(s, "OT_ATMOSPHERE").empty());
+    {
+        Settings shuffled = s;
+        shuffled.split_shuffle_time_of_day = true;
+        shuffled.split_shuffle_weather = true;
+        bool varied = false;
+        for (std::uint32_t seed = 1; seed < 40; ++seed) {
+            Settings one = shuffled;
+            shuffle_split_screen(one, seed);
+            CHECK(one.split_time_of_day >= 0 && one.split_time_of_day < static_cast<int>(kTimeOfDayNames.size()));
+            CHECK(one.split_weather >= 0 && one.split_weather < static_cast<int>(kWeatherNames.size()));
+            CHECK(one.time_of_day == shuffled.time_of_day && one.weather == shuffled.weather);   // the home page's pair is not touched
+            varied = varied || one.split_time_of_day != 0 || one.split_weather != 0;
+        }
+        CHECK(varied);
+        Settings kept = s;
+        shuffle_split_screen(kept, 7);   // no box ticked: nothing changes
+        CHECK(kept.split_time_of_day == 0 && kept.split_weather == 0);
+    }
     CHECK(env_of(s, "OT_P1_INPUT") == "keyboard+pad1" && env_of(s, "OT_P2_INPUT") == "pad2");
     // the rules: a time for Trick Attack, Graffiti and Tag; the word for Horse; side by side; player two's trick set
     s.split_mode = 2;
     s.split_time = 3;
-    s.split_layout = 0;
     CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=8,layout=side,p2=5:0,hcap=2:-5,time=10");
     s.split_mode = kSplitHorse;
     s.split_word = "Skate";
@@ -2494,7 +2518,10 @@ void test_split_screen() {
     r.split_mode = 3;
     r.split_level = 9;
     r.split_shuffle_level = true;
-    r.split_layout = 0;
+    r.split_time_of_day = 5;
+    r.split_weather = 3;
+    r.split_shuffle_time_of_day = true;
+    r.split_shuffle_weather = true;
     r.split_time = 2;
     r.split_word = "PIG";
     r.split_players[0] = SplitPlayer{2, 1, "Mine", -3};
@@ -2506,10 +2533,11 @@ void test_split_screen() {
     IniFile ini;
     write_settings(ini, r);
     const Settings back = read_settings(ini);
-    CHECK(back.split_mode == 3 && back.split_level == 9 && back.split_shuffle_level && back.split_layout == 0 && back.split_time == 2 && back.split_word == "PIG");
+    CHECK(back.split_mode == 3 && back.split_level == 9 && back.split_shuffle_level && back.split_time == 2 && back.split_word == "PIG");
     CHECK(back.split_players[0].skater == 2 && back.split_players[0].look == 1 && back.split_players[0].trick_set == "Mine" && back.split_players[0].handicap == -3);
     CHECK(back.split_players[1].skater == 19 && back.split_players[1].look == 3 && back.split_players[1].handicap == 4);
     CHECK(back.player_one_device == 2 && back.player_two_device == 2 && back.player_two_keys == keys && !back.split_start);
+    CHECK(back.split_time_of_day == 5 && back.split_weather == 3 && back.split_shuffle_time_of_day && back.split_shuffle_weather && back.time_of_day == r.time_of_day);
     // out of range values fall back: a custom skater, a handicap past 5, a mode past the list
     ini.set_int("SplitScreen", "P2Skater", 14);
     ini.set_int("SplitScreen", "P1Handicap", 9);

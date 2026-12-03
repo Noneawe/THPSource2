@@ -45,6 +45,12 @@ struct HostOptions {
     // Called once a frame by CoreKit::game_display just before the level is drawn, when set (the Split Screen's new modes, standalone_split.cpp): the input poll comes
     // before the frame's play, so a score word the host keeps would otherwise be drawn for one frame as the play left it (a landed line's points added). Null: nothing.
     void (*before_level_draw)() = nullptr;
+    // The Split Screen's Gap Hunt: the score block's label reads GAPS (text where the SCORE sprite goes; Panel::display_score). Its number is the score
+    // word, which the host keeps at the gaps found.
+    bool hud_gaps_label = false;
+    // The Split Screen's Combo Duel and Gap Hunt keep the score word themselves (before_level_draw): the HUD's score lets a landed line's points run out a step a frame
+    // (the trick's points under its name show as long as ever) without adding them to the word, or the number would flash up by a step at each landing.
+    bool hud_score_kept = false;
     // The goals screen (the career's level checklist, GoalScreens::goals_run) is up and waiting for the player. A Goals Speed Run waits there for Play instead of passing
     // the screen by itself (standalone_options.cpp); its clock starts once the screen is gone. In a quick start the screen's Back goes to the launcher, not to the shell.
     bool goals_screen_up = false;

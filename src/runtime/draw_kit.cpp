@@ -374,6 +374,90 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         own_sky_hidden_ = scene.own_sky_hidden && backdrop_pending_;   // only where the program's sky is drawn behind
         clouds_ = scene.clouds;
     }
+    // the Split Screen: the passes wait for each view's viewport (split_view_begins), drawn there from that view's camera
+    split_views_ = false;
+    const std::uint32_t layout = global_word(m_, kSplitViewportMode);
+    if (in_view && host_options().split_screen && (layout == 1 || layout == 2)) {
+        split_views_ = true;
+        split_layout_ = layout;
+        split_look_ = scene.look;
+        split_backdrop_ = backdrop_pending_;
+        split_sky_ = sky_pending_;
+        split_rain_ = precipitation_pending_;
+        backdrop_pending_ = false;
+        sky_pending_ = false;
+        precipitation_pending_ = false;
+    }
+}
+
+void DrawKit::split_view_ends() {
+    if (split_views_ && precipitation_pending_) {
+        precipitation_pass();   // under the view's own viewport, against its own world
+    }
+}
+
+void DrawKit::split_view_begins(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h) {
+    if (!split_views_ || g_output.video == nullptr) {
+        return;
+    }
+    const std::int32_t screen_w = global_int(m_, kScreenWidth);
+    const std::int32_t screen_h = global_int(m_, kScreenHeight);
+    std::uint32_t index;
+    if (split_layout_ == 1) {   // side by side: a view as tall as the picture and about half its width
+        if (w * 4 > screen_w * 3 || h * 4 < screen_h * 3) {
+            return;
+        }
+        index = x * 2 >= screen_w - 8 ? 1 : 0;
+    } else {                    // one above the other
+        if (h * 4 > screen_h * 3 || w * 4 < screen_w * 3) {
+            return;
+        }
+        index = y * 2 >= screen_h - 8 ? 1 : 0;
+    }
+    // the view's record and its viewport edges, as CoreKit::display handed them to M3D_BeginRenderView (render_stage)
+    const std::uint32_t view = kSplitViews + index * kSplitViewStride;
+    const std::uint32_t edges = kSplitViewportEdges + 0x18 * (2 * split_layout_ - 1 + index);
+    atmosphere::SkyView seen{};
+    for (std::uint32_t k = 0; k < 9; ++k) {
+        seen.rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
+    }
+    seen.focal = static_cast<float>(half_at(m_, edges + 0xe));
+    seen.cx = static_cast<float>(half_at(m_, edges + 0x10));
+    seen.cy = static_cast<float>(half_at(m_, edges + 0x12));
+    seen.width = static_cast<float>(screen_w);
+    seen.height = static_cast<float>(screen_h);
+    const float position[3] = {static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4))), static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8))),
+                               static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)))};
+    OtHalAtmosphere look = split_look_;
+    if (atmosphere::fill_view(look, position, seen.rot, seen.focal, seen.cx, seen.cy)) {
+        const float stretch = f32(kBackgroundYScale);
+        look.projection[3] = stretch > 0.0f && stretch < 16.0f ? stretch : 1.0f;
+    } else {
+        look.lit[3] = 0.0f;
+    }
+    g_output.atmosphere(&look);
+    sky_view_ = seen;
+    if (split_backdrop_ && look.projection[0] > 0.0f) {
+        backdrop_look_ = look;
+        backdrop_pass();   // behind everything of this view: the viewport keeps it to the view
+    }
+    sky_pending_ = split_sky_ && seen.focal > 0.0f;
+    if (split_rain_) {
+        weather::Camera& camera = precipitation_camera_;
+        for (int k = 0; k < 9; ++k) {
+            camera.rot[k] = seen.rot[static_cast<std::size_t>(k)];
+        }
+        camera.position[0] = position[0];
+        camera.position[1] = position[1];
+        camera.position[2] = position[2];
+        camera.focal = seen.focal;
+        camera.cx = seen.cx;
+        camera.cy = seen.cy;
+        camera.width = seen.width;
+        camera.height = seen.height;
+        camera.near_depth = static_cast<float>(half_at(m_, edges + 8));
+        precipitation_pending_ = camera.focal > 0.0f && camera.near_depth > 0.0f;
+    }
 }
 
 // W7: the weather's sound. How much open sky is around the camera comes from the cover map (a roof or a bridge above it: the rain is heard on it), from nine places within
@@ -1323,9 +1407,11 @@ void DrawKit::set_viewport_rect(std::int32_t x, std::int32_t y, std::int32_t wid
     const std::int32_t rect[4] = {x, y, width, height};
     record(kViewport, rect, sizeof rect);
     if (g_output.video != nullptr) {
+        split_view_ends();
         OtHalRect area = {x, y, width, height};
         fit_viewport(area);
         g_output.video->set_viewport(&area);
+        split_view_begins(x, y, width, height);
     }
 }
 
@@ -1356,9 +1442,11 @@ void DrawKit::viewport(std::uint32_t packet) {
         const std::int32_t rect[4] = {x, y, w, h};
         record(kViewport, rect, sizeof rect);
         if (g_output.video != nullptr) {
+            split_view_ends();
             OtHalRect area = {x, y, w, h};
             fit_viewport(area);
             g_output.video->set_viewport(&area);
+            split_view_begins(x, y, w, h);
         }
     }
 }

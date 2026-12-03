@@ -33,6 +33,14 @@ constexpr std::uint32_t kMsgObsoleteViewport = 0x005363d4;
 constexpr std::uint32_t kMsgPlayerOutOfBounds = 0x005363fc;
 constexpr std::uint32_t kMsgBadTape = 0x00536440;
 
+// host-only placements (host_options.hpp), never retail's: Gap Hunt's GAPS label from the score's x and y (in line with SPECIAL, just above it) and
+// the Split Screen's side-by-side clock, this far above the picture's bottom
+constexpr std::uint32_t kGapsLabelX = 0x15;
+constexpr std::uint32_t kGapsLabelRise = 0x11;
+constexpr std::int32_t kSplitClockFromBottom = 0x1c;
+constexpr std::uint32_t kMessageFont = 0x005619e0;   // the messages' copy of the tricks font (Panel::load_runtime_sprites)
+constexpr std::uint32_t kMessageFontBytes = 0x34;
+
 // One element of the HUD (the score block, the clock, the switch icon, ...) for the host's layout of it (host_options.hpp, hud_groups): the arena range its draws write while
 // this is alive, with where the game put it ((x, y) in the 512 x 240 units of the layout). Nothing is recorded, and nothing is read, unless the host asked for a layout.
 class ElementScope {
@@ -334,7 +342,24 @@ void Panel::display_score(std::uint32_t skater, std::uint32_t x, std::uint32_t y
         set_byte_at(m_, sprite + 7, c7);
         set_byte_at(m_, sprite + 8, c8);
         set_byte_at(m_, sprite + 9, c9);
-        vcall(kSvcSpriteDraw, sprite, {x16, y16 - 0x14, 0});
+        if (host_options().hud_gaps_label) {
+            // the Split Screen's Gap Hunt (host_options.hpp): GAPS where the SCORE sprite would be, small, in the messages' copy of the tricks font (load_runtime_sprites;
+            // its fields kept and put back). Not the player's own tricks font: player two's drew nothing there. Not the score font: it has no letters (bars instead).
+            std::uint8_t kept[kMessageFontBytes];
+            for (std::uint32_t k = 0; k < kMessageFontBytes; ++k) {
+                kept[k] = byte_at(m_, kMessageFont + k);
+            }
+            set_global_word(m_, kMessageFont + 0x24, 1);
+            set_global_word(m_, kMessageFont + 0x28, 1);
+            set_global_word(m_, kMessageFont + 0x30, 0x800);
+            vcall(kSvcFontRgb, kMessageFont, {0x58, 0x60, 0x80});
+            draw_text(kMessageFont, x16 + kGapsLabelX, y16 - kGapsLabelRise, "GAPS");
+            for (std::uint32_t k = 0; k < kMessageFontBytes; ++k) {
+                set_byte_at(m_, kMessageFont + k, kept[k]);
+            }
+        } else {
+            vcall(kSvcSpriteDraw, sprite, {x16, y16 - 0x14, 0});
+        }
         if (!net_remote_player(skater)) {
             const std::uint32_t back = global_word(m_, kSpriteScoreBack);
             set_byte_at(m_, back + 7, c7);
@@ -362,7 +387,9 @@ void Panel::display_score(std::uint32_t skater, std::uint32_t x, std::uint32_t y
                 } else {
                     step = landed;
                 }
-                set_word_at(m_, skater + 0x16c, word_at(m_, skater + 0x16c) + step);
+                if (!host_options().hud_score_kept) {
+                    set_word_at(m_, skater + 0x16c, word_at(m_, skater + 0x16c) + step);
+                }
                 set_word_at(m_, skater + 0x2a8, landed - step);
                 if (word_at(m_, skater + 0x16c) > 0x70000000u) {
                     set_word_at(m_, skater + 0x16c, 0);
@@ -800,6 +827,8 @@ void Panel::display() {
         const std::uint32_t panel = skater + kPanelInSkater;
         const std::int32_t mode = get(kGameMode);
         const std::int32_t h2 = get(kScreenHeight) / 2;
+        // side by side, retail's clock is at the top of the divider; the launcher's Split Screen puts it at the bottom, clear of both players' score blocks
+        const std::int32_t clock_y = host_options().split_screen ? get(kScreenHeight) - kSplitClockFromBottom : 0x30;
         switch (player + uns(get(kViewportMode)) * 2) {
             case 0:
             case 1:
@@ -830,7 +859,7 @@ void Panel::display() {
                 // (retail draws this score 0x66 into the half, not at its edge: the layout places it as the left player's, 0x19 into the half, so both follow the outer-left edge)
                 half_element(2, 0x166, 0x2d, [&] { display_score(skater, 0x166, 0x2d); }, 0x119);
                 if (mode == 9 && get(kVersusState) == 2) {
-                    half_element(2, 0x132, 0x30, [&] { display_holding(skater, 0x132, 0x30); });
+                    half_element(2, 0x132, clock_y, [&] { display_holding(skater, 0x132, uns(clock_y)); });
                 }
                 break;
             case 3:   // (the left half)
@@ -840,9 +869,9 @@ void Panel::display() {
                 half_element(1, 0x14, 0x42, [&] { draw_switch_icon(skater, 0x14, 0x42); });
                 half_element(1, 0x19, 0x2d, [&] { display_score(skater, 0x19, 0x2d); });
                 if (mode == 9 && get(kVersusState) == 2) {
-                    half_element(1, 0xc9, 0x30, [&] { display_holding(skater, 0xc9, 0x30); });
+                    half_element(1, 0xc9, clock_y, [&] { display_holding(skater, 0xc9, uns(clock_y)); });
                 } else {
-                    element(0x100, 0x30, [&] { display_holding(skater, 0x100, 0x30); });   // (at the divider: the picture's middle)
+                    element(0x100, clock_y, [&] { display_holding(skater, 0x100, uns(clock_y)); });   // (at the divider: the picture's middle)
                 }
                 break;
             case 4:
