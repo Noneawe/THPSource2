@@ -1078,11 +1078,15 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
     rows.push_back({"Sessions played", opentony::scores::thousands(static_cast<std::int64_t>(sessions(visits).size()))});
     rows.push_back({"Days played", opentony::scores::thousands(static_cast<std::int64_t>(visits_per_day(visits).size()))});
     static const char* const kFirst[] = {"dist", "grind_dist", "air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms", "tricks", "bails", "lines_landed",
-                                         "perfect", "sloppy", "switch", "gaps", "specials", "special_ms", "cash", "goals"};
+                                         "perfect", "sloppy", "switch", "gaps", "specials", "special_ms", "cash", "goals", "points"};
+    // every tile shows from the start: a total nothing has counted yet reads "-"
     std::set<std::string> done;
     for (const char* key : kFirst) {
         const auto found = t.counters.find(key);
-        if (found != t.counters.end()) {
+        if (found == t.counters.end()) {
+            rows.push_back({key_label(key), "-"});
+            done.insert(key);
+        } else {
             std::int64_t value = found->second;
             if (std::string_view(key) == "gaps") {
                 // a file from before S11 counted a gap the game pushes as an ordinary entry ("[TABLE TRANSFER]") as a trick, not in `gaps`: its trick lines
@@ -1096,8 +1100,8 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
             rows.push_back({key_label(key), counter_text(key, value, u)});
             done.insert(key);
         }
-        if (std::string_view(key) == "dist" && average_speed(visits) >= 0) {
-            rows.push_back({"Average speed", speed_text(average_speed(visits), u)});
+        if (std::string_view(key) == "dist") {
+            rows.push_back({"Average speed", average_speed(visits) >= 0 ? speed_text(average_speed(visits), u) : std::string("-")});
         }
         if (std::string_view(key) == "lines_landed") {
             // the share of trick lines that ended in a bail, over the visits that count lines (S5 on): every bail ends the line being built
@@ -1108,15 +1112,11 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
                     bailed += v.counter("bails");
                 }
             }
-            if (landed + bailed > 0) {
-                rows.push_back({"Lines bailed", std::to_string((bailed * 100 + (landed + bailed) / 2) / (landed + bailed)) + " %"});
-            }
+            rows.push_back({"Lines bailed", landed + bailed > 0 ? std::to_string((bailed * 100 + (landed + bailed) / 2) / (landed + bailed)) + " %" : std::string("-")});
         }
         if (std::string_view(key) == "gaps") {
             const std::size_t distinct = gaps_found(visits).size();
-            if (distinct > 0) {
-                rows.push_back({"Unique gaps", opentony::scores::thousands(static_cast<std::int64_t>(distinct))});
-            }
+            rows.push_back({"Unique gaps", distinct > 0 ? opentony::scores::thousands(static_cast<std::int64_t>(distinct)) : std::string("-")});
         }
     }
     for (const auto& [key, value] : t.counters) {
@@ -1216,7 +1216,7 @@ inline StyleMix style_mix(const std::vector<Visit>& visits) {
 
 // The archetype: the style the player leans to, measured against a typical share of each (the person's own file of 2026-12-02, 20 minutes of every kind of
 // play: air 26 %, grind 7 %, manual 3.7 %, wall 0.2 %). A style leads when its share is at least 1.5 times its typical one and 1.25 times ahead of the next
-// style's lean; else "Skater" (no line under it: the style bar shows the mix). Ground and lip name none (ground is the rest of the time; lip tricks were never reached). Five minutes of motion first.
+// style's lean; else no title (no line under it: the style bar shows the mix). Ground and lip name none (ground is the rest of the time; lip tricks were never reached). Five minutes of motion first.
 inline constexpr std::int64_t kArchetypeMinMillis = 5 * 60 * 1000;
 struct ArchetypeRule {
     Style style;
@@ -1228,8 +1228,8 @@ inline constexpr ArchetypeRule kArchetypes[] = {
 
 struct Archetype {
     bool known = false;     // false: not enough skating yet (`need` says what)
-    std::string title;      // "Air Junkie", ..., "Skater"
-    std::string why;        // "38 % of your time in the air (typical: 25 %)"; empty for a Skater
+    std::string title;      // "Air Junkie", ...; empty when no style leads
+    std::string why;        // "38 % of your time in the air (typical: 25 %)"; empty with no title
     std::string need;
 };
 
@@ -1272,7 +1272,7 @@ inline Archetype archetype(const StyleMix& mix) {
         out.title = rule.title;
         out.why = percent_text(share) + " of your time " + kWhere[best] + " (average: " + percent_text(rule.typical_permille) + ")";
     } else {
-        out.title = "Skater";   // no style leads (was "All-Rounder" with a "Balanced: ..." line, then "Shredder", 2026-12-03)
+        out.title.clear();   // no style leads: no title, the style bar says it (was "All-Rounder" with a "Balanced: ..." line, then "Shredder", then "Skater", 2026-12-03)
     }
     return out;
 }
@@ -1578,6 +1578,25 @@ inline constexpr const char* kRecordKeys[] = {"longest_grind_ms",    "longest_gr
                                               "highest_air",         "biggest_drop",       "longest_clean_ms",  "longest_line"};
 // `top_speed` is still written but not shown (2026-12-03): the game caps the speed (about 2,450 units a second at any stat), so it was nearly the same everywhere
 inline bool shown_record(const std::string& key) { return key != "best_combo" && key != "top_speed" && key != kGapKey && key != kGoalKey; }
+
+// Every record the pages show, in kRecordKeys' order, each with its best when one is set (nullopt: not yet), then any other set record by its key: the
+// tiles show from the start, a dash until the record is set
+inline std::vector<std::pair<std::string, std::optional<BestRecord>>> record_slots(const std::vector<Visit>& visits) {
+    const std::map<std::string, BestRecord> best = best_records(visits);
+    std::vector<std::pair<std::string, std::optional<BestRecord>>> out;
+    std::set<std::string> done;
+    for (const char* key : kRecordKeys) {
+        const auto found = best.find(key);
+        out.emplace_back(key, found != best.end() ? std::optional<BestRecord>(found->second) : std::nullopt);
+        done.insert(key);
+    }
+    for (const auto& [key, record] : best) {
+        if (done.count(key) == 0 && shown_record(key)) {
+            out.emplace_back(key, record);
+        }
+    }
+    return out;
+}
 
 inline std::vector<std::pair<std::string, BestRecord>> record_list(const std::vector<Visit>& visits) {
     const std::map<std::string, BestRecord> best = best_records(visits);

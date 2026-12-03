@@ -3106,9 +3106,9 @@ private:
         }
         ImGui::Spacing();
         ImGui::Spacing();
-        if (stat_file.visits.empty()) {
+        if (stat_file.visits.empty()) {   // the tabs still draw every card and tile, empty, so it is plain what fills in
             ImGui::TextColored(kDim, "%s", "No stats yet. Go skate.");
-            return;
+            ImGui::Spacing();
         }
         switch (stats_sub) {
             case 0:
@@ -3184,7 +3184,7 @@ private:
         // the style mix and the archetype it names
         const st::StyleMix mix = st::style_mix(visits);
         const st::Archetype type = st::archetype(mix);
-        if (type.known) {
+        if (type.known && !type.title.empty()) {   // no style leads: no title, the bar moves up
             ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
             ImGui::TextColored(kAccent, "%s", type.title.c_str());
             ImGui::PopFont();
@@ -3193,7 +3193,7 @@ private:
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(kDim, "%s", type.why.c_str());
             }
-        } else {
+        } else if (!type.known) {
             stats_heading("Your style");
             ImGui::TextColored(kDim, "Unlocks after %s.", type.need.c_str());
         }
@@ -3307,7 +3307,7 @@ private:
                 ImGui::PushID(static_cast<int>(k));
                 stats_card("##total", rows[k].label.c_str(), tile_h, [&]() {
                     ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
-                    ImGui::TextUnformatted(rows[k].value.c_str());
+                    ImGui::TextColored(rows[k].value == "-" ? kDim : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", rows[k].value.c_str());   // "-": nothing counted yet
                     ImGui::PopFont();
                 });
                 ImGui::PopID();
@@ -3493,9 +3493,13 @@ private:
         return clicked;
     }
 
-    // A card's top right: a small label over "12/41" and a thin bar of the share, gold when all are got: a level's GAPS FOUND (the level's total in the
-    // game's checklist; only for a level with gaps), a skater's CAREER (skater_career). Drawn over the card's corner, the cursor left where it was.
-    void stats_badge(const char* label, int found, int total) {
+    // A card's top right: COMPLETION over the share as a whole percent (rounded down, so 100% is all of it) and a thin bar of it; at 100% the number and the
+    // bar turn gold (the card puts completion_seal after its name). A level's is level_completion (no badge on a level with nothing to complete), a skater's their Career
+    // (skater_career). Drawn over the card's corner, the cursor left where it was.
+    void stats_badge(int found, int total) {
+        if (total <= 0) {
+            return;
+        }
         ImDrawList* draw = ImGui::GetWindowDrawList();
         ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
         const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
@@ -3503,25 +3507,41 @@ private:
         const float right = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - pad.x;
         const float top = ImGui::GetWindowPos().y + pad.y;
         const float small = ImGui::GetFontSize() * 0.8f, big = ImGui::GetFontSize() * 1.15f;
-        const std::string count = std::to_string(found);
-        const std::string of = total > 0 ? " / " + std::to_string(total) : std::string();
+        const char* label = "COMPLETION";
+        const bool all = found >= total;
+        const std::string value = opentony::stats::percent_of(found, total);
         const float label_w = ImGui::GetFont()->CalcTextSizeA(small, FLT_MAX, 0.0f, label).x;
-        const float count_w = heading->CalcTextSizeA(big, FLT_MAX, 0.0f, count.c_str()).x;
-        const float of_w = of.empty() ? 0.0f : heading->CalcTextSizeA(big * 0.8f, FLT_MAX, 0.0f, of.c_str()).x;
-        const float width = std::max(label_w, count_w + of_w);
+        const float value_w = heading->CalcTextSizeA(big, FLT_MAX, 0.0f, value.c_str()).x;
+        const float width = std::max(label_w, value_w);
         draw->AddText(ImGui::GetFont(), small, ImVec2(right - label_w, top), ImGui::GetColorU32(kDim), label);
         const float y = top + small + px(1.0f);
-        const bool all = total > 0 && found >= total;
-        draw->AddText(heading, big, ImVec2(right - count_w - of_w, y), ImGui::GetColorU32(found > 0 ? gold : kDim), count.c_str());
-        if (!of.empty()) {
-            draw->AddText(heading, big * 0.8f, ImVec2(right - of_w, y + big * 0.2f), ImGui::GetColorU32(all ? gold : kDim), of.c_str());
-            const float bar_y = y + big + px(3.0f), bar_h = px(3.0f);
-            draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right, bar_y + bar_h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.18f)), bar_h);
-            const float share = std::min(1.0f, static_cast<float>(found) / static_cast<float>(total));
-            if (share > 0.0f) {
-                draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right - width + std::max(width * share, bar_h), bar_y + bar_h), ImGui::GetColorU32(gold), bar_h);
-            }
+        draw->AddText(heading, big, ImVec2(right - value_w, y), ImGui::GetColorU32(all ? gold : found > 0 ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kDim), value.c_str());
+        const float bar_y = y + big + px(3.0f), bar_h = px(3.0f);
+        draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right, bar_y + bar_h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.18f)), bar_h);
+        const float share = std::min(1.0f, static_cast<float>(found) / static_cast<float>(total));
+        if (share > 0.0f) {
+            draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right - width + std::max(width * share, bar_h), bar_y + bar_h),
+                                ImGui::GetColorU32(all ? gold : ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.85f)), bar_h);
         }
+    }
+
+    // The completion seal: a gold rosette (twelve points), a darker disc with a fine ring and a white tick, centred on `c`
+    void completion_seal(ImVec2 c, float r) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        ImVec2 ring[24];
+        for (int k = 0; k < 24; ++k) {
+            const float a = -1.5707963f + static_cast<float>(k) * 0.2617994f;
+            const float rr = (k % 2 == 0 ? 1.0f : 0.84f) * r;
+            ring[k] = ImVec2(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr);
+        }
+        for (int k = 0; k < 24; ++k) {   // triangles from the centre (a star is concave)
+            draw->AddTriangleFilled(c, ring[k], ring[(k + 1) % 24], ImGui::GetColorU32(gold));
+        }
+        draw->AddCircleFilled(c, r * 0.70f, ImGui::GetColorU32(ImVec4(gold.x * 0.82f, gold.y * 0.82f, gold.z * 0.82f, 1.0f)), 32);
+        draw->AddCircle(c, r * 0.70f, ImGui::GetColorU32(ImVec4(1.0f, 0.95f, 0.72f, 0.65f)), 32, std::max(px(1.0f), 1.0f));
+        const ImVec2 tick[] = {ImVec2(c.x - r * 0.34f, c.y + r * 0.02f), ImVec2(c.x - r * 0.08f, c.y + r * 0.28f), ImVec2(c.x + r * 0.36f, c.y - r * 0.26f)};
+        draw->AddPolyline(tick, 3, IM_COL32(255, 255, 255, 255), std::max(px(2.2f), 1.5f));
     }
 
     // The grid of cards of the Levels and Skaters sub-pages: a click opens the one's page
@@ -3529,7 +3549,6 @@ private:
         namespace st = opentony::stats;
         namespace sc = opentony::scores;
         const std::vector<st::Visit>& visits = stat_file.visits;
-        const std::array<int, st::kLevelCount> gaps = levels ? st::gaps_found_by_level(visits) : std::array<int, st::kLevelCount>{};   // a level card's Gaps Found
         if (!board_loaded) {   // a level card's best score and speed run, a skater card's contest medals
             load_scores();
         }
@@ -3551,12 +3570,26 @@ private:
                 ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
                 ImGui::TextUnformatted(p.name.c_str());
                 ImGui::PopFont();
-                if (levels && st::level_gap_total(p.id) > 0) {   // Downhill Jam, the Skate Park, the Warehouse and a park have no gaps
-                    stats_badge("GAPS FOUND", gaps[static_cast<std::size_t>(p.id)], st::level_gap_total(p.id));
-                }
-                if (!levels && !dim) {   // the career: goals got and contests won with this skater
+                const ImVec2 name_max = ImGui::GetItemRectMax(), name_min = ImGui::GetItemRectMin();
+                // the completion, as on the page: a level's gaps, goals and golds (Downhill Jam, the Skate Park, the Warehouse and a park have none: no badge);
+                // a skater's career (goals got and contests won with them). The gaps found are on the level's page
+                int got = 0, total = 0;
+                if (levels) {
+                    const st::Completion c = st::level_completion(visits, board.records, p.id);
+                    got = c.got();
+                    total = c.total();
+                } else {
                     const st::Career career = st::skater_career(visits, p.id, board.records);
-                    stats_badge("CAREER", career.got, career.total);
+                    got = career.got;
+                    total = career.total;
+                }
+                stats_badge(got, total);
+                if (total > 0 && got >= total) {   // complete: the seal after the name
+                    const float r = (name_max.y - name_min.y) * 0.62f;
+                    completion_seal(ImVec2(std::floor(name_max.x + px(8.0f) + r) + 0.5f, std::floor((name_min.y + name_max.y) * 0.5f) + 0.5f), r);
+                    if (ImGui::IsMouseHoveringRect(ImVec2(name_max.x, name_min.y), ImVec2(name_max.x + px(8.0f) + r * 2.0f, name_max.y))) {
+                        ImGui::SetTooltip("%s", levels ? "Level complete: every gap, goal and gold." : "Career complete: every goal and gold.");
+                    }
                 }
                 if (dim) {
                     ImGui::TextColored(kDim, "%s", levels ? "Never skated" : "Never played");
@@ -3746,7 +3779,7 @@ private:
         }
         ImGui::Spacing();
         const st::Archetype type = st::archetype(st::style_mix(mine));
-        if (type.known) {
+        if (type.known && !type.title.empty()) {
             ImGui::TextColored(kAccent, "%s", type.title.c_str());
             if (!type.why.empty()) {
                 ImGui::SameLine(0.0f, px(10.0f));
@@ -3763,9 +3796,15 @@ private:
             const std::vector<st::TrickCount> tricks = st::trick_counts(mine);
             const float bar_w = ImGui::GetContentRegionAvail().x - px(8.0f);
             int shown = 0;
-            const std::int64_t top = tricks.empty() ? 1 : std::max<std::int64_t>(tricks.front().landed, 1);
+            std::int64_t top = 1;   // the bars' scale: the most landed of the tricks shown
             for (const st::TrickCount& tc : tricks) {
-                if (tc.landed <= 0 || st::trick_kind(tc.name) == st::TrickKind::bonus) {
+                if (tc.landed > 0 && st::is_pick_trick(tc.name)) {
+                    top = std::max(top, tc.landed);
+                    break;   // the counts come most landed first
+                }
+            }
+            for (const st::TrickCount& tc : tricks) {
+                if (tc.landed <= 0 || !st::is_pick_trick(tc.name)) {   // no bonuses or manuals, as the Tricks page's Top ten
                     continue;
                 }
                 share_bar(static_cast<float>(tc.landed) / static_cast<float>(top), st::shown_name(tc.name), ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), bar_w,
@@ -3866,11 +3905,8 @@ private:
                 ImGui::Spacing();
             }
             stats_heading("Records");
-            const auto records = st::record_list(mine);
-            if (records.empty()) {
-                ImGui::TextColored(kDim, "%s", "None yet. Cheats disable records.");
-            }
-            if (!records.empty() && ImGui::BeginTable("##placerecords", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            const auto records = st::record_slots(mine);   // every record, a dash until it is set
+            if (ImGui::BeginTable("##placerecords", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.2f);
                 ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
                 for (const auto& [key, best] : records) {
@@ -3878,10 +3914,17 @@ private:
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(st::key_label(key).c_str());
                     ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(st::counter_text(key, best.value, units).c_str());
+                    if (!best) {
+                        ImGui::TextColored(kDim, "%s", "-");
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s", "Not set yet. Cheats disable records.");
+                        }
+                        continue;
+                    }
+                    ImGui::TextUnformatted(st::counter_text(key, best->value, units).c_str());
                     if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("%s, %s%s%s", level ? best.skater_name.c_str() : best.level_name.c_str(), date_short(best.date).c_str(),
-                                          best.text.empty() ? "" : "\n", best.text.c_str());
+                        ImGui::SetTooltip("%s, %s%s%s", level ? best->skater_name.c_str() : best->level_name.c_str(), date_short(best->date).c_str(),
+                                          best->text.empty() ? "" : "\n", best->text.c_str());
                     }
                 }
                 ImGui::EndTable();
@@ -4217,11 +4260,7 @@ private:
     // Personal bests: a tile per record (its value, then where, who and when), as dense as the Lifetime tiles
     void stats_records(opentony::stats::Units units) {
         namespace st = opentony::stats;
-        const auto records = st::record_list(stat_file.visits);
-        if (records.empty()) {
-            ImGui::TextColored(kDim, "%s", "None yet: go skate.");
-            return;
-        }
+        const auto records = st::record_slots(stat_file.visits);   // every record, a dash until it is set
         // at most three across: the nine records make a full 3 x 3
         const int columns = std::clamp(static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)), 1, 3);
         const float tile_h = ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetFontSize() * 1.5f + px(24.0f);
@@ -4233,13 +4272,19 @@ private:
             ImGui::PushID(key.c_str());
             stats_card("##record", st::key_label(key).c_str(), tile_h, [&]() {
                 ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
-                ImGui::TextUnformatted(st::counter_text(key, best.value, units).c_str());
+                if (!best) {
+                    ImGui::TextColored(kDim, "%s", "-");
+                    ImGui::PopFont();
+                    ImGui::TextColored(kDim, "%s", "Not set yet");
+                    return;
+                }
+                ImGui::TextUnformatted(st::counter_text(key, best->value, units).c_str());
                 ImGui::PopFont();
-                ImGui::TextColored(kDim, "%s", best.level_name.c_str());   // where, then who and when: two short lines, as a tile is narrow
-                ImGui::TextColored(kDim, "%s, %s", best.skater_name.c_str(), date_short(best.date).c_str());
+                ImGui::TextColored(kDim, "%s", best->level_name.c_str());   // where, then who and when: two short lines, as a tile is narrow
+                ImGui::TextColored(kDim, "%s, %s", best->skater_name.c_str(), date_short(best->date).c_str());
             });
-            if (!best.text.empty() && ImGui::IsItemHovered()) {   // the longest line's tricks
-                ImGui::SetTooltip("%s", best.text.c_str());
+            if (best && !best->text.empty() && ImGui::IsItemHovered()) {   // the longest line's tricks
+                ImGui::SetTooltip("%s", best->text.c_str());
             }
             ImGui::PopID();
         }

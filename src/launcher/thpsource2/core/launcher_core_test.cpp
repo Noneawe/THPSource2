@@ -1429,10 +1429,23 @@ void test_stats(const fs::path& scratch) {
     }
     {
         const std::vector<st::Row> rows = st::lifetime_rows(all);
-        CHECK(rows.size() == 7 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&
-              rows[3].label == "Days played" && rows[3].value == "2" && rows[4].label == "Tricks landed" && rows[4].value == "75" && rows[5].label == "Bails" && rows[6].label == "future_thing");
+        // every tile from the start: the four totals, the 19 counters (a dash for one nothing counted), Average speed, Lines bailed, Unique gaps; then any other counter
+        const auto value_of = [&rows](const char* label) {
+            for (const st::Row& r : rows) {
+                if (r.label == label) {
+                    return r.value;
+                }
+            }
+            return std::string("<absent>");
+        };
+        CHECK(rows.size() == 27 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&
+              rows[3].label == "Days played" && rows[3].value == "2" && value_of("Tricks landed") == "75" && value_of("Bails") != "-" && value_of("Distance") == "-" &&
+              value_of("Average speed") == "-" && value_of("Total points") == "-" && rows.back().label == "future_thing");
         const std::vector<st::Row> none = st::lifetime_rows({});
-        CHECK(none.size() == 4 && none[0].value == "0 s" && none[1].value == "0");
+        CHECK(none.size() == 26 && none[0].value == "0 s" && none[1].value == "0" && none[4].label == "Distance" && none[4].value == "-");
+        // the records: every one the pages know, unset ones empty
+        const auto slots = st::record_slots({});
+        CHECK(slots.size() == std::size(st::kRecordKeys) && slots.size() == 9 && !slots[3].second && slots[3].first == "longest_manual_dist");
         const st::SessionSummary last = st::last_session(all);   // d alone: no session counter, a session of its own
         CHECK(last.any && last.visits == 1 && last.millis == 30000 && last.levels == std::vector<std::string>({"Warehouse"}) && last.counters.empty() &&
               last.new_records.size() == 1 && last.new_records[0].first == "longest_air" && last.new_records[0].second.value == 900);
@@ -1464,18 +1477,18 @@ void test_stats(const fs::path& scratch) {
         // parts over the whole (a hand edit): the whole grows, ground is 0
         const st::StyleMix over = st::style_mix({motion(3, 1, 0, 1000, 900, 900, 0, 0)});
         CHECK(over.total == 1800 && over.millis[static_cast<int>(st::Style::ground)] == 0);
-        // the archetype: under 5 minutes needs time; the typical mix (the person's file) is a Skater (no line under it); a clear lean names the style
+        // the archetype: under 5 minutes needs time; the typical mix (the person's file) has no title (no line under it); a clear lean names the style
         CHECK(!st::archetype(st::style_mix({motion(4, 1, 0, 299999, 200000, 0, 0, 0)})).known);
-        CHECK(st::archetype(mix).known && st::archetype(mix).title == "Skater" && st::archetype(mix).why.empty());
+        CHECK(st::archetype(mix).known && st::archetype(mix).title.empty() && st::archetype(mix).why.empty());
         const st::Archetype air = st::archetype(st::style_mix({motion(5, 1, 0, 600000, 240000, 42000, 24000, 6000)}));   // air 40 %: 1.6 x typical
         CHECK(air.known && air.title == "Air Junkie" && air.why == "40 % of your time in the air (average: 25 %)");
         CHECK(st::archetype(st::style_mix({motion(6, 1, 0, 600000, 150000, 66000, 24000, 6000)})).title == "Rail Rat");          // grind 11 %
         CHECK(st::archetype(st::style_mix({motion(7, 1, 0, 600000, 150000, 42000, 36000, 6000)})).title == "Manual Merchant");   // manual 6 %
         CHECK(st::archetype(st::style_mix({motion(8, 1, 0, 600000, 150000, 42000, 24000, 15000)})).title == "Wall Crawler");     // wall 2.5 %
         // two styles lean alike (grind 1.6 x, manual 1.5 x: under 1.25 x apart): no single one leads
-        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title == "Skater");
+        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title.empty());
         // a lean at 1.4 x is not enough
-        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title == "Skater");
+        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title.empty());
         CHECK(st::percent_text(37) == "3.7 %" && st::percent_text(30) == "3 %" && st::percent_text(264) == "26 %" && st::percent_text(1000) == "100 %");
 
         // Home Turf: most time, a tie to the level visited first
