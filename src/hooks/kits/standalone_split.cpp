@@ -34,7 +34,9 @@ constexpr std::uint32_t kPlayerPort = 0x0056a888;      // and in the others
 constexpr std::uint32_t kGameMode = 0x00533f38;        // the level's game mode: 7 Horse
 constexpr std::uint32_t kHorseTurn = 0x0056a854;       // Horse: whose turn it is (0, 1)
 constexpr std::uint32_t kJoystickEnabled = 0x0054ace0;
-constexpr std::uint32_t kHandicaps = 0x0056a2f0;       // two signed words, -5..5
+constexpr std::uint32_t kHandicaps = 0x0056a2f0;       // two signed words, -7..5 (the launcher sends -7..0)
+constexpr std::uint32_t kStatLevels = 0x0053a4fc;      // a byte per stat and per character (0x170 a character): the two-player games' stat levels (skater_kit.hpp)
+constexpr std::uint32_t kStatLevelMax = 8;             // the highest any skater has: (level + 2 + handicap) x 10 is a stat, 100 at handicap 0
 constexpr std::uint32_t kSkaterManager = 0x0056c580;
 constexpr std::uint32_t kSlotEntries = kSkaterManager + 4;   // + slot * 0xc: character, custom slot, costume
 constexpr std::uint32_t kSlotStride = 0xc;
@@ -149,8 +151,8 @@ void read() {
         } else if (key == "hcap") {
             int a = 0, b = 0;
             if (std::sscanf(value.c_str(), "%d:%d", &a, &b) == 2) {
-                o.handicap[0] = a < -5 ? -5 : (a > 5 ? 5 : a);
-                o.handicap[1] = b < -5 ? -5 : (b > 5 ? 5 : b);
+                o.handicap[0] = a < -7 ? -7 : (a > 5 ? 5 : a);
+                o.handicap[1] = b < -7 ? -7 : (b > 5 ? 5 : b);
             }
         } else if (key == "time") {
             // the time select's four choices (FrontScreens::update case 0x33): ticks of 60 a second
@@ -310,6 +312,13 @@ void split_level_select(void (*select)(std::uint32_t character, std::uint32_t pl
             retail<std::uint32_t>(slot + 8) = look;
         }
     }
+    // max stats, as a Quick Start's: every character's two-player stat levels at the highest, 8, so each stat is 10 and a handicap only lowers it (to the game's
+    // floor of 3 at -7; SkaterKit::profile_value). The levels are the static table, not a save: nothing outlives the launch
+    for (std::uint32_t who = 0; who < 20; ++who) {
+        for (std::uint32_t stat = 0; stat < 10; ++stat) {
+            retail<std::uint8_t>(kStatLevels + who * kSkaterRowStride + stat) = static_cast<std::uint8_t>(kStatLevelMax);
+        }
+    }
     retail<std::int32_t>(kHandicaps) = o.handicap[0];
     retail<std::int32_t>(kHandicaps + 4) = o.handicap[1];
     // the trick sets: each to its own player's skater (a career record is a character's, so with the same skater for both, player one's set is the one both get)
@@ -327,7 +336,7 @@ void split_level_select(void (*select)(std::uint32_t character, std::uint32_t pl
     if (p1_tricks != nullptr) {
         write_block(p1_character, p1_tricks);
     }
-    std::printf("split: two-player launch: mode %u, player two skater %u style %u, handicaps %d %d\n", o.mode, character, retail<std::uint32_t>(slot + 8), o.handicap[0],
+    std::printf("split: two-player launch: mode %u, player two skater %u style %u, max stats, handicaps %d %d\n", o.mode, character, retail<std::uint32_t>(slot + 8), o.handicap[0],
                 o.handicap[1]);
     std::fflush(stdout);
 }

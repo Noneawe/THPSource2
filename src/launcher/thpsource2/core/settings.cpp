@@ -619,7 +619,7 @@ Settings read_settings(const IniFile& ini) {
         }
         player.look = std::clamp(ini.get_int(kSplitScreen, (prefix + "Look").c_str(), d.split_players[p].look), 0, skater_style_count(player.skater) - 1);
         player.trick_set = ini.get_string(kSplitScreen, (prefix + "TrickSet").c_str(), d.split_players[p].trick_set);
-        player.handicap = std::clamp(ini.get_int(kSplitScreen, (prefix + "Handicap").c_str(), d.split_players[p].handicap), -5, 5);
+        player.handicap = std::clamp(ini.get_int(kSplitScreen, (prefix + "Handicap").c_str(), d.split_players[p].handicap), kHandicapMin, 0);
     }
     s.player_one_device = std::clamp(ini.get_int(kGamepad, "Player1Device", d.player_one_device), 0, static_cast<int>(kPlayerOneDevices.size()) - 1);
     s.player_two_device = std::clamp(ini.get_int(kPlayer2, "Device", d.player_two_device), 0, static_cast<int>(kPlayerTwoDevices.size()) - 1);
@@ -910,8 +910,8 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
             const int mode = std::clamp(s.split_mode, 0, static_cast<int>(kSplitModeCount) - 1);
             const SplitPlayer& two = s.split_players[1];
             rules = std::string("mode=") + kSplitModeWords[static_cast<std::size_t>(mode)] + ",layout=side,p2=" +
-                    std::to_string(two.skater) + ":" + std::to_string(two.look) + ",hcap=" + std::to_string(std::clamp(one.handicap, -5, 5)) + ":" +
-                    std::to_string(std::clamp(two.handicap, -5, 5));
+                    std::to_string(two.skater) + ":" + std::to_string(two.look) + ",hcap=" + std::to_string(std::clamp(one.handicap, kHandicapMin, 0)) + ":" +
+                    std::to_string(std::clamp(two.handicap, kHandicapMin, 0));
             if (split_mode_timed(mode)) {
                 rules += ",time=" + std::to_string(kSplitTimeMinutes[static_cast<std::size_t>(std::clamp(s.split_time, 0, 3))]);
             }

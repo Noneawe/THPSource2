@@ -3174,7 +3174,9 @@ private:
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(12.0f), px(10.0f)));
         const ImGuiChildFlags flags = ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | (height <= 0.0f ? ImGuiChildFlags_AutoResizeY : 0);
         if (ImGui::BeginChild(id, ImVec2(-FLT_MIN, height), flags, ImGuiWindowFlags_NoScrollbar)) {
-            ImGui::TextColored(kDim, "%s", title);
+            if (title != nullptr) {   // a level's or a skater's card has none: its name is its heading
+                ImGui::TextColored(kDim, "%s", title);
+            }
             body();
         }
         ImGui::EndChild();
@@ -3522,9 +3524,9 @@ private:
             load_scores();
         }
         const int columns = std::max(2, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
-        // a level's card has the tiles of its bests, a skater's the signature
+        // a level's card has the tiles of its bests, a skater's the signature (no title line: the name is the heading)
         const float tiles_h = px(12.0f) + ImGui::GetFontSize() * 1.9f + px(2.0f) + ImGui::GetStyle().ItemSpacing.y;
-        const float card_h = ImGui::GetTextLineHeightWithSpacing() * (levels ? 3.0f : 4.0f) + ImGui::GetFontSize() * 1.15f + px(22.0f) + (levels ? tiles_h : 0.0f);
+        const float card_h = ImGui::GetTextLineHeightWithSpacing() * (levels ? 2.0f : 3.0f) + ImGui::GetFontSize() * 1.15f + px(22.0f) + (levels ? tiles_h : 0.0f);
         if (!ImGui::BeginTable(levels ? "##levelcards" : "##skatercards", columns, ImGuiTableFlags_SizingStretchSame)) {
             return;
         }
@@ -3535,7 +3537,7 @@ private:
             if (dim) {
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.45f);
             }
-            stats_card("##card", levels ? "Level" : "Skater", card_h, [&]() {
+            stats_card("##card", nullptr, card_h, [&]() {
                 ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
                 ImGui::TextUnformatted(p.name.c_str());
                 ImGui::PopFont();
@@ -3659,7 +3661,7 @@ private:
         }
         ImGui::Spacing();
         const st::Totals t = st::lifetime(mine);
-        if (ImGui::BeginTable("##placenumbers", 5, ImGuiTableFlags_SizingStretchSame)) {
+        if (ImGui::BeginTable("##placenumbers", level ? 5 : 4, ImGuiTableFlags_SizingStretchSame)) {
             const auto cell = [this](const char* label, const std::string& value) {
                 ImGui::TableNextColumn();
                 big_number(label, value);
@@ -3668,8 +3670,10 @@ private:
             cell("Visits", sc::thousands(t.visits));
             cell("Sessions", sc::thousands(static_cast<std::int64_t>(st::sessions(mine).size())));
             cell("Distance", t.counters.count("dist") != 0 ? st::distance_text(t.counter("dist"), units) : std::string("-"));
-            const std::int64_t pace = st::average_speed(mine);
-            cell("Average speed", pace >= 0 ? st::speed_text(pace, units) : std::string("-"));
+            if (level) {   // a level's pace says something about the level; a skater's mixes every level they skated
+                const std::int64_t pace = st::average_speed(mine);
+                cell("Average speed", pace >= 0 ? st::speed_text(pace, units) : std::string("-"));
+            }
             ImGui::EndTable();
         }
         if (level) {   // the level's bests, as on its card
@@ -4742,9 +4746,10 @@ private:
         return run_value(r);   // a competition's judges' total, a speed run's time, else the score
     }
 
-    // A way to start, as the home page draws it: a big button with its name, a line of what it is under it, and the level's best at the right
+    // A way to start, as the home page draws it: a big button with its name, a line of what it is under it, and the level's best at the right. With no best yet,
+    // `none` (when given) is there instead, dimmer: what the level is still waiting for ("No high score yet"); a shuffled level has neither
     bool mode_button(const char* id, const char* title, const char* what, const char* best_label, const std::string& best, const ImVec4& colour, const ImVec4& hover, const ImVec4& active,
-                     ImVec2 size, float title_scale = 1.3f) {
+                     ImVec2 size, float title_scale = 1.3f, const char* none = nullptr) {
         ImGui::PushStyleColor(ImGuiCol_Button, colour);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, active);
@@ -4766,6 +4771,10 @@ private:
             const std::string text = std::string(kLevelNames[static_cast<std::size_t>(settings.quick_level)]) +  " " + best_label + " " + best;   // as "Marseille High Score 27,770"
             const ImVec2 extent = ImGui::CalcTextSize(text.c_str());
             draw->AddText(ImVec2(hi.x - pad - extent.x, y + (title_size - what_size) * 0.5f), ImGui::GetColorU32(ImVec4(1.0f, 0.93f, 0.70f, 0.95f)), text.c_str());
+        } else if (none != nullptr && !settings.shuffle_level) {
+            const std::string text = std::string(kLevelNames[static_cast<std::size_t>(settings.quick_level)]) + "  \xc2\xb7  " + none;   // as "Marseille  ·  No high score yet"
+            const ImVec2 extent = ImGui::CalcTextSize(text.c_str());
+            draw->AddText(ImVec2(hi.x - pad - extent.x, y + (title_size - what_size) * 0.5f), ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.5f)), text.c_str());
         }
         ImGui::PopFont();
         return pressed;
@@ -4817,13 +4826,15 @@ private:
         tooltip("Jump straight into a level. All levels and skaters unlocked. Your save is not affected.");
         const ImVec2 size(width, height);
         focus_on(0);
-        if (mode_button("##free", "Free Skate", "No timer and no goals", "Best Combo", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##free", "Free Skate", "No timer and no goals", "Best Combo", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size, 1.3f,
+                        "No combo yet")) {
             start_play(0);
         }
         nav_spot(1, 1, true);
         tooltip("No timer, no goals. Your best combo is recorded.");
         focus_on(1);
-        if (mode_button("##single", "Single Session", "Two minutes for a high score", "High Score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##single", "Single Session", "Two minutes for a high score", "High Score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size, 1.3f,
+                        "No high score yet")) {
             start_play(1);
         }
         nav_spot(1, 2, true);
@@ -4841,7 +4852,7 @@ private:
         ImGui::BeginDisabled(!goals);
         focus_on(2);
         if (mode_button("##speed", "Goals Speed Run", speed_run_open ? "Where does the clock stop?" : "Every goal, against the clock", "Fastest Time", speed_best,
-                        speed_run_open ? kGoActive : kGo, kGoHover, kGoActive, size)) {
+                        speed_run_open ? kGoActive : kGo, kGoHover, kGoActive, size, 1.3f, goals ? "No time yet" : nullptr)) {
             speed_run_open = !speed_run_open;
         }
         if (goals) {   // greyed, it cannot take the focus
@@ -4874,7 +4885,8 @@ private:
             ImGui::PopStyleColor(4);
         }
         focus_on(3);
-        if (mode_button("##competition", "Competition", "Three judged one-minute heats", "Highest Rating", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##competition", "Competition", "Three judged one-minute heats", "Highest Rating", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size, 1.3f,
+                        "Not yet entered")) {
             start_play(3);
         }
         nav_spot(1, 4, true);
@@ -5152,8 +5164,8 @@ private:
             row("Tricks", kTricksTip);
             split_trick_combo("##tricks", player.trick_set);
             tooltip(kTricksTip);
-            static constexpr const char* kHandicapTip = "Adjusts all of this skater's stats, from -5 to +5.";
-            slider_row("Handicap", kHandicapTip, player.handicap, -5, 5, "%+d");
+            static constexpr const char* kHandicapTip = "Every stat starts at max. A handicap lowers all of this skater's stats, down to -7.";
+            slider_row("Handicap", kHandicapTip, player.handicap, kHandicapMin, 0, player.handicap == 0 ? "Max" : "%d");
             row("Plays with", "Change in Settings > Controls.");
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(device_text(p).c_str());
