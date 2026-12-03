@@ -671,10 +671,18 @@ inline TrickKind trick_kind(std::string_view name) {
     return TrickKind::air;
 }
 
-// A trick the player's picks count: not a bonus ("BIG DROP") and not a manual, which links the others and would top every list
+// A trick the player's picks count (the top lists, Signature Trick, the One-Trick Pony, Kryptonite, Most attempted): not a bonus ("BIG DROP"), not a manual,
+// which links the others and would top every list, and not Boneless or No Comply, too much a part of skating itself (2026-12-03). The checklists keep them all.
 inline bool is_pick_trick(std::string_view name) {
     const TrickKind kind = trick_kind(name);
-    return kind != TrickKind::bonus && kind != TrickKind::manual;
+    if (kind == TrickKind::bonus || kind == TrickKind::manual) {
+        return false;
+    }
+    std::string lower;
+    for (const char c : name) {
+        lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return lower != "boneless" && lower != "no comply" && lower != "nocomply";
 }
 
 // A trick across all visits; tricks are the same without regard to case (the game's own spelling of a name varies: "varial kickflip", "VARIAL KICKFLIP"), and the

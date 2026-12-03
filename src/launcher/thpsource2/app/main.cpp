@@ -3794,25 +3794,13 @@ private:
             if (shown == 0) {
                 ImGui::TextColored(kDim, "%s", "No trick line landed yet.");
             }
-            if (st::has_bailed_tricks(mine)) {
+            if (st::has_bailed_tricks(mine)) {   // Kryptonite once it has one (no "unlocks after" line before); the specials list was taken off 2026-12-03
                 const st::Pick k = st::kryptonite(mine);
-                ImGui::Spacing();
                 if (k.any) {
+                    ImGui::Spacing();
                     ImGui::TextColored(kBad, "Kryptonite");
                     ImGui::SameLine();
                     ImGui::Text("%s: bailed on %s, landed %s", k.name.c_str(), sc::thousands(k.value).c_str(), sc::thousands(k.millis).c_str());
-                } else {
-                    ImGui::TextColored(kDim, "Kryptonite unlocks after %s.", k.need.c_str());
-                }
-            }
-            if (!level) {
-                const std::vector<st::TrickCount> specials = st::specials_landed(mine);
-                if (!specials.empty()) {
-                    ImGui::Spacing();
-                    stats_heading("Specials");
-                    for (const st::TrickCount& s : specials) {
-                        ImGui::BulletText("%s  %s", st::shown_name(s.name).c_str(), sc::thousands(s.landed).c_str());
-                    }
                 }
             }
             ImGui::Spacing();
@@ -4135,8 +4123,8 @@ private:
         // the split by kind, as one stacked bar; gaps are left out (each level's page has them)
         st::TrickSplit split = st::trick_split(visits);
         split.landed[static_cast<int>(st::TrickKind::gap)] = 0;
-        if (split.total() > 0) {
-            stats_heading("What you land");
+        if (split.total() > 0) {   // no heading: the bar and its legend say it (the "What you land" line was taken off 2026-12-03)
+            ImGui::Spacing();
             static const ImVec4 kKinds[st::kTrickKindCount] = {ImVec4(0.30f, 0.62f, 0.95f, 1.0f), kAccent, ImVec4(0.36f, 0.74f, 0.40f, 1.0f), kGold,
                                                                ImVec4(0.66f, 0.46f, 0.90f, 1.0f), ImVec4(0.45f, 0.47f, 0.52f, 1.0f), ImVec4(0.90f, 0.40f, 0.55f, 1.0f)};
             ImDrawList* draw = ImGui::GetWindowDrawList();

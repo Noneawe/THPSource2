@@ -1599,6 +1599,8 @@ void test_stats(const fs::path& scratch) {
     }
     // what a trick's name says
     {
+        CHECK(!st::is_pick_trick("Boneless") && !st::is_pick_trick("BONELESS") && !st::is_pick_trick("No Comply") && st::is_pick_trick("Kickflip") &&
+              !st::is_pick_trick("Nose Manual"));   // too core to the game to be a pick; manuals link the others
         CHECK(st::trick_kind("[TABLE TRANSFER]") == st::TrickKind::gap && st::trick_kind("BIG DROP") == st::TrickKind::bonus &&
               st::trick_kind("Kissed the Rail") == st::TrickKind::bonus && st::trick_kind("WALL RIDE") == st::TrickKind::wall && st::trick_kind("wallie") == st::TrickKind::wall);
         CHECK(st::trick_kind("nose manual") == st::TrickKind::manual && st::trick_kind("manual") == st::TrickKind::manual && st::trick_kind("BS Boardslide") == st::TrickKind::grind &&
