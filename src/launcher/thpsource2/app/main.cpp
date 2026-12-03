@@ -1462,7 +1462,7 @@ private:
         {
             ImGui::SetCursorPos(ImVec2(x, y));
             lit(on_stats);
-            const bool stats_pressed = ImGui::Button("Stats", ImVec2(stats_w, height));
+            const bool stats_pressed = ImGui::Button("Progress", ImVec2(stats_w, height));
             if (on_stats) {
                 ImGui::PopStyleColor();
             }
@@ -2154,7 +2154,7 @@ private:
             return;
         }
         if (view == View::Stats) {   // the header's Stats button: a page of its own, like the High Scores
-            page_title("Stats", "");
+            page_title("Progress", "");
             ImGui::BeginChild("##statspage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
             stats_page();
             ImGui::EndChild();
@@ -4747,7 +4747,7 @@ private:
         shuffle_combo("level", settings.quick_level, kLevelNames.data(), kLevelNames.size(), settings.shuffle_level, nullptr);
         shuffle_box("level", settings.shuffle_level, "Random level each Quick Start.");
         // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; Career and the rest never get it
-        section("Time and weather (experimental)");
+        section("Time and weather");
         static constexpr const char* kTimeTip = "Change the lighting and sky. Day to Night Transition runs from morning to night over the session.";
         nav_row = 5;
         row("Time of day", kTimeTip);
@@ -5183,7 +5183,7 @@ private:
         shuffle_box("splitlevel", settings.split_shuffle_level, "Random level each start.");
         note_if(horse, "Horse is played full screen, one turn at a time");
         // the home page's experimental pair, the page's own choices (the Advanced tab's finer rows are shared)
-        section("Time and weather (experimental)");
+        section("Time and weather");
         static constexpr const char* kTimeTip = "Change the lighting and sky. Day to Night Transition runs from morning to night over the round. Use [ and ] in-game to change the hour.";
         row("Time of day", kTimeTip);
         shuffle_combo("splittime", settings.split_time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.split_shuffle_time_of_day, kTimeTip);
