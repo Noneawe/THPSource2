@@ -1397,7 +1397,7 @@ void test_stats(const fs::path& scratch) {
         g3.records = {{"gap", 4, "Over the Pipe"}};
         const std::vector<st::Visit> gv = {g1, g2, g3};
         const auto gaps = st::gaps_found(gv);
-        CHECK(gaps.size() == 3 && gaps[0].level == 0 && gaps[0].name == "Kicker Gap" && gaps[0].times == 1 && gaps[1].name == "Over the Pipe" && gaps[1].times == 3 &&
+        CHECK(gaps.size() == 3 && gaps[0].level == 0 && gaps[0].name == "Kicker gap" && gaps[0].times == 1 && gaps[1].name == "Over the pipe" && gaps[1].times == 3 &&
               gaps[2].level == 12 && gaps[2].times == 4);
         const auto best_g = st::best_records(gv);
         CHECK(best_g.size() == 1 && best_g.count("gap") == 0);
@@ -1564,7 +1564,7 @@ void test_stats(const fs::path& scratch) {
         const auto grid = st::skater_level_grid(vs);
         CHECK(grid.size() == 3 && grid.at({1, 1}).visits == 1 && grid.at({2, 1}).millis == 300000 && grid.count({0, 1}) == 0);
         // gaps: a bracketed trick line is a gap, not a trick; with the S5 records
-        CHECK(st::trick_counts({one}).size() == 1 && st::gaps_found({one}).size() == 1 && st::gaps_found({one})[0].name == "TABLE TRANSFER" &&
+        CHECK(st::trick_counts({one}).size() == 1 && st::gaps_found({one}).size() == 1 && st::gaps_found({one})[0].name == "Table transfer" &&
               st::gaps_found({one})[0].times == 2 && st::gaps_found({one})[0].level == 1);
         CHECK(st::level_places({}).size() == 13 && !st::level_places({})[1].any() && st::skater_places({}).size() == 20);
     }
@@ -1737,7 +1737,24 @@ void test_stats(const fs::path& scratch) {
         CHECK(school.size() == 10 && std::none_of(school.begin(), school.end(), [](const st::GoalRow& r) { return r.got; }));   // "Barrel Hunt" is the Hangar's
         g4.records = {{"goal", 60000, "wallride 5 bells"}};
         CHECK(st::goal_checklist({g4}, 1)[4].got && st::goal_checklist({g1}, 2).empty() && st::goal_checklist({g1}, 10).empty() && st::level_goals(6) != nullptr);
+        // a skater's career: the goals got with that skater on the five goal levels and a gold at each of the three contests, 53 in all
+        opentony::scores::Record silver, gold, other;
+        silver.mode = gold.mode = other.mode = opentony::scores::Mode::Competition;
+        silver.level = 2, silver.skater = 0, silver.medal = "silver";
+        gold.level = 5, gold.skater = 0, gold.medal = "gold";
+        other.level = 7, other.skater = 1, other.medal = "gold";   // another skater's
+        const st::Career tony = st::skater_career({g1, g2, g3, g4}, 0, {silver, gold, other});
+        CHECK(tony.total == 53 && tony.rows.size() == 8 && tony.rows[0].level == 0 && tony.rows[0].got == 2 && tony.rows[0].missing.size() == 8 &&
+              tony.rows[1].level == 1 && tony.rows[1].got == 1 && tony.rows[2].contest && tony.rows[2].medal == "silver" && tony.rows[2].got == 0 &&
+              tony.rows[5].level == 5 && tony.rows[5].got == 1 && tony.rows[7].level == 7 && tony.rows[7].medal.empty() && tony.got == 4);
+        CHECK(st::skater_career({g1, g2}, 1, {other}).got == 2 && st::skater_career({}, 3, {}).got == 0);
     }
+    // a gap's name in sentence case: acronyms and the game's places and people kept, a new sentence after "!", not after "Co."
+    CHECK(st::gap_case("[TC'S ROOF GAP]") == "TC's roof gap" && st::gap_case("[Table Transfer]") == "Table transfer" &&
+          st::gap_case("[VB! HUGE TRANSFER!!!]") == "VB! Huge transfer!!!" && st::gap_case("[BUUURP!  NOW GO SKATE.]") == "Buuurp! Now go skate." &&
+          st::gap_case("[TELEPHONE CO. GAP]") == "Telephone Co. gap" && st::gap_case("[SURFIN U.S.A.]") == "Surfin U.S.A." &&
+          st::gap_case("[GUTTER 2 SAN DIEGUITO ROOF]") == "Gutter 2 San Dieguito roof" && st::gap_case("['ROUND THE HORN!!!]") == "'Round the horn!!!" &&
+          st::gap_case("[JOEY'S SCULPTURE]") == "Joey's sculpture" && st::gap_case("[HP TO BOWL]") == "HP to bowl" && st::gap_case("[]").empty());
     // where you skate and bail (S13): the lines, checkpoints, the heat map and the hotspot
     {
         st::Visit v = make(80, "2026-12-02 10:00:00", "free", 0, 0, 60000);

@@ -701,7 +701,7 @@ private:
     // the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv as last read (when the page opens and when the game returns)
     opentony::stats::File stat_file;
     bool stat_loaded = false;
-    int stats_sub = 0;              // its sub-page (kStatsPages): remembered while the launcher runs
+    int stats_sub = 0;              // its sub-page (kStatsPages, the Levels first): remembered while the launcher runs
     int stats_level = -1;           // the Levels sub-page's open level (-1 the grid of every level), the Skaters' open skater
     int stats_skater = -1;
     bool board_loaded = false;
@@ -2017,7 +2017,7 @@ private:
             page.clear();
             board_kind = 3;
             open_scores();
-        } else if (page == "stats" || page.rfind("stats-", 0) == 0) {   // --page stats: the Stats page (its Overview); stats-levels and the like its sub-pages
+        } else if (page == "stats" || page.rfind("stats-", 0) == 0) {   // --page stats: the Stats page (its Levels); stats-you and the like its sub-pages
             for (int k = 0; k < kStatsPageCount; ++k) {
                 std::string name = kStatsPages[k];
                 std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -2025,10 +2025,13 @@ private:
                     stats_sub = k;
                 }
             }
-            if (page == "stats") {
+            if (page == "stats") {   // the Levels
                 stats_sub = 0;
             }
-            for (const auto& [prefix, sub, target] : {std::tuple<const char*, int, int*>{"stats-level-", 1, &stats_level}, {"stats-skater-", 2, &stats_skater}}) {
+            if (page == "stats-overview") {   // the You page's old name
+                stats_sub = 3;
+            }
+            for (const auto& [prefix, sub, target] : {std::tuple<const char*, int, int*>{"stats-level-", 0, &stats_level}, {"stats-skater-", 1, &stats_skater}}) {
                 if (page.rfind(prefix, 0) == 0) {
                     stats_sub = sub;
                     *target = std::atoi(page.c_str() + std::strlen(prefix));
@@ -3054,7 +3057,7 @@ private:
     }
 
     // The Stats page's sub-pages (remembered while the launcher runs; --page stats-<name>)
-    static constexpr const char* kStatsPages[] = {"Overview", "Levels", "Skaters", "Tricks"};
+    static constexpr const char* kStatsPages[] = {"Levels", "Skaters", "Tricks", "You"};
     static constexpr int kStatsPageCount = static_cast<int>(std::size(kStatsPages));
 
     // The width segmented() takes for these names
@@ -3102,22 +3105,22 @@ private:
             return;
         }
         switch (stats_sub) {
-            case 1:
+            case 0:
                 if (stats_level >= 0) {
                     stats_place_page(true, stats_level, units);
                 } else {
                     stats_levels(units);
                 }
                 break;
-            case 2:
+            case 1:
                 if (stats_skater >= 0) {
                     stats_place_page(false, stats_skater, units);
                 } else {
                     stats_skaters(units);
                 }
                 break;
-            case 3: stats_tricks(); break;
-            default: stats_overview(units); break;
+            case 2: stats_tricks(); break;
+            default: stats_overview(units); break;   // You
         }
     }
 
@@ -3126,11 +3129,11 @@ private:
         if (view != View::Stats) {
             return false;
         }
-        if (stats_sub == 1 && stats_level >= 0) {
+        if (stats_sub == 0 && stats_level >= 0) {
             stats_level = -1;
             return true;
         }
-        if (stats_sub == 2 && stats_skater >= 0) {
+        if (stats_sub == 1 && stats_skater >= 0) {
             stats_skater = -1;
             return true;
         }
@@ -3344,6 +3347,22 @@ private:
     }
 
     // A horizontal bar of `share` (0..1) of the width, with text over it
+    // A checklist's mark, a text line square: a green tick for one got, a dim ring for one not got yet
+    void stats_tick(bool got) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float box = ImGui::GetTextLineHeight();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (got) {
+            const float t = std::max(px(1.6f), 1.0f);
+            const ImVec2 a(at.x + box * 0.18f, at.y + box * 0.52f), b(at.x + box * 0.42f, at.y + box * 0.76f), c(at.x + box * 0.84f, at.y + box * 0.26f);
+            draw->AddLine(a, b, ImGui::GetColorU32(kGood), t);
+            draw->AddLine(b, c, ImGui::GetColorU32(kGood), t);
+        } else {
+            draw->AddCircle(ImVec2(at.x + box * 0.5f, at.y + box * 0.5f), box * 0.28f, ImGui::GetColorU32(kDim), 0, std::max(px(1.0f), 1.0f));
+        }
+        ImGui::Dummy(ImVec2(box, box));
+    }
+
     void share_bar(float share, const std::string& text, ImVec4 colour, float width) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -3421,9 +3440,9 @@ private:
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
     }
 
-    // A level card's top right: GAPS FOUND over "12/41" (the level's total in the game's checklist) and a thin bar of the share. Only for a level with gaps.
-    // Drawn over the card's corner, the cursor left where it was.
-    void stats_gaps_badge(int found, int total) {
+    // A card's top right: a small label over "12/41" and a thin bar of the share, gold when all are got: a level's GAPS FOUND (the level's total in the
+    // game's checklist; only for a level with gaps), a skater's CAREER (skater_career). Drawn over the card's corner, the cursor left where it was.
+    void stats_badge(const char* label, int found, int total) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
         const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
@@ -3431,7 +3450,6 @@ private:
         const float right = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - pad.x;
         const float top = ImGui::GetWindowPos().y + pad.y;
         const float small = ImGui::GetFontSize() * 0.8f, big = ImGui::GetFontSize() * 1.15f;
-        const char* label = "GAPS FOUND";
         const std::string count = std::to_string(found);
         const std::string of = total > 0 ? " / " + std::to_string(total) : std::string();
         const float label_w = ImGui::GetFont()->CalcTextSizeA(small, FLT_MAX, 0.0f, label).x;
@@ -3459,7 +3477,7 @@ private:
         namespace sc = opentony::scores;
         const std::vector<st::Visit>& visits = stat_file.visits;
         const std::array<int, st::kLevelCount> gaps = levels ? st::gaps_found_by_level(visits) : std::array<int, st::kLevelCount>{};   // a level card's Gaps Found
-        if (levels && !board_loaded) {   // the cards' best score and speed run
+        if (!board_loaded) {   // a level card's best score and speed run, a skater card's contest medals
             load_scores();
         }
         const int columns = std::max(2, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
@@ -3481,7 +3499,11 @@ private:
                 ImGui::TextUnformatted(p.name.c_str());
                 ImGui::PopFont();
                 if (levels && st::level_gap_total(p.id) > 0) {   // Downhill Jam, the Skate Park, the Warehouse and a park have no gaps
-                    stats_gaps_badge(gaps[static_cast<std::size_t>(p.id)], st::level_gap_total(p.id));
+                    stats_badge("GAPS FOUND", gaps[static_cast<std::size_t>(p.id)], st::level_gap_total(p.id));
+                }
+                if (!levels && !dim) {   // the career: goals got and contests won with this skater
+                    const st::Career career = st::skater_career(visits, p.id, board.records);
+                    stats_badge("CAREER", career.got, career.total);
                 }
                 if (dim) {
                     ImGui::TextColored(kDim, "%s", levels ? "Never skated" : "Never played");
@@ -3552,13 +3574,38 @@ private:
         namespace sc = opentony::scores;
         const std::vector<st::Visit>& all = stat_file.visits;
         const std::vector<st::Visit> mine = level ? st::level_visits(all, id) : st::skater_visits(all, id);
-        if (button(level ? "< All levels" : "< All skaters", "Back (Esc)")) {
-            (level ? stats_level : stats_skater) = -1;
-            return;
-        }
-        ImGui::SameLine(0.0f, px(14.0f));
+        // a breadcrumb: "Levels › Hangar", the tab's name dim and a link back to the grid (Esc too)
         ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
         ImGui::AlignTextToFramePadding();
+        {
+            const char* crumb = level ? "Levels" : "Skaters";
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const ImVec2 size = ImGui::CalcTextSize(crumb);
+            const float y = at.y + ImGui::GetStyle().FramePadding.y;
+            const bool back = ImGui::InvisibleButton("##crumb", ImVec2(size.x, ImGui::GetFrameHeight()));
+            const bool hovered = ImGui::IsItemHovered();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddText(ImVec2(at.x, y), ImGui::GetColorU32(hovered ? kAccent : kDim), crumb);
+            if (hovered) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("%s", level ? "Back to all levels (Esc)" : "Back to all skaters (Esc)");
+            }
+            // a chevron drawn, not a glyph (not every font has ›)
+            ImGui::SameLine(0.0f, px(12.0f));
+            const ImVec2 c = ImGui::GetCursorScreenPos();
+            const float ch = size.y * 0.42f, cy = y + size.y * 0.5f, cw = ch * 0.5f;
+            const float ct = std::max(px(1.8f), 1.0f);
+            draw->AddLine(ImVec2(c.x, cy - ch * 0.5f), ImVec2(c.x + cw, cy), ImGui::GetColorU32(kDim), ct);
+            draw->AddLine(ImVec2(c.x + cw, cy), ImVec2(c.x, cy + ch * 0.5f), ImGui::GetColorU32(kDim), ct);
+            ImGui::Dummy(ImVec2(cw, ImGui::GetFrameHeight()));
+            ImGui::SameLine(0.0f, px(12.0f));
+            if (back) {
+                ImGui::NewLine();
+                ImGui::PopFont();
+                (level ? stats_level : stats_skater) = -1;
+                return;
+            }
+        }
         ImGui::TextUnformatted(level ? sc::level_name(id) : sc::skater_name(id));
         ImGui::PopFont();
         if (!level) {   // a level's page has no Home Turf or Nemesis tag
@@ -3702,25 +3749,16 @@ private:
                 ImGui::TextWrapped("%s: %s, %s", st::duration_text(longest.value).c_str(), date_short(v.date).c_str(),
                                    level ? v.skater_name.c_str() : v.level_name.c_str());
             }
+            if (!level) {
+                stats_career(id);
+            }
             if (level && st::level_goals(id) != nullptr) {
                 const std::vector<st::GoalRow> goals = st::goal_checklist(mine, id);
                 const auto got = std::count_if(goals.begin(), goals.end(), [](const st::GoalRow& g) { return g.got; });
                 ImGui::Spacing();
                 stats_heading(("Career goals: " + std::to_string(got) + " / " + std::to_string(goals.size())).c_str());
-                ImDrawList* draw = ImGui::GetWindowDrawList();
-                const float box = ImGui::GetTextLineHeight();
                 for (const st::GoalRow& g : goals) {
-                    // a tick for a goal got, a dim ring for one not got yet
-                    const ImVec2 at = ImGui::GetCursorScreenPos();
-                    if (g.got) {
-                        const float t = std::max(px(1.6f), 1.0f);
-                        const ImVec2 a(at.x + box * 0.18f, at.y + box * 0.52f), b(at.x + box * 0.42f, at.y + box * 0.76f), c(at.x + box * 0.84f, at.y + box * 0.26f);
-                        draw->AddLine(a, b, ImGui::GetColorU32(kGood), t);
-                        draw->AddLine(b, c, ImGui::GetColorU32(kGood), t);
-                    } else {
-                        draw->AddCircle(ImVec2(at.x + box * 0.5f, at.y + box * 0.5f), box * 0.28f, ImGui::GetColorU32(kDim), 0, std::max(px(1.0f), 1.0f));
-                    }
-                    ImGui::Dummy(ImVec2(box, box));
+                    stats_tick(g.got);
                     ImGui::SameLine(0.0f, px(6.0f));
                     if (!g.got) {
                         ImGui::TextColored(kDim, "%s", g.words.c_str());
@@ -3747,6 +3785,84 @@ private:
                 }
             }
             ImGui::EndTable();
+        }
+    }
+
+    // A skater's page: "Career: 41 / 53", a row a goal level (a bar of the goals got, the ones not got in its tooltip) and a contest (the best medal; gold
+    // counts). A click on a row opens that level's page.
+    void stats_career(int skater) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        if (!board_loaded) {
+            load_scores();
+        }
+        const st::Career career = st::skater_career(stat_file.visits, skater, board.records);
+        ImGui::Spacing();
+        stats_heading(("Career: " + std::to_string(career.got) + " / " + std::to_string(career.total)).c_str());
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", "The goals this skater got and the contests won with gold,\nas recorded since the stats began.");
+        }
+        if (!ImGui::BeginTable("##career", 3, ImGuiTableFlags_SizingStretchProp)) {
+            return;
+        }
+        ImGui::TableSetupColumn("##mark", ImGuiTableColumnFlags_WidthFixed, ImGui::GetTextLineHeight());
+        ImGui::TableSetupColumn("##level", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("##done", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        int open = -1;
+        for (const st::CareerRow& r : career.rows) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const bool done = r.got >= r.total;
+            stats_tick(done);
+            ImGui::TableNextColumn();
+            ImGui::PushID(r.level);
+            if (ImGui::Selectable(sc::level_name(r.level), false, ImGuiSelectableFlags_SpanAllColumns)) {
+                open = r.level;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                std::string tip;
+                if (r.contest) {
+                    tip = r.medal.empty() ? "No medal yet." : done ? "Gold." : "Best: " + r.medal + ". Gold counts.";
+                } else if (r.missing.empty()) {
+                    tip = "All ten goals.";
+                } else {
+                    tip = "Still to get:";
+                    for (const std::string& m : r.missing) {
+                        tip += "\n  " + m;
+                    }
+                }
+                ImGui::SetTooltip("%s\nClick for the level's page.", tip.c_str());
+            }
+            ImGui::PopID();
+            ImGui::TableNextColumn();
+            if (r.contest) {
+                std::string medal = r.medal.empty() ? std::string("No medal") : r.medal;
+                medal[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(medal[0])));
+                ImGui::TextColored(done ? gold : r.medal.empty() ? kDim : ImGui::GetStyle().Colors[ImGuiCol_Text], "%s", medal.c_str());
+            } else {
+                // a thin bar of the ten and the count
+                const std::string count = std::to_string(r.got) + " / " + std::to_string(r.total);
+                const float count_w = ImGui::CalcTextSize("10 / 10").x;
+                const float bar_w = std::max(ImGui::GetContentRegionAvail().x - count_w - px(10.0f), px(20.0f));
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float bar_h = px(4.0f), bar_y = at.y + (ImGui::GetTextLineHeight() - bar_h) * 0.5f;
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                draw->AddRectFilled(ImVec2(at.x, bar_y), ImVec2(at.x + bar_w, bar_y + bar_h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.18f)), bar_h);
+                if (r.got > 0) {
+                    const float share = static_cast<float>(r.got) / static_cast<float>(r.total);
+                    draw->AddRectFilled(ImVec2(at.x, bar_y), ImVec2(at.x + std::max(bar_w * share, bar_h), bar_y + bar_h), ImGui::GetColorU32(gold), bar_h);
+                }
+                ImGui::Dummy(ImVec2(bar_w + px(10.0f), ImGui::GetTextLineHeight()));
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::TextColored(done ? gold : r.got > 0 ? ImGui::GetStyle().Colors[ImGuiCol_Text] : kDim, "%s", count.c_str());
+            }
+        }
+        ImGui::EndTable();
+        if (open >= 0) {   // the level's page, on the Levels
+            stats_sub = 0;
+            stats_level = open;
         }
     }
 

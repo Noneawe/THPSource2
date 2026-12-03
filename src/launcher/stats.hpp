@@ -571,6 +571,56 @@ inline std::string shown_name(std::string_view name) {
     return std::string(name);
 }
 
+// A gap's name in sentence case, as the launcher shows it: the game writes them in capitals ("[TC'S ROOF GAP]"), an older file's trick line in title case
+// ("[Table Transfer]"). The marks and doubled spaces go, the first word of each sentence (after ". ", "! ", "? ") is capitalised, the game's acronyms are kept
+// in capitals ("TC's", "HP", "VB", "U.S.A.") and its places and people as names ("San Dieguito", "Joey's"). "Mr." and "Co." do not end a sentence.
+inline std::string gap_case(std::string_view name) {
+    static constexpr const char* kAcronyms[] = {"tc", "hp", "vb", "thps", "u.s.a.", "u.u.a."};
+    static constexpr const char* kNames[] = {"tony", "tonys", "joey", "jamie", "muska", "bendy", "chen", "gonz", "san", "dieguito", "carlsbad",
+                                             "venice", "phillyside", "sadlands", "rancho", "mr.", "co.", "opunsezmee"};
+    const std::string shown = shown_name(name);
+    std::string out;
+    bool sentence = true;   // the next word starts a sentence
+    std::size_t k = 0;
+    while (k < shown.size()) {
+        if (shown[k] == ' ') {
+            ++k;
+            continue;
+        }
+        std::size_t end = k;
+        while (end < shown.size() && shown[end] != ' ') {
+            ++end;
+        }
+        std::string word = detail::lower(shown.substr(k, end - k));
+        std::string bare = word;   // without the trailing marks and a possessive 's, to compare
+        while (!bare.empty() && (bare.back() == '!' || bare.back() == '?' || bare.back() == ',')) {
+            bare.pop_back();
+        }
+        if (bare.size() > 2 && bare.compare(bare.size() - 2, 2, "'s") == 0) {
+            bare.erase(bare.size() - 2);
+        }
+        const auto listed = [&bare](const auto& list) { return std::any_of(std::begin(list), std::end(list), [&bare](const char* w) { return bare == w; }); };
+        if (listed(kAcronyms)) {
+            const std::size_t upto = std::min(word.size(), bare.size());   // the 's stays small
+            for (std::size_t c = 0; c < upto; ++c) {
+                word[c] = static_cast<char>(std::toupper(static_cast<unsigned char>(word[c])));
+            }
+        } else if (sentence || listed(kNames)) {
+            for (char& c : word) {
+                if (std::isalpha(static_cast<unsigned char>(c))) {
+                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                    break;
+                }
+            }
+        }
+        const char last = word.back();
+        sentence = last == '!' || last == '?' || (last == '.' && bare != "mr." && bare != "co." && !listed(kAcronyms));
+        out += (out.empty() ? "" : " ") + word;
+        k = end;
+    }
+    return out;
+}
+
 // The key a trick is matched by: lower case, the marks off, a stance prefix ("bs ", "fs ") off
 inline std::string match_key(std::string_view name) {
     std::string key = detail::lower(shown_name(name));
@@ -731,7 +781,7 @@ struct GapFound {
 inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
     std::map<std::pair<int, std::string>, GapFound> found;
     const auto add = [&found](int level, const std::string& name, std::int64_t times) {
-        const std::string shown = shown_name(name);
+        const std::string shown = gap_case(name);
         if (shown.empty()) {
             return;
         }
@@ -2077,6 +2127,63 @@ inline std::vector<GoalRow> goal_checklist(const std::vector<Visit>& visits, int
             }
         }
         out.push_back(std::move(row));
+    }
+    return out;
+}
+
+// A skater's career as the stats saw it: the ten goals of each goal level (got in a visit with this skater, goal_checklist's rule) and a gold at each contest
+// (Marseille, Skate Street, the Bullring: a competition run on the scores board with this skater and a gold medal). 50 goals and 3 golds make 53.
+inline constexpr int kContestLevels[3] = {2, 5, 7};
+struct CareerRow {
+    int level = 0;
+    bool contest = false;
+    int got = 0;          // goals got; a contest: 1 with a gold
+    int total = 0;        // 10; a contest: 1
+    std::string medal;    // a contest's best medal: "gold", "silver", "bronze", empty for none
+    std::vector<std::string> missing;   // a goal level's goals not got, in the level table's words
+};
+struct Career {
+    std::vector<CareerRow> rows;   // the goal levels, then the contests, in level order
+    int got = 0;
+    int total = 0;
+};
+inline Career skater_career(const std::vector<Visit>& visits, int skater, const std::vector<opentony::scores::Record>& runs) {
+    namespace sc = opentony::scores;
+    Career out;
+    std::vector<Visit> mine;
+    for (const Visit& v : visits) {
+        if (v.skater == skater) {
+            mine.push_back(v);
+        }
+    }
+    const auto medal_rank = [](const std::string& m) { return m == "gold" ? 3 : m == "silver" ? 2 : m == "bronze" ? 1 : 0; };
+    for (int level = 0; level < kLevelCount; ++level) {
+        CareerRow row;
+        row.level = level;
+        if (level_goals(level) != nullptr) {
+            for (const GoalRow& g : goal_checklist(mine, level)) {
+                if (g.got) {
+                    ++row.got;
+                } else {
+                    row.missing.push_back(g.words);
+                }
+            }
+            row.total = kGoalsALevel;
+        } else if (std::find(std::begin(kContestLevels), std::end(kContestLevels), level) != std::end(kContestLevels)) {
+            row.contest = true;
+            row.total = 1;
+            for (const sc::Record& r : runs) {
+                if (r.mode == sc::Mode::Competition && r.level == level && r.skater == skater && medal_rank(r.medal) > medal_rank(row.medal)) {
+                    row.medal = r.medal;
+                }
+            }
+            row.got = row.medal == "gold" ? 1 : 0;
+        } else {
+            continue;
+        }
+        out.got += row.got;
+        out.total += row.total;
+        out.rows.push_back(std::move(row));
     }
     return out;
 }
