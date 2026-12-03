@@ -3181,22 +3181,8 @@ private:
     void stats_overview(opentony::stats::Units units) {
         namespace st = opentony::stats;
         const std::vector<st::Visit>& visits = stat_file.visits;
-        // the style mix and the archetype it names
+        // the style mix: the bar alone (no archetype title, taken off 2026-12-03)
         const st::StyleMix mix = st::style_mix(visits);
-        const st::Archetype type = st::archetype(mix);
-        if (type.known && !type.title.empty()) {   // no style leads: no title, the bar moves up
-            ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
-            ImGui::TextColored(kAccent, "%s", type.title.c_str());
-            ImGui::PopFont();
-            if (!type.why.empty()) {
-                ImGui::SameLine(0.0f, px(12.0f));
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(kDim, "%s", type.why.c_str());
-            }
-        } else if (!type.known) {
-            stats_heading("Your style");
-            ImGui::TextColored(kDim, "Unlocks after %s.", type.need.c_str());
-        }
         style_bar(mix);
         ImGui::Spacing();
         ImGui::Spacing();
@@ -3778,15 +3764,7 @@ private:
             }
         }
         ImGui::Spacing();
-        const st::Archetype type = st::archetype(st::style_mix(mine));
-        if (type.known && !type.title.empty()) {
-            ImGui::TextColored(kAccent, "%s", type.title.c_str());
-            if (!type.why.empty()) {
-                ImGui::SameLine(0.0f, px(10.0f));
-                ImGui::TextColored(kDim, "%s", type.why.c_str());
-            }
-        }
-        style_bar(st::style_mix(mine));
+        style_bar(st::style_mix(mine));   // the bar alone (no archetype title)
         ImGui::Spacing();
         ImGui::Spacing();
         // two columns: the tricks and the people or places at the left, the records and the moments at the right
