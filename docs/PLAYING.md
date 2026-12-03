@@ -66,6 +66,20 @@ Scores: every career level, single session, speed run and competition you finish
 level's best 20). "Scores in the game" puts your best career and single runs into the
 game's own high score tables (Options > Leaderboards) as well. The file is plain text: open it in a spreadsheet, or edit it.
 
+Split Screen: the orange **Split Screen** tile on the home page starts a two-player game on one PC, side by side. Modes: Free Skate, Trick Attack, Graffiti,
+Tag, Horse (full screen, one turn at a time), **Combo Duel** (the biggest single combo wins) and **Gap Hunt** (the most different gaps landed wins). Each player
+picks a skater, style, tricks, handicap and device: a controller, or the second key set (Controls > Player 2). The page has its own time of day and weather.
+Each round is kept in `Saves\splitscreen.txt`; the Last run card shows the rounds and the tally. For now it plays the game's own two-player levels, which are
+cut-down versions of most levels; the full levels, and Network Play on two PCs, are coming. The game's own main menu Multiplayer is dimmed: start two-player
+games from the launcher.
+
+Time of day and weather (Quick Start, experimental): Morning, Midday, Sunset, Night, or **Day to Night**, which passes from morning to night over the run
+(a Single Session's two minutes; a Competition's three heats; in Free Skate the Day length on Settings > Advanced, 10 minutes by default). Weather: Overcast,
+Rainy, Snowy or Sunny. In a level, `[` and `]` move the hour and `/` changes the weather (Controls > Hotkeys).
+
+Progress: every session is recorded in `Saves\stats.tsv`, and the launcher's **Progress** page shows it: completion for every level and skater, records,
+top tricks, gaps found, career goals and contest golds.
+
 True-colour textures (Graphics, on by default in Enhanced): the PC version's textures are 24-bit pictures that the game cuts to 15 bits of colour. This draws them as they
 are. The first Play after an import takes a few seconds to prepare them.
 

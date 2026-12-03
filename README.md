@@ -49,6 +49,10 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 - **Your own soundtrack**, with now-playing titles. Drop in `.bik` songs; RETHAWED music packs work as they come.
 - **New game modes.** Goals Speed Runs with a clock that counts up, Competitions on any level, and Free Skate or a Single Session as any
   skater, independently of your career save but with centralised high scores.
+- **Split Screen.** Two players side by side on one PC: Free Skate, Trick Attack, Graffiti, Tag, Horse, and the new Combo Duel and Gap Hunt.
+- **Time of day and weather.** Any level at dawn, midday, sunset or night, or a Day to Night run that passes from morning to night. Sunny, Overcast,
+  Rainy or Snowy, with the sound to match.
+- **Progress.** Every session is recorded: completion for each level and skater, records, your top tricks, gaps found and career goals.
 - **A high score board in the launcher**: scores, speed-run times and competition medals, level by level.
 - **The HUD your way.** Scale it, hide it, or add the hidden grind balance meter and a new now playing music visual.
 - **Play it as intended.** Original PC and Original PSX presets + a curved CRT screen filter.
@@ -91,8 +95,9 @@ has the details.
 
 ## Coming soon
 
-- **Stats** and **trophies**
-- **Weather and time of day**
+- **Network Play**: two players on two PCs, over LAN and then the internet
+- **Split Screen on the full levels**, in place of the game's cut-down two-player versions
+- **Trophies**
 - **More levels**, and **custom levels**
 - **Later-series mechanics**, such as keeping a combo going through a revert
 - **Linux and Android builds**
