@@ -2304,7 +2304,7 @@ private:
             settings.hud_anchor = layout == 1;
         }
         ImGui::EndDisabled();
-        note_if(!wide_hud, "Needs a wide picture");
+        note_if(!wide_hud, "Requires a widescreen aspect ratio");
         {
             const SDL_DisplayMode* display = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
             const int height = settings.resolution_y > 0 ? settings.resolution_y : display != nullptr ? display->h : 0;
@@ -2358,7 +2358,7 @@ private:
                   "Recreates the PlayStation's dithered 15-bit colour. Requires PlayStation render resolution.",
                   settings.psx_dither);
         ImGui::EndDisabled();
-        note_if(settings.internal_resolution != 0, "Needs Render resolution: PlayStation");
+        note_if(settings.internal_resolution != 0, "Requires PlayStation render resolution");
 
         section("Quality");
         ImGui::BeginDisabled(!native);
@@ -2368,7 +2368,7 @@ private:
             settings.supersample = kSupersampleValues[static_cast<std::size_t>(supersample)];
         }
         ImGui::EndDisabled();
-        note_if(!native, "Needs Render resolution: Native");
+        note_if(!native, "Requires Native render resolution");
         static const char* const kMsaa[] = {"Off", "2x MSAA", "4x MSAA", "8x MSAA"};
         int msaa = settings.msaa == 0 ? 0 : settings.msaa == 2 ? 1 : settings.msaa == 4 ? 2 : 3;
         if (combo_row("Anti-aliasing", "Smooths jagged edges.", msaa, kMsaa, 4)) {
@@ -2377,7 +2377,7 @@ private:
         ImGui::BeginDisabled(settings.msaa == 0);
         check_row("Transparency anti-aliasing", "Also smooths fences, foliage and other cut-out textures. Requires anti-aliasing.", settings.smooth_cutouts);
         ImGui::EndDisabled();
-        note_if(settings.msaa == 0, "Needs anti-aliasing");
+        note_if(settings.msaa == 0, "Requires anti-aliasing");
         combo_row("Ambient occlusion",
                   "Adds soft shadowing where surfaces meet, for extra depth.",
                   settings.ambient_occlusion, kAmbientOcclusionOptions.data(), kAmbientOcclusionOptions.size());
@@ -2409,11 +2409,11 @@ private:
             settings.anisotropy = kAnisotropyValues[static_cast<std::size_t>(anisotropy)];
         }
         ImGui::EndDisabled();
-        note_if(settings.texture_filter == 0, "Needs smooth filtering");
+        note_if(settings.texture_filter == 0, "Requires Smooth filtering");
         ImGui::BeginDisabled(settings.texture_filter == 0);
         check_row("Crisp HUD and menus", "Keeps HUD and menu art sharp when scaled. Requires Smooth filtering.", settings.sharp_hud);
         ImGui::EndDisabled();
-        note_if(settings.texture_filter == 0, "Needs smooth filtering");
+        note_if(settings.texture_filter == 0, "Requires Smooth filtering");
         upscaled_rows();
 
         section("Distance and detail");
@@ -2525,7 +2525,7 @@ private:
         ImGui::BeginDisabled(!settings.camera_stick);
         slider_row("Sensitivity", "How far the camera turns.", settings.camera_sensitivity, 1, 9);
         ImGui::EndDisabled();
-        note_if(!settings.camera_stick, "Needs Look around");
+        note_if(!settings.camera_stick, "Requires Look around");
         ImGui::BeginDisabled(!settings.camera_stick);
         check_row("Invert left-right", "Push right to look left.", settings.camera_invert_x);
         check_row("Invert up-down", "Push up to look down.", settings.camera_invert_y);
@@ -3021,7 +3021,7 @@ private:
             tooltip(tip);
             if (!settings.initials.empty() && settings.initials.size() != 3) {
                 ImGui::SameLine();
-                ImGui::TextColored(kNote, "Needs three letters");
+                ImGui::TextColored(kNote, "Enter three letters");
             }
         }
     }
@@ -3274,7 +3274,7 @@ private:
                         ImGui::TextUnformatted(detail.c_str());
                     } else {
                         ImGui::PushTextWrapPos(0.0f);
-                        ImGui::TextColored(kDim, "Needs %s.", pick.need.c_str());
+                        ImGui::TextColored(kDim, "Unlocks after %s.", pick.need.c_str());
                         ImGui::PopTextWrapPos();
                     }
                 });
@@ -3534,7 +3534,7 @@ private:
                     ImGui::SameLine();
                     ImGui::Text("%s: bailed on %s, landed %s", k.name.c_str(), sc::thousands(k.value).c_str(), sc::thousands(k.millis).c_str());
                 } else {
-                    ImGui::TextColored(kDim, "Kryptonite: needs %s.", k.need.c_str());
+                    ImGui::TextColored(kDim, "Kryptonite unlocks after %s.", k.need.c_str());
                 }
             }
             if (!level) {
@@ -3724,7 +3724,7 @@ private:
                         ImGui::PopTextWrapPos();
                     } else {
                         ImGui::PushTextWrapPos(0.0f);
-                        ImGui::TextColored(kDim, "Needs %s.", need.c_str());
+                        ImGui::TextColored(kDim, "Unlocks after %s.", need.c_str());
                         ImGui::PopTextWrapPos();
                     }
                 });
@@ -3844,7 +3844,7 @@ private:
                 stats_heading(("Specials: " + std::to_string(sgot) + " of " + std::to_string(sof) + " landed").c_str());
                 const st::Totals life = st::lifetime(visits);
                 if (life.counters.count("special_ms") != 0) {
-                    ImGui::TextColored(kDim, "Time with the special meter full: %s", st::duration_text(life.counter("special_ms")).c_str());
+                    ImGui::TextColored(kDim, "Time with special: %s", st::duration_text(life.counter("special_ms")).c_str());
                 }
                 for (const st::TrickCount& s : st::specials_landed(visits)) {
                     ImGui::BulletText("%s  %s", st::shown_name(s.name).c_str(), sc::thousands(s.landed).c_str());

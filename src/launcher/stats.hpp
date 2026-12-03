@@ -913,13 +913,13 @@ inline std::string moment_text(std::int64_t millis) {
 // A counter or record key as the tab words it: the ones the collector writes get a name, any other (a later milestone's) is shown by its key
 inline std::string key_label(const std::string& key) {
     static const std::pair<const char*, const char*> kNames[] = {
-        {"tricks", "Tricks landed"}, {"bails", "Bails"}, {"dist", "Distance"}, {"grind_dist", "Distance ground"}, {"air_ms", "Time in the air"},
+        {"tricks", "Tricks landed"}, {"bails", "Bails"}, {"dist", "Distance"}, {"grind_dist", "Grind distance"}, {"air_ms", "Time in the air"},
         {"grind_ms", "Time grinding"}, {"manual_ms", "Time in manuals"}, {"wall_ms", "Time riding walls"}, {"lip_ms", "Time on lips"},
         {"top_speed", "Top speed"}, {"highest_air", "Highest air"}, {"longest_air_ms", "Longest air"}, {"longest_grind_ms", "Longest grind"},
-        {"longest_grind_dist", "Longest grind (distance)"}, {"longest_manual_ms", "Longest manual"}, {"longest_clean_ms", "Longest without a bail"},
-        {"lines_landed", "Trick lines landed"}, {"perfect", "Perfect landings"}, {"sloppy", "Sloppy landings"}, {"switch", "Tricks done switch"},
+        {"longest_grind_dist", "Longest grind (distance)"}, {"longest_manual_ms", "Longest manual"}, {"longest_clean_ms", "Longest clean run"},
+        {"lines_landed", "Trick lines landed"}, {"perfect", "Perfect landings"}, {"sloppy", "Sloppy landings"}, {"switch", "Switch tricks"},
         {"gaps", "Gaps landed"}, {"cash", "Cash collected"}, {"longest_line", "Longest trick line"}, {"best_combo", "Biggest combo"},
-        {"specials", "Specials landed"}, {"special_ms", "Time with the special meter full"}, {"goals", "Career goals got"},
+        {"specials", "Specials landed"}, {"special_ms", "Time with special"}, {"goals", "Career goals completed"},
     };
     for (const auto& [k, name] : kNames) {
         if (key == k) {
@@ -972,7 +972,7 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
     const Totals t = lifetime(visits);
     std::vector<Row> rows;
     rows.push_back({"Time skating", duration_text(t.millis)});
-    rows.push_back({"Visits to levels", opentony::scores::thousands(t.visits)});
+    rows.push_back({"Level visits", opentony::scores::thousands(t.visits)});
     rows.push_back({"Sessions played", opentony::scores::thousands(static_cast<std::int64_t>(sessions(visits).size()))});
     rows.push_back({"Days played", opentony::scores::thousands(static_cast<std::int64_t>(visits_per_day(visits).size()))});
     static const char* const kFirst[] = {"dist", "grind_dist", "air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms", "tricks", "bails", "lines_landed",
@@ -1004,13 +1004,13 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
                 }
             }
             if (landed + bailed > 0) {
-                rows.push_back({"Trick lines that ended in a bail", std::to_string((bailed * 100 + (landed + bailed) / 2) / (landed + bailed)) + " %"});
+                rows.push_back({"Lines bailed", std::to_string((bailed * 100 + (landed + bailed) / 2) / (landed + bailed)) + " %"});
             }
         }
         if (std::string_view(key) == "gaps") {
             const std::size_t distinct = gaps_found(visits).size();
             if (distinct > 0) {
-                rows.push_back({"Different gaps found", opentony::scores::thousands(static_cast<std::int64_t>(distinct))});
+                rows.push_back({"Unique gaps", opentony::scores::thousands(static_cast<std::int64_t>(distinct))});
             }
         }
     }
@@ -1165,10 +1165,10 @@ inline Archetype archetype(const StyleMix& mix) {
     static const char* const kWhere[] = {"in the air", "grinding", "in manuals", "on walls"};
     if (strong && ahead) {
         out.title = rule.title;
-        out.why = percent_text(share) + " of your time " + kWhere[best] + " (typical: " + percent_text(rule.typical_permille) + ")";
+        out.why = percent_text(share) + " of your time " + kWhere[best] + " (average: " + percent_text(rule.typical_permille) + ")";
     } else {
         out.title = "All-Rounder";
-        out.why = "No style leads: " + percent_text(mix.permille(Style::air)) + " air, " + percent_text(mix.permille(Style::grind)) + " grind, " +
+        out.why = "Balanced: " + percent_text(mix.permille(Style::air)) + " air, " + percent_text(mix.permille(Style::grind)) + " grind, " +
                   percent_text(mix.permille(Style::manual)) + " manual";
     }
     return out;
@@ -1203,7 +1203,7 @@ inline Pick home_turf(const std::vector<Visit>& visits) {
         }
     }
     if (!out.any) {
-        out.need = "a visit to a level";
+        out.need = "your first session";
     }
     return out;
 }
@@ -1236,7 +1236,7 @@ inline Pick nemesis(const std::vector<Visit>& visits) {
         }
     }
     if (!out.any) {
-        out.need = long_enough ? "a bail on a level you have skated 10 minutes" : "10 minutes on a level";
+        out.need = long_enough ? "a bail on a level with 10+ minutes" : "10 minutes on one level";
     }
     return out;
 }
@@ -1261,7 +1261,7 @@ inline Pick signature_trick(const std::vector<Visit>& visits) {
             return out;
         }
     }
-    out.need = "a landed trick line";
+    out.need = "your first trick line";
     return out;
 }
 
@@ -1292,7 +1292,7 @@ inline Pick main_skater(const std::vector<Visit>& visits) {
     if (out.any) {
         out.value = total > 0 ? (out.millis * 1000 + total / 2) / total : 0;
     } else {
-        out.need = "a visit to a level";
+        out.need = "your first session";
     }
     return out;
 }
@@ -1805,7 +1805,7 @@ inline Pick most_attempted(const std::vector<Visit>& visits) {
         }
     }
     if (!out.any) {
-        out.need = "a trick tried";
+        out.need = "your first trick";
     }
     return out;
 }
@@ -2042,7 +2042,7 @@ inline std::int64_t standing_days(const std::string& date, std::int64_t today) {
     return day ? std::max<std::int64_t>(today - *day, 0) : 0;
 }
 inline std::string standing_text(std::int64_t days) {
-    return days == 0 ? std::string("set today") : days == 1 ? std::string("standing for 1 day") : "standing for " + std::to_string(days) + " days";
+    return days == 0 ? std::string("set today") : days == 1 ? std::string("held 1 day") : "held " + std::to_string(days) + " days";
 }
 
 // Time skated each day (the visit's start's local date), oldest first
@@ -2131,7 +2131,7 @@ inline WhenTitle when_title(const std::vector<Visit>& visits) {
     const std::int64_t night = share(22, 4), early = share(5, 9), day = share(10, 16), evening = share(17, 21);
     if (weekend * 3 >= 2000 && millis_per_day(visits).size() >= 3) {
         out.title = "Weekend Warrior";
-        out.why = percent_text(weekend) + " of your skating on a Saturday or a Sunday";
+        out.why = percent_text(weekend) + " of your skating on weekends";
     } else if (night * 5 >= 2000) {
         out.title = "Night Owl";
         out.why = percent_text(night) + " of your skating between 10 pm and 5 am";
@@ -2190,7 +2190,7 @@ inline Trend bail_trend(const std::vector<WeekRate>& weeks) {
     }
     Trend out;
     if (points.size() < 3) {
-        out.need = "three weeks with 5 minutes of skating (" + std::to_string(points.size()) + " so far)";
+        out.need = "3 weeks of play (" + std::to_string(points.size()) + " so far)";
         return out;
     }
     out.known = true;
@@ -2208,8 +2208,8 @@ inline Trend bail_trend(const std::vector<WeekRate>& weeks) {
         const std::int64_t t = static_cast<std::int64_t>(std::max(rate, 0.0) * 10.0 + 0.5);
         return std::to_string(t / 10) + "." + std::to_string(t % 10);
     };
-    out.why = "from " + tenths(first) + " to " + tenths(last) + " bails a minute over " + std::to_string(points.size()) + " weeks";
-    out.title = last <= first * 0.9 ? "Getting better" : last >= first * 1.1 ? "More bails lately" : "Steady";
+    out.why = "from " + tenths(first) + " to " + tenths(last) + " bails per minute over " + std::to_string(points.size()) + " weeks";
+    out.title = last <= first * 0.9 ? "Improving" : last >= first * 1.1 ? "Bailing more" : "Steady";
     return out;
 }
 

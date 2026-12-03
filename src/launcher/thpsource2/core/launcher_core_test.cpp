@@ -1408,7 +1408,7 @@ void test_stats(const fs::path& scratch) {
             }
             return std::string("<absent>");
         };
-        CHECK(row("Trick lines landed") == "8" && row("Trick lines that ended in a bail") == "20 %" && row("Gaps landed") == "4" && row("Different gaps found") == "3");
+        CHECK(row("Trick lines landed") == "8" && row("Lines bailed") == "20 %" && row("Gaps landed") == "4" && row("Unique gaps") == "3");
         CHECK(st::gaps_found({}).empty() && row("Bails") == "52");
         // a gap in a trick line (an older file's "[TABLE TRANSFER]") counts in Gaps landed as on the Tricks page's list
         st::Visit g4 = make(204, "2026-11-30 10:20:00", "free", 1, 0, 60000);
@@ -1446,7 +1446,7 @@ void test_stats(const fs::path& scratch) {
         CHECK(!st::style_mix({old}).any() && !st::archetype(st::style_mix({old})).known);
         CHECK(!st::style_mix({}).any() && !st::archetype(st::style_mix({})).known && st::archetype(st::style_mix({})).need.find("5 minutes") == 0);
         CHECK(!st::home_turf({}).any && !st::nemesis({}).any && !st::signature_trick({}).any && !st::main_skater({}).any && st::fun_facts({}).empty());
-        CHECK(st::home_turf({}).need == "a visit to a level" && st::nemesis({}).need == "10 minutes on a level" && st::signature_trick({}).need == "a landed trick line");
+        CHECK(st::home_turf({}).need == "your first session" && st::nemesis({}).need == "10 minutes on one level" && st::signature_trick({}).need == "your first trick line");
         // the mix: ground is the rest; the old visit is left out of the whole
         const st::StyleMix mix = st::style_mix({old, motion(2, 1, 0, 400000, 100000, 28000, 16000, 4000)});
         CHECK(mix.total == 400000 && mix.millis[static_cast<int>(st::Style::ground)] == 252000 && mix.permille(st::Style::air) == 250 &&
@@ -1456,9 +1456,9 @@ void test_stats(const fs::path& scratch) {
         CHECK(over.total == 1800 && over.millis[static_cast<int>(st::Style::ground)] == 0);
         // the archetype: under 5 minutes needs time; the typical mix (the person's file) is an All-Rounder; a clear lean names the style
         CHECK(!st::archetype(st::style_mix({motion(4, 1, 0, 299999, 200000, 0, 0, 0)})).known);
-        CHECK(st::archetype(mix).title == "All-Rounder" && st::archetype(mix).why.find("No style leads: 25 % air") == 0);
+        CHECK(st::archetype(mix).title == "All-Rounder" && st::archetype(mix).why.find("Balanced: 25 % air") == 0);
         const st::Archetype air = st::archetype(st::style_mix({motion(5, 1, 0, 600000, 240000, 42000, 24000, 6000)}));   // air 40 %: 1.6 x typical
-        CHECK(air.known && air.title == "Air Junkie" && air.why == "40 % of your time in the air (typical: 25 %)");
+        CHECK(air.known && air.title == "Air Junkie" && air.why == "40 % of your time in the air (average: 25 %)");
         CHECK(st::archetype(st::style_mix({motion(6, 1, 0, 600000, 150000, 66000, 24000, 6000)})).title == "Rail Rat");          // grind 11 %
         CHECK(st::archetype(st::style_mix({motion(7, 1, 0, 600000, 150000, 42000, 36000, 6000)})).title == "Manual Merchant");   // manual 6 %
         CHECK(st::archetype(st::style_mix({motion(8, 1, 0, 600000, 150000, 42000, 24000, 15000)})).title == "Wall Crawler");     // wall 2.5 %
@@ -1478,7 +1478,7 @@ void test_stats(const fs::path& scratch) {
                                                motion(22, 3, 0, 20 * 60000, 0, 0, 0, 0, 30)};   // 1.5 a minute
         CHECK(st::nemesis(levels).any && st::nemesis(levels).id == 3 && st::nemesis(levels).value == 30 && st::per_minute_text(30, 20 * 60000) == "1.5");
         CHECK(st::nemesis({levels[1], motion(23, 4, 0, 20 * 60000, 0, 0, 0, 0, 20)}).id == 2);   // 1 a minute both: the first
-        CHECK(!st::nemesis({levels[0]}).any && st::nemesis({levels[0]}).need == "10 minutes on a level");
+        CHECK(!st::nemesis({levels[0]}).any && st::nemesis({levels[0]}).need == "10 minutes on one level");
         CHECK(!st::nemesis({motion(24, 4, 0, 20 * 60000, 0, 0, 0, 0, 0)}).any && st::nemesis({motion(24, 4, 0, 20 * 60000, 0, 0, 0, 0, 0)}).need.find("a bail") == 0);
         CHECK(st::nemesis({motion(25, 6, 0, 6 * 60000, 0, 0, 0, 0, 1), motion(26, 6, 0, 4 * 60000, 0, 0, 0, 0, 1)}).id == 6);   // two visits make the 10 minutes
         // Signature Trick: most landed, merged without case, ties by name
@@ -1633,8 +1633,8 @@ void test_stats(const fs::path& scratch) {
         r4.cheat = true;
         const auto steps = st::record_timeline({r1, r2, r3, r4}, "top_speed");
         CHECK(steps.size() == 2 && steps[0].visit_id == 10 && steps[1].visit_id == 12 && steps[1].value == 2100 && st::record_timeline({r1}, "x").empty());
-        CHECK(st::standing_days("2026-11-09 10:00:00", st::days_from_civil(2026, 11, 21)) == 12 && st::standing_text(12) == "standing for 12 days" &&
-              st::standing_text(0) == "set today" && st::standing_text(1) == "standing for 1 day" && st::standing_days("bad", d) == 0);
+        CHECK(st::standing_days("2026-11-09 10:00:00", st::days_from_civil(2026, 11, 21)) == 12 && st::standing_text(12) == "held 12 days" &&
+              st::standing_text(0) == "set today" && st::standing_text(1) == "held 1 day" && st::standing_days("bad", d) == 0);
         // when you play: the start's hour and weekday; the titles
         const st::WhenProfile when = st::when_profile(run);
         CHECK(when.by_hour[0] == 60000 && when.by_hour[23] == 60000 && when.total == 360000 && when.by_weekday[st::weekday(jan3)] == 60000);
@@ -1650,10 +1650,10 @@ void test_stats(const fs::path& scratch) {
                                               at(4, "2026-11-22 23:00:00", 300000, 5)};   // a Sunday: the same week
         const auto rates = st::weekly_bails(weeks);
         CHECK(rates.size() == 3 && rates[2].bails == 10 && rates[2].millis == 600000 && rates[0].start == st::days_from_civil(2026, 11, 2) && st::weekday(rates[1].start) == 0);
-        CHECK(st::bail_trend(rates).known && st::bail_trend(rates).title == "Getting better" && st::bail_trend(rates).why == "from 3.0 to 1.0 bails a minute over 3 weeks");
+        CHECK(st::bail_trend(rates).known && st::bail_trend(rates).title == "Improving" && st::bail_trend(rates).why == "from 3.0 to 1.0 bails per minute over 3 weeks");
         CHECK(!st::bail_trend(st::weekly_bails({weeks[0], weeks[1]})).known && !st::bail_trend({}).known);
         const std::vector<st::Visit> worse = {at(1, "2026-11-02 10:00:00", 600000, 10), at(2, "2026-11-09 10:00:00", 600000, 10), at(3, "2026-11-16 10:00:00", 600000, 30)};
-        CHECK(st::bail_trend(st::weekly_bails(worse)).title == "More bails lately");
+        CHECK(st::bail_trend(st::weekly_bails(worse)).title == "Bailing more");
         // the sessions, newest first
         const auto rows = st::session_rows(run);
         CHECK(rows.size() == 5 && rows[0].key == 6 && rows[0].millis == 60000 && rows.back().key == 1 && st::session_rows({}).empty());
