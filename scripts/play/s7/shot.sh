@@ -12,6 +12,6 @@ cp build/hooks/kits64/THPSource2.exe $d/
 cp build/release/thpsource2-win64/Build/SDL3.dll $d/Build/
 rm -f $d/Saves/stats.tsv $d/shot.bmp
 [ "$1" != none ] && cp "$1" $d/Saves/stats.tsv
-WINEDEBUG=-all timeout 60 xvfb-run -a -s "-screen 0 1600x1200x24" wine $d/THPSource2.exe --size "${4:-1280,800}" --page "$2" \
+WINEDEBUG=-all timeout 60 xvfb-run -a -s "-screen 0 ${XVFB_SCREEN:-1600x1200x24}" wine $d/THPSource2.exe --size "${4:-1280,800}" --page "$2" \
     --screenshot "$(winepath -w $d/shot.bmp 2>/dev/null)" > build/s7/shot.log 2>&1 || true
 .tools/venv/bin/python "$here/bmp2png.py" $d/shot.bmp "$3" && echo "saved $3"

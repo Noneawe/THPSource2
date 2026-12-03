@@ -3356,6 +3356,43 @@ private:
         ImGui::Dummy(ImVec2(width, h));
     }
 
+    // A checklist as chips that wrap to `width`: a landed trick lit, the rest dim; the tip says how often
+    void stats_chips(const std::vector<opentony::stats::ChecklistTrick>& tricks, float width) {
+        namespace sc = opentony::scores;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float pad_x = px(7.0f), pad_y = px(2.0f), gap = px(4.0f);
+        const float h = ImGui::GetTextLineHeight() + pad_y * 2.0f;
+        float x = at.x, y = at.y;
+        const bool hover_window = ImGui::IsWindowHovered();
+        for (const opentony::stats::ChecklistTrick& t : tricks) {
+            const float w = ImGui::CalcTextSize(t.label.c_str()).x + pad_x * 2.0f;
+            if (x > at.x && x + w > at.x + width) {
+                x = at.x;
+                y += h + gap;
+            }
+            const ImVec2 lo(x, y), hi(x + w, y + h);
+            const bool lit = t.landed > 0;
+            if (lit) {
+                draw->AddRectFilled(lo, hi, ImGui::GetColorU32(ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.30f)), px(4.0f));
+                draw->AddRect(lo, hi, ImGui::GetColorU32(ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.75f)), px(4.0f));
+            } else {
+                const ImVec4 frame = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
+                draw->AddRectFilled(lo, hi, ImGui::GetColorU32(ImVec4(frame.x, frame.y, frame.z, frame.w * 0.6f)), px(4.0f));
+            }
+            draw->AddText(ImVec2(x + pad_x, y + pad_y), ImGui::GetColorU32(lit ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kDim), t.label.c_str());
+            if (hover_window && ImGui::IsMouseHoveringRect(lo, hi)) {
+                if (lit) {
+                    ImGui::SetTooltip("Landed %s %s", sc::thousands(t.landed).c_str(), t.landed == 1 ? "time" : "times");
+                } else {
+                    ImGui::SetTooltip("%s", "Not landed yet");
+                }
+            }
+            x += w + gap;
+        }
+        ImGui::Dummy(ImVec2(width, tricks.empty() ? 0.0f : y + h - at.y));
+    }
+
     // A row of small tiles inside a card, as wide as the card: each a dim label in capitals over its value in gold (a dash, dim, when there is none)
     void stats_mini_tiles(std::initializer_list<std::pair<const char*, std::string>> tiles) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -3384,7 +3421,7 @@ private:
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
     }
 
-    // A level card's top right: GAPS FOUND over "12/41" (the level's total in the game's checklist; just the count where the level has none) and a thin bar of the share.
+    // A level card's top right: GAPS FOUND over "12/41" (the level's total in the game's checklist) and a thin bar of the share. Only for a level with gaps.
     // Drawn over the card's corner, the cursor left where it was.
     void stats_gaps_badge(int found, int total) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -3443,7 +3480,7 @@ private:
                 ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
                 ImGui::TextUnformatted(p.name.c_str());
                 ImGui::PopFont();
-                if (levels) {
+                if (levels && st::level_gap_total(p.id) > 0) {   // Downhill Jam, the Skate Park, the Warehouse and a park have no gaps
                     stats_gaps_badge(gaps[static_cast<std::size_t>(p.id)], st::level_gap_total(p.id));
                 }
                 if (dim) {
@@ -3463,8 +3500,13 @@ private:
                     const std::vector<st::Visit> mine = st::skater_visits(visits, p.id);
                     const st::Pick trick = st::signature_trick(mine);
                     const st::Archetype type = st::archetype(st::style_mix(mine));
-                    ImGui::TextColored(kDim, "%s%s", p.has_dist ? (st::distance_text(p.dist, units) + ", ").c_str() : "",
-                                       type.known ? type.title.c_str() : "style: needs 5 min");
+                    std::string line = p.has_dist ? st::distance_text(p.dist, units) : std::string();
+                    if (type.known) {   // the style shows once it is earned
+                        line += (line.empty() ? "" : ", ") + type.title;
+                    }
+                    if (!line.empty()) {
+                        ImGui::TextColored(kDim, "%s", line.c_str());
+                    }
                     if (trick.any) {
                         ImGui::TextColored(kDim, "Signature: %s", trick.name.c_str());
                     }
@@ -3542,6 +3584,18 @@ private:
             cell("Distance", t.counters.count("dist") != 0 ? st::distance_text(t.counter("dist"), units) : std::string("-"));
             ImGui::EndTable();
         }
+        if (level) {   // the level's bests, as on its card
+            if (!board_loaded) {
+                load_scores();
+            }
+            const std::vector<sc::Record> score = sc::best(board.records, id, sc::Board::Scores, 1);
+            const std::vector<sc::Record> speed = sc::best(board.records, id, sc::Board::SpeedRuns, 1);
+            const std::int64_t combo = st::level_best_combo(all, id);
+            ImGui::Spacing();
+            stats_mini_tiles({{"TOP SCORE", score.empty() ? std::string("-") : sc::thousands(score.front().score)},
+                              {"TOP COMBO", combo < 0 ? std::string("-") : sc::thousands(combo)},
+                              {"SPEED RUN", speed.empty() ? std::string("-") : sc::run_time(speed.front().time_ms)}});
+        }
         ImGui::Spacing();
         const st::Archetype type = st::archetype(st::style_mix(mine));
         if (type.known) {
@@ -3595,16 +3649,16 @@ private:
                 }
             }
             ImGui::Spacing();
-            stats_heading(level ? "Skaters here" : "Levels skated");
+            stats_heading(level ? "Skaters" : "Levels skated");
             const std::vector<st::UseRow> rows = level ? st::skaters_used(mine) : st::levels_skated(mine);
             const std::int64_t most = rows.empty() ? 1 : std::max<std::int64_t>(rows.front().millis, 1);
             for (const st::UseRow& r : rows) {
                 share_bar(static_cast<float>(r.millis) / static_cast<float>(most), r.name + "  " + st::duration_text(r.millis), ImVec4(0.30f, 0.62f, 0.95f, 0.55f), bar_w);
             }
-            if (level) {
+            if (level && st::level_gap_total(id) > 0) {
                 const std::vector<st::GapFound> gaps = st::gaps_found(mine);
                 ImGui::Spacing();
-                stats_heading(("Gaps found here: " + std::to_string(gaps.size())).c_str());
+                stats_heading(("Gaps found: " + std::to_string(gaps.size()) + " / " + std::to_string(st::level_gap_total(id))).c_str());
                 if (gaps.empty()) {
                     ImGui::TextColored(kDim, "%s", "None yet.");
                 }
@@ -3648,85 +3702,46 @@ private:
                 ImGui::TextWrapped("%s: %s, %s", st::duration_text(longest.value).c_str(), date_short(v.date).c_str(),
                                    level ? v.skater_name.c_str() : v.level_name.c_str());
             }
-            if (level) {
-                const std::vector<st::GoalTime> goals = st::goal_times(mine);
-                if (!goals.empty()) {
-                    ImGui::Spacing();
-                    stats_heading("Career goals: your fastest");
-                    for (const st::GoalTime& g : goals) {
-                        if (g.best >= 0) {
-                            ImGui::BulletText("%s in %s", g.words.c_str(), st::moment_text(g.best).c_str());
-                            if (ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("%s, %s; got %lld %s", g.skater_name.c_str(), date_short(g.date).c_str(), static_cast<long long>(g.times),
-                                                  g.times == 1 ? "time" : "times");
-                            }
-                        } else {
-                            ImGui::BulletText("%s (with cheats)", g.words.c_str());
+            if (level && st::level_goals(id) != nullptr) {
+                const std::vector<st::GoalRow> goals = st::goal_checklist(mine, id);
+                const auto got = std::count_if(goals.begin(), goals.end(), [](const st::GoalRow& g) { return g.got; });
+                ImGui::Spacing();
+                stats_heading(("Career goals: " + std::to_string(got) + " / " + std::to_string(goals.size())).c_str());
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                const float box = ImGui::GetTextLineHeight();
+                for (const st::GoalRow& g : goals) {
+                    // a tick for a goal got, a dim ring for one not got yet
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    if (g.got) {
+                        const float t = std::max(px(1.6f), 1.0f);
+                        const ImVec2 a(at.x + box * 0.18f, at.y + box * 0.52f), b(at.x + box * 0.42f, at.y + box * 0.76f), c(at.x + box * 0.84f, at.y + box * 0.26f);
+                        draw->AddLine(a, b, ImGui::GetColorU32(kGood), t);
+                        draw->AddLine(b, c, ImGui::GetColorU32(kGood), t);
+                    } else {
+                        draw->AddCircle(ImVec2(at.x + box * 0.5f, at.y + box * 0.5f), box * 0.28f, ImGui::GetColorU32(kDim), 0, std::max(px(1.0f), 1.0f));
+                    }
+                    ImGui::Dummy(ImVec2(box, box));
+                    ImGui::SameLine(0.0f, px(6.0f));
+                    if (!g.got) {
+                        ImGui::TextColored(kDim, "%s", g.words.c_str());
+                        continue;
+                    }
+                    ImGui::TextUnformatted(g.words.c_str());
+                    ImGui::SameLine(0.0f, px(8.0f));
+                    if (g.time.best >= 0) {
+                        ImGui::TextColored(kDim, "fastest %s", st::moment_text(g.time.best).c_str());
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s, %s; got %lld %s", g.time.skater_name.c_str(), date_short(g.time.date).c_str(), static_cast<long long>(g.time.times),
+                                              g.time.times == 1 ? "time" : "times");
                         }
+                    } else {
+                        ImGui::TextColored(kDim, "%s", "with cheats");
                     }
                 }
+                dim_wrapped("Ticked when got with stats on. The game never gives a goal already on your career save again, so one got before stays unticked.");
             }
             ImGui::EndTable();
         }
-        if (level) {
-            ImGui::Spacing();
-            stats_heat(mine, units);
-        }
-    }
-
-    // A level's map of where you ride (the ride cells, brighter for more time) and bail (red dots), seen from above: x to the right, z up
-    void stats_heat(const std::vector<opentony::stats::Visit>& visits, opentony::stats::Units units) {
-        namespace st = opentony::stats;
-        const st::Heat heat = st::heat_map(visits);
-        stats_heading("Heat map");
-        if (!heat.any() || heat.cell_size <= 0) {
-            dim_wrapped("Skate this level to fill in the map.");
-            return;
-        }
-        const st::Hotspot hot = st::bail_hotspot(heat);
-        if (hot.any) {
-            ImGui::TextColored(kBad, "Bail hotspot");
-            ImGui::SameLine();
-            ImGui::Text("%s in the ringed area, mostly %s", count_text(hot.bails, "bail", "bails").c_str(), st::doing_text(hot.doing));
-        }
-        const int wide = heat.max_cx - heat.min_cx + 1, deep = heat.max_cz - heat.min_cz + 1;
-        const float avail = ImGui::GetContentRegionAvail().x;
-        const float cell = std::max(px(3.0f), std::min({px(14.0f), avail / static_cast<float>(wide), px(420.0f) / static_cast<float>(deep)}));
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const ImVec2 size(cell * static_cast<float>(wide), cell * static_cast<float>(deep));
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(ImGuiCol_FrameBg));
-        // a cell's top-left corner on screen: x grows to the right, z grows up
-        const auto corner = [&](std::int32_t cx, std::int32_t cz) {
-            return ImVec2(at.x + static_cast<float>(cx - heat.min_cx) * cell, at.y + static_cast<float>(heat.max_cz - cz) * cell);
-        };
-        const ImVec2 mouse = ImGui::GetMousePos();
-        std::int64_t hovered_ms = -1;
-        for (const auto& [key, ms] : heat.cells) {
-            const float shade = 0.12f + 0.88f * std::sqrt(static_cast<float>(ms) / static_cast<float>(std::max<std::int64_t>(heat.max_millis, 1)));
-            const ImVec2 a = corner(key.first, key.second);
-            const ImVec2 b(a.x + cell, a.y + cell);
-            draw->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4(0.30f + 0.65f * shade, 0.62f * shade + 0.1f, 0.95f - 0.6f * shade, 0.25f + 0.75f * shade)));
-            if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
-                hovered_ms = ms;
-            }
-        }
-        const float u = cell / static_cast<float>(heat.cell_size);   // screen pixels a game unit
-        for (const st::Spot& s : heat.bails) {
-            const ImVec2 p(at.x + (static_cast<float>(s.x) - static_cast<float>(heat.min_cx) * static_cast<float>(heat.cell_size)) * u,
-                           at.y + (static_cast<float>(heat.max_cz + 1) * static_cast<float>(heat.cell_size) - static_cast<float>(s.z)) * u);
-            draw->AddCircleFilled(p, std::max(px(2.5f), cell * 0.3f), ImGui::GetColorU32(ImVec4(kBad.x, kBad.y, kBad.z, 0.85f)));
-        }
-        if (hot.any) {
-            const ImVec2 a = corner(hot.cx - st::kHotspotReach, hot.cz + st::kHotspotReach);   // the patch's top-left cell (z grows up)
-            const float side = cell * static_cast<float>(2 * st::kHotspotReach + 1);
-            draw->AddRect(ImVec2(a.x - px(2.0f), a.y - px(2.0f)), ImVec2(a.x + side + px(2.0f), a.y + side + px(2.0f)), ImGui::GetColorU32(kNote), 0.0f, px(2.0f));
-        }
-        ImGui::Dummy(size);
-        if (ImGui::IsItemHovered() && hovered_ms >= 0) {
-            ImGui::SetTooltip("%s in this square (%s across)", st::moment_text(hovered_ms).c_str(), st::distance_text(heat.cell_size, units).c_str());
-        }
-        ImGui::TextColored(kDim, "Top-down view. Each square is %s across.", st::distance_text(heat.cell_size, units).c_str());
     }
 
     // The catalog of the game's tricks as the Stats rules take it (null when the game files are not unpacked)
@@ -3745,7 +3760,8 @@ private:
                 case thpsource2::TrickKind::Manual: kind = st::TrickKind::manual; break;
                 default: kind = st::TrickKind::air; break;
             }
-            out.push_back(st::CatalogTrick{t.name, t.label, kind, t.special});
+            static constexpr const char* kGroups[] = {"Flip", "Grab", "Lip", "Grind", "Manual"};   // thpsource2::TrickKind's order
+            out.push_back(st::CatalogTrick{t.name, t.label, kind, t.special, kGroups[static_cast<std::size_t>(t.kind)]});
         }
         return out;
     }
@@ -3868,44 +3884,64 @@ private:
                         gap_times == 1 ? "time" : "times");
             ImGui::TableNextColumn();
             const std::vector<st::CatalogTrick> catalog = stats_catalog();
-            stats_heading(("Vocabulary: " + sc::thousands(st::vocabulary(visits)) + " different tricks").c_str());
             if (catalog.empty()) {
+                stats_heading("Tricks");
                 ImGui::TextColored(kDim, "%s", "Launch the game once to load the trick list.");
             } else {
-                const auto [got, of] = st::catalog_reach(visits, catalog);
-                ImGui::Text("%lld of %lld flip, grab, lip and manual tricks", static_cast<long long>(got), static_cast<long long>(of));
-                const std::vector<std::size_t> never = st::never_landed(visits, catalog);
-                ImGui::Spacing();
-                stats_heading(("Never landed yet: " + std::to_string(never.size())).c_str());
-                dim_wrapped("Grinds are not tracked.");
-                std::string list;
-                for (std::size_t k = 0; k < never.size(); ++k) {
-                    list += (k == 0 ? "" : ", ") + st::trick_case(catalog[never[k]].label);
+                const float wide = ImGui::GetContentRegionAvail().x - px(8.0f);
+                // every ordinary trick of the game, by the menu's pages, lit when landed
+                const std::vector<st::ChecklistGroup> groups = st::trick_checklist(visits, catalog);
+                std::int64_t got = 0, of = 0;
+                for (const st::ChecklistGroup& g : groups) {
+                    got += g.got();
+                    of += static_cast<std::int64_t>(g.tricks.size());
                 }
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextUnformatted(list.empty() ? "Every one of them. Respect." : list.c_str());
-                ImGui::PopTextWrapPos();
-                // the specials (S12): landed ones and the ones never landed
-                const auto [sgot, sof] = st::catalog_reach(visits, catalog, true);
+                stats_heading(("Tricks: " + std::to_string(got) + " / " + std::to_string(of)).c_str());
+                share_bar(of > 0 ? static_cast<float>(got) / static_cast<float>(of) : 0.0f, st::percent_text(of > 0 ? (got * 1000 + of / 2) / of : 0),
+                          ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), wide);
+                for (const st::ChecklistGroup& g : groups) {
+                    ImGui::Spacing();
+                    ImGui::TextColored(kDim, "%s  %lld / %d", g.title.c_str(), static_cast<long long>(g.got()), static_cast<int>(g.tricks.size()));
+                    stats_chips(g.tricks, wide);
+                }
+                // the specials: all of them, then each skater played with their own
+                const std::vector<st::ChecklistTrick> specials = st::special_checklist(visits, catalog);
+                std::int64_t sgot = 0;
+                for (const st::ChecklistTrick& t : specials) {
+                    sgot += t.landed > 0 ? 1 : 0;
+                }
+                const std::int64_t sof = static_cast<std::int64_t>(specials.size());
                 ImGui::Spacing();
-                stats_heading(("Specials: " + std::to_string(sgot) + " of " + std::to_string(sof) + " landed").c_str());
+                ImGui::Spacing();
+                stats_heading(("Specials: " + std::to_string(sgot) + " / " + std::to_string(sof)).c_str());
+                share_bar(sof > 0 ? static_cast<float>(sgot) / static_cast<float>(sof) : 0.0f, st::percent_text(sof > 0 ? (sgot * 1000 + sof / 2) / sof : 0),
+                          ImVec4(kGold.x, kGold.y, kGold.z, 0.55f), wide);
                 const st::Totals life = st::lifetime(visits);
                 if (life.counters.count("special_ms") != 0) {
                     ImGui::TextColored(kDim, "Time with special: %s", st::duration_text(life.counter("special_ms")).c_str());
                 }
-                for (const st::TrickCount& s : st::specials_landed(visits)) {
-                    ImGui::BulletText("%s  %s", st::shown_name(s.name).c_str(), sc::thousands(s.landed).c_str());
-                }
-                const std::vector<std::size_t> snever = st::never_landed(visits, catalog, true);
-                if (!snever.empty() && ImGui::TreeNode("##snever", "Specials not yet landed: %d", static_cast<int>(snever.size()))) {
-                    std::string slist;
-                    for (std::size_t k = 0; k < snever.size(); ++k) {
-                        slist += (k == 0 ? "" : ", ") + st::trick_case(catalog[snever[k]].label);
+                ImGui::Spacing();
+                stats_chips(specials, wide);
+                const TrickCatalog* tc = tricks_catalog();
+                const std::vector<st::UseRow> crew = st::skaters_used(visits);
+                if (tc != nullptr && !crew.empty()) {
+                    ImGui::Spacing();
+                    ImGui::TextColored(kDim, "%s", "Each skater's own specials, landed as that skater");
+                    for (const st::UseRow& r : crew) {
+                        std::vector<std::string> own;
+                        for (const TrickSet::Special& sp : tc->skater_set(r.id).specials) {
+                            if (!sp.trick.empty()) {
+                                own.push_back(sp.trick);
+                            }
+                        }
+                        const std::vector<st::ChecklistTrick> mine = st::own_specials(visits, catalog, r.id, own);
+                        if (mine.empty()) {
+                            continue;
+                        }
+                        const auto landed = std::count_if(mine.begin(), mine.end(), [](const st::ChecklistTrick& t) { return t.landed > 0; });
+                        ImGui::Text("%s  %d / %d", r.name.c_str(), static_cast<int>(landed), static_cast<int>(mine.size()));
+                        stats_chips(mine, wide);
                     }
-                    ImGui::PushTextWrapPos(0.0f);
-                    ImGui::TextColored(kDim, "%s", slist.c_str());
-                    ImGui::PopTextWrapPos();
-                    ImGui::TreePop();
                 }
             }
             ImGui::EndTable();

@@ -746,7 +746,7 @@ inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
 
 // The gaps a level has: the retail gap checklist's (the table at 0x00541990, its entries in each level's id range, the level record's +0xb0..+0xb4), counted by name
 // as gaps_found counts them (Skatepark Heaven lists one name twice). Downhill Jam, the Skate Park and the Warehouse have no list of their own (their range is the Hangar's):
-// 0, no total. scripts/play/stats/gap_totals.py reads them out of a static image.
+// 0: no gaps, so the launcher shows none for them. scripts/play/stats/gap_totals.py reads them out of a static image.
 inline constexpr int kLevelGapTotals[13] = {21, 43, 33, 41, 41, 36, 41, 31, 9, 70, 0, 0, 0};
 inline int level_gap_total(int level) { return level >= 0 && level < 13 ? kLevelGapTotals[level] : 0; }
 
@@ -1684,6 +1684,7 @@ struct CatalogTrick {
     std::string label;    // as the launcher shows it
     TrickKind kind = TrickKind::air;
     bool special = false;
+    std::string group;    // the trick menu's page: "Flip", "Grab", "Lip", "Manual" (empty: by `kind`)
 };
 
 // A landed name is a catalog trick when their words agree, a catalog word that ends in a full stop being the start of the landed one ("impos." of "impossible"),
@@ -1776,6 +1777,103 @@ inline std::vector<TrickCount> specials_landed(const std::vector<Visit>& visits)
     for (const TrickCount& t : trick_counts(visits)) {
         if (is_special_name(t.name) && t.landed > 0) {
             out.push_back(t);
+        }
+    }
+    return out;
+}
+
+// ---- the trick checklist (Stats > Tricks) ----
+
+// The grinds: the game names a grind by stance and base, and TRICKS.BIN's grind table holds these 26 (13 bases, BS and FS; the trick list itself has only
+// bluntslide and nosebluntslide, without a stance, so its two are left out of the checklist for these). A landed grind is one of them by its name, case ignored.
+inline constexpr const char* kGrindNames[] = {"BS 50-50",      "FS 50-50",      "BS 5-0",        "FS 5-0",         "BS NoseGrind",      "FS NoseGrind",
+                                              "BS Boardslide", "FS Boardslide", "BS Lipslide",   "FS Lipslide",    "BS Noseslide",      "FS Noseslide",
+                                              "BS Tailslide",  "FS Tailslide",  "BS Crooked",    "FS Crooked",     "BS Overcrook",      "FS Overcrook",
+                                              "BS Smith",      "FS Smith",      "BS Feeble",     "FS Feeble",      "BS Bluntslide",     "FS Bluntslide",
+                                              "BS Nosebluntslide", "FS Nosebluntslide"};
+
+struct ChecklistTrick {
+    std::string label;
+    std::int64_t landed = 0;   // times
+};
+struct ChecklistGroup {
+    std::string title;   // "Flip", "Grab", "Lip", "Manual", "Grind" (or "Air" for a catalog without pages)
+    std::vector<ChecklistTrick> tricks;
+    std::int64_t got() const {
+        std::int64_t n = 0;
+        for (const ChecklistTrick& t : tricks) {
+            n += t.landed > 0 ? 1 : 0;
+        }
+        return n;
+    }
+};
+
+// Every ordinary trick of the game, by page, each with the times it was landed: the catalog's flip, grab, lip and manual tricks, then the 26 grinds.
+// Specials are special_checklist's.
+inline std::vector<ChecklistGroup> trick_checklist(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog) {
+    const std::vector<std::int64_t> landed = catalog_landed(visits, catalog);
+    std::vector<ChecklistGroup> out;
+    const auto group = [&out](const std::string& title) -> ChecklistGroup& {
+        for (ChecklistGroup& g : out) {
+            if (g.title == title) {
+                return g;
+            }
+        }
+        out.push_back(ChecklistGroup{title, {}});
+        return out.back();
+    };
+    for (const char* title : {"Flip", "Grab", "Lip", "Manual"}) {   // the menu's order, whatever order the list has
+        group(title);
+    }
+    for (std::size_t k = 0; k < catalog.size(); ++k) {
+        const CatalogTrick& c = catalog[k];
+        if (c.special || c.kind == TrickKind::grind) {
+            continue;
+        }
+        const std::string title = !c.group.empty() ? c.group : c.kind == TrickKind::lip ? "Lip" : c.kind == TrickKind::manual ? "Manual" : "Air";
+        group(title).tricks.push_back(ChecklistTrick{trick_case(c.label), landed[k]});
+    }
+    ChecklistGroup& grinds = group("Grind");
+    const std::vector<TrickCount> counts = trick_counts(visits);
+    for (const char* name : kGrindNames) {
+        ChecklistTrick t{name, 0};
+        const std::string want = detail::lower(name);
+        for (const TrickCount& c : counts) {
+            if (c.landed > 0 && detail::lower(shown_name(c.name)) == want) {
+                t.landed += c.landed;
+            }
+        }
+        grinds.tricks.push_back(std::move(t));
+    }
+    std::erase_if(out, [](const ChecklistGroup& g) { return g.tricks.empty(); });
+    return out;
+}
+
+// Every special of the game, in the list's order, each with the times it was landed
+inline std::vector<ChecklistTrick> special_checklist(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog) {
+    const std::vector<std::int64_t> landed = catalog_landed(visits, catalog);
+    std::vector<ChecklistTrick> out;
+    for (std::size_t k = 0; k < catalog.size(); ++k) {
+        if (catalog[k].special) {
+            out.push_back(ChecklistTrick{trick_case(catalog[k].label), landed[k]});
+        }
+    }
+    return out;
+}
+
+// A skater's own specials (the names of the set a new career gives them: TrickCatalog::skater_set), each with the times that skater landed it. Any skater can
+// be given any special, so this is only the skater's own few; a name the catalog does not hold is left out.
+inline std::vector<ChecklistTrick> own_specials(const std::vector<Visit>& visits, const std::vector<CatalogTrick>& catalog, int skater,
+                                                const std::vector<std::string>& own) {
+    const std::vector<Visit> mine = skater_visits(visits, skater);
+    const std::vector<std::int64_t> landed = catalog_landed(mine, catalog);
+    std::vector<ChecklistTrick> out;
+    for (const std::string& name : own) {
+        for (std::size_t k = 0; k < catalog.size(); ++k) {
+            if (catalog[k].special && detail::lower(catalog[k].name) == detail::lower(name)) {
+                out.push_back(ChecklistTrick{trick_case(catalog[k].label), landed[k]});
+                break;
+            }
         }
     }
     return out;
@@ -1893,6 +1991,63 @@ inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
     std::stable_sort(out.begin(), out.end(), [](const GoalTime& a, const GoalTime& b) {
         return a.level != b.level ? a.level < b.level : a.number != b.number ? a.number < b.number : a.words < b.words;
     });
+    return out;
+}
+
+// A level's career goals as the level table words them (0x0053c1f8 + level x 0x1ac + 0xb8 + goal x 0x18, +0x10; scripts/play/stats/goal_names.py reads them
+// out of a static image). Only the five goal levels: the contests (Marseille, Skate Street, the Bullring) give medals, Chopper Drop and Skatepark Heaven have no
+// rows, and Downhill Jam, the Skate Park and the Warehouse carry copies of the Hangar's that no career reaches.
+inline constexpr int kGoalsALevel = 10;
+inline const char* const* level_goals(int level) {
+    static constexpr const char* kHangar[kGoalsALevel] = {"High Score - 10,000", "Pro Score - 25,000", "SICK Score! - 75,000", "Collect S-K-A-T-E",
+                                                         "Barrel Hunt", "Collect 5 Pilot Wings", "Nosegrind Over The Pipe", "Hit 3 Hangtime Gaps",
+                                                         "Find The Secret Tape", "100% Goals and Cash"};
+    static constexpr const char* kSchool[kGoalsALevel] = {"High Score - 15,000", "Pro Score - 40,000", "SICK Score! - 100,000", "Collect S-K-A-T-E",
+                                                         "Wallride 5 Bells", "Collect 5 Hall Passes", "Kickflip TC's Roof Gap", "Grind 3 Roll Call Rails",
+                                                         "Find the Secret Tape", "100% Goals and Cash"};
+    static constexpr const char* kNewYork[kGoalsALevel] = {"High Score - 20,000", "Pro Score - 50,000", "SICK Score! - 150,000", "Collect S-K-A-T-E",
+                                                          "Ollie the Hydrants", "5 Subway Tokens", "50-50 Joey's Sculpture", "Grind the Subway Rails",
+                                                          "Find The Secret Tape", "100% Goals and Cash"};
+    static constexpr const char* kVenice[kGoalsALevel] = {"High Score - 40,000", "Pro Score - 100,000", "SICK Score! - 200,000", "Collect S-K-A-T-E",
+                                                         "Ollie the Magic Bum 5x", "Collect 5 Spray Cans", "Tailslide Venice Ledge", "Hit 4 VB Transfers",
+                                                         "Find the Secret Tape", "100% Goals and Cash"};
+    static constexpr const char* kPhilly[kGoalsALevel] = {"High Score - 50,000", "Pro Score - 125,000", "SICK Score! - 250,000", "Collect S-K-A-T-E",
+                                                         "Drain the Fountain", "Collect 5 Bells", "Bluntslide the Awning", "Liptrick 4 Skatepark Lips",
+                                                         "Find The Secret Tape", "100% Goals and Cash"};
+    switch (level) {
+        case 0: return kHangar;
+        case 1: return kSchool;
+        case 3: return kNewYork;
+        case 4: return kVenice;
+        case 6: return kPhilly;
+        default: return nullptr;
+    }
+}
+
+// A level's goals, each with goal_times' fastest when the stats saw it got (got = false: never seen got)
+struct GoalRow {
+    std::string words;
+    bool got = false;
+    GoalTime time;   // when got
+};
+inline std::vector<GoalRow> goal_checklist(const std::vector<Visit>& visits, int level) {
+    std::vector<GoalRow> out;
+    const char* const* goals = level_goals(level);
+    if (goals == nullptr) {
+        return out;
+    }
+    const std::vector<GoalTime> times = goal_times(visits);
+    for (int n = 0; n < kGoalsALevel; ++n) {
+        GoalRow row{goals[n], false, {}};
+        for (const GoalTime& g : times) {
+            if (g.level == level && (g.number == n || (g.number < 0 && detail::lower(g.words) == detail::lower(row.words)))) {
+                row.got = true;
+                row.time = g;
+                break;
+            }
+        }
+        out.push_back(std::move(row));
+    }
     return out;
 }
 

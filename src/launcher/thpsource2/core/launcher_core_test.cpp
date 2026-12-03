@@ -1583,9 +1583,11 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::catalog_matches("front foot impos.", "front foot impossible") && st::catalog_matches("kickflip", "KICKFLIP") && !st::catalog_matches("kickflip", "kickflip to indy") &&
               st::catalog_matches("fs shove it", "FS SHOVE IT") && st::catalog_matches("layback grind", "{layback grind}") && st::catalog_matches("bluntslide", "BS Bluntslide") &&
               !st::catalog_matches("impos.", "front foot impossible") && !st::catalog_matches("", "x"));
-        const std::vector<st::CatalogTrick> catalog = {{"kickflip", "Kickflip", st::TrickKind::air, false}, {"front foot impos.", "Front Foot Impos.", st::TrickKind::air, false},
-                                                       {"bluntslide", "Bluntslide", st::TrickKind::grind, false}, {"manual", "Manual", st::TrickKind::manual, false},
-                                                       {"layback grind", "Layback Grind", st::TrickKind::grind, true}, {"the 900", "The 900", st::TrickKind::air, true}};
+        // (the second trick has no page: its group comes from its kind)
+        const std::vector<st::CatalogTrick> catalog = {{"kickflip", "Kickflip", st::TrickKind::air, false, "Flip"},
+                                                       {"front foot impos.", "Front Foot Impos.", st::TrickKind::air, false, ""},
+                                                       {"bluntslide", "Bluntslide", st::TrickKind::grind, false, "Grind"}, {"manual", "Manual", st::TrickKind::manual, false, "Manual"},
+                                                       {"layback grind", "Layback Grind", st::TrickKind::grind, true, "Grind"}, {"the 900", "The 900", st::TrickKind::air, true, "Grab"}};
         st::Visit tv = make(40, "2026-12-01 10:00:00", "free", 0, 0, 60000);
         tv.tricks = {{"KICKFLIP", 7, 2}, {"front foot impossible", 1, 0}, {"Kickflip", 3, 0}, {"{layback grind}", 2, 0}, {"BIG DROP", 9, 0}, {"pop shove it", 1, 0},
                      {"[TABLE TRANSFER]", 4, 0}, {"Ollie", 0, 0, 3, 1}};
@@ -1594,6 +1596,18 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::never_landed({tv}, catalog, true) == std::vector<std::size_t>({5}) && (st::catalog_reach({tv}, catalog) == std::pair<std::int64_t, std::int64_t>(2, 3)) &&
               (st::catalog_reach({tv}, catalog, true) == std::pair<std::int64_t, std::int64_t>(1, 2)) && st::never_landed({}, catalog).size() == 3);
         CHECK(st::vocabulary({tv}) == 4 && st::specials_landed({tv}).size() == 1 && st::specials_landed({tv})[0].landed == 2);   // kickflip, ffi, layback, pop shove it
+        // the checklist: the catalog's tricks by page (the catalog's grinds left out for the 26 named by stance), the grinds by name, case ignored
+        st::Visit gv = tv;
+        gv.tricks.push_back({"bs noseGRIND", 2, 0});
+        gv.tricks.push_back({"BS Bluntslide", 1, 0});
+        const auto groups = st::trick_checklist({gv}, catalog);
+        CHECK(groups.size() == 4 && groups[0].title == "Flip" && groups[0].tricks.size() == 1 && groups[0].tricks[0].landed == 10 && groups[1].title == "Manual" &&
+              groups[2].title == "Air" && groups[2].tricks[0].label == "Front Foot Impos." && groups[2].got() == 1 && groups[3].title == "Grind" &&
+              groups[3].tricks.size() == std::size(st::kGrindNames) && groups[3].got() == 2 && groups[3].tricks[4].label == "BS NoseGrind" && groups[3].tricks[4].landed == 2);
+        const auto specials = st::special_checklist({gv}, catalog);
+        CHECK(specials.size() == 2 && specials[0].label == "Layback Grind" && specials[0].landed == 2 && specials[1].landed == 0);
+        const auto own = st::own_specials({gv}, catalog, 0, {"the 900", "LAYBACK GRIND", "no such special"});
+        CHECK(own.size() == 2 && own[0].label == "The 900" && own[0].landed == 0 && own[1].landed == 2 && st::own_specials({gv}, catalog, 1, {"layback grind"})[0].landed == 0);
         const st::TrickSplit split = st::trick_split({tv});
         CHECK(split.landed[static_cast<int>(st::TrickKind::air)] == 12 && split.landed[static_cast<int>(st::TrickKind::grind)] == 2 &&
               split.landed[static_cast<int>(st::TrickKind::bonus)] == 9 && split.landed[static_cast<int>(st::TrickKind::gap)] == 4 && split.specials == 2 && split.total() == 27);
@@ -1698,6 +1712,14 @@ void test_stats(const fs::path& scratch) {
         CHECK(goals.size() == 4 && goals[0].number == 0 && goals[0].words == "High Score - 10,000" && goals[1].number == 3 && goals[1].best == 35500 && goals[1].times == 3 &&
               goals[1].skater_name == "Bob Burnquist" && goals[2].number == 5 && goals[2].best == -1 && goals[3].level == 1 && goals[3].number == -1);
         CHECK(st::best_records({g1}).empty() && st::goal_times({}).empty());   // goals are not records
+        // the level's whole list: ten rows, got by number (or by words when the record has none), the rest not got; a level with no goals has no list
+        const auto hangar = st::goal_checklist({g1, g2, g3, g4}, 0);
+        CHECK(hangar.size() == 10 && hangar[0].got && hangar[0].time.best == 90000 && hangar[3].got && hangar[3].time.best == 35500 && !hangar[4].got &&
+              hangar[5].got && hangar[5].time.best == -1 && !hangar[9].got && hangar[9].words == "100% Goals and Cash");
+        const auto school = st::goal_checklist({g4}, 1);
+        CHECK(school.size() == 10 && std::none_of(school.begin(), school.end(), [](const st::GoalRow& r) { return r.got; }));   // "Barrel Hunt" is the Hangar's
+        g4.records = {{"goal", 60000, "wallride 5 bells"}};
+        CHECK(st::goal_checklist({g4}, 1)[4].got && st::goal_checklist({g1}, 2).empty() && st::goal_checklist({g1}, 10).empty() && st::level_goals(6) != nullptr);
     }
     // where you skate and bail (S13): the lines, checkpoints, the heat map and the hotspot
     {

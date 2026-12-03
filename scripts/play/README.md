@@ -39,6 +39,7 @@ they are tracked now.
 | `fr/sweep.py`, `fr/trick.py`, `fr/trf.py` | frame-rate checks: parallel sweeps (4 workers, staggered), tricks at 30/60, traffic and platforms per delivery |
 | `g4/census.py`, `sweep.py`, `table.py`; `t1/census.py` | level-of-detail census over levels and its table; texture census (texture dump on) |
 | `stats/gap_totals.py [IMAGE]` | each level's gap count from the retail gap checklist in a static image (the launcher's `kLevelGapTotals`, Stats > Levels) |
+| `stats/goal_names.py [IMAGE]` | each level's ten career goals as the level table words them, from a static image (the launcher's `level_goals`, a level's page in Stats) |
 | `nb/umedia.py`, `nb/badmusic.sh` | a non-ASCII media folder; unplayable songs in the custom soundtrack |
 
 ## Performance (the FPS log's `video: frame split` and `video: atmosphere per frame` lines: `docs/LAUNCHER.md`, OT_FPS)
@@ -138,7 +139,7 @@ they are tracked now.
 
 | Script | Does |
 |---|---|
-| `s7/shot.sh TSV\|none PAGE OUT.png [W,H]` | the 64-bit launcher (`build/hooks/kits64/THPSource2.exe`: `cmake --build build/hooks/kits64 --target THPSource2`) draws `--page PAGE` (`stats`, `stats-levels`, ...) against that stats file under Wine and Xvfb, in a scratch install `build/s7/inst` whose `Data/Game` and `Data/Unpacked` (the trick list) link to the test install's; a level's or a skater's page is `stats-level-N`, `stats-skater-N` |
+| `s7/shot.sh TSV\|none PAGE OUT.png [W,H]` | the 64-bit launcher (`build/hooks/kits64/THPSource2.exe`: `cmake --build build/hooks/kits64 --target THPSource2`) draws `--page PAGE` (`stats`, `stats-levels`, ...) against that stats file under Wine and Xvfb, in a scratch install `build/s7/inst` whose `Data/Game` and `Data/Unpacked` (the trick list) link to the test install's; a level's or a skater's page is `stats-level-N`, `stats-skater-N`; `XVFB_SCREEN=1600x2400x24` for a size taller than 1200 |
 | `s12/goal.py FIRST_SEED COUNT` | the Hangar's career through the real menus with trick-heavy random keys and the stats collector on (`build/s12/sSEED/stats.tsv`), a line per seed with its visit's goals: an attempt at the High Score goal headless (none of seeds 1 to 3 reached it) |
 | `s7/makeup.py OUT one\|many` | a made-up `stats.tsv`: one visit, or 60 visits over six levels and four skaters (an Air Junkie, a Nemesis on Marseille) |
 | `s7/bmp2png.py IN.bmp OUT.png` | a `--screenshot` BMP as a PNG (no PIL in the venv) |
