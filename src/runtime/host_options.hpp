@@ -16,6 +16,9 @@ struct HostOptions {
     bool retail_fixes = false;
     bool unlock_movies = false;   // the movie list (OptionsScreen::movie_unlocked) offers every movie that exists, not only those the career has earned
     bool disable_controls = false;   // Options > Player and Display controls (the pad and key mapping screens) are greyed and answer with the error sound: the player's launcher has its own
+    // The main menu wheel's Multiplayer entry (row 0, answer 0x27, the network lobby) is dimmed and answers with the error sound: retail's own state for it with no second
+    // pad (MainMenu::poll_to, wheel_update). The network game does not work; the launcher has the Split Screen.
+    bool disable_multiplayer = false;
     int default_camera = 0;       // the in-level camera the game starts each level on: 0 its first position, 1 the second (the one the pad's view toggle switches to)
     // What the host asks of the level in play, answered by the front end's update (FrontScreens::update) at its next frame; the game's own behaviour with none:
     //   1 pause: puts up the pause menu as the Start button does (the window lost its focus)

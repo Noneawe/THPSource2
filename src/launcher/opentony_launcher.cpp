@@ -499,6 +499,7 @@ int main(int argc, char** argv) {
         set_default("OPENTONY_SESSION_SKIP_MOVIES", "1");   // the startup movies return at once until the first level frame
     }
     set_default("OT_DISABLE_CONTROLS_MENU", "1");   // the launcher has the controls; the game's Player and Display controls screens are greyed
+    set_default("OT_DISABLE_MULTIPLAYER_MENU", "1");   // the network game does not work; the main menu's Multiplayer is dimmed and refuses
     bind_pad_pause(where.ini());
 
     std::string command = "\"" + spike.string() + "\" \"" + image.string() + "\" \"" + standalone.string() + "\" - \"" + (state / "empty.tsv").string() + "\"";

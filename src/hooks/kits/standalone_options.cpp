@@ -266,6 +266,7 @@ void read_options() {
     o.sfx_level = level("OT_SFX_LEVEL");
     runtime::host_options().unlock_movies = o.unlock_movies;
     runtime::host_options().disable_controls = flag("OT_DISABLE_CONTROLS_MENU");
+    runtime::host_options().disable_multiplayer = flag("OT_DISABLE_MULTIPLAYER_MENU");
     runtime::host_options().default_camera = o.camera == 2 ? 1 : 0;
     runtime::host_options().hide_hud = flag("OT_HIDE_HUD");
     runtime::host_options().grind_meter = flag("OT_GRIND_METER");
