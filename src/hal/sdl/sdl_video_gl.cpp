@@ -729,6 +729,24 @@ GLint g_atmo_sky_on = -1, g_atmo_sky_h = -1, g_atmo_sky_z = -1, g_atmo_sky_band 
 // W6: the level's cover map (ot_hal_sdl_video_gl_cover) as a float texture on unit 2, which nothing else binds; the surface uniforms are sent once a look
 GLint g_atmo_surf = -1, g_atmo_surface = -1, g_atmo_reflect = -1, g_atmo_cover_at = -1;
 GLuint g_cover_texture = 0;
+// 1 x 1 white, bound where a program declares a sampler that has nothing to read: unit 0 under an untextured run when what is bound there is not known (a deleted texture
+// leaves 0), unit 2 (u_cover) before a level's cover map is made. A draw never reads it (u_mode 0, u_surf 0), but the driver reports "texture object (0) bound to texture image
+// unit N does not have a defined base level" for a sampler with no texture behind it
+GLuint g_blank_texture = 0;
+
+// The placeholder, made the first time it is asked for (on the active unit, which the caller binds it to)
+GLuint blank_texture() {
+    if (g_blank_texture == 0) {
+        const uint32_t white = 0xffffffffu;
+        gl.glGenTextures(1, &g_blank_texture);
+        gl.glBindTexture(GL_TEXTURE_2D, g_blank_texture);
+        gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_BGRA, GL_UNSIGNED_BYTE, &white);
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    }
+    return g_blank_texture;
+}
 int32_t g_cover_level = -1;
 float g_cover_at[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 uint32_t g_atmo_surface_sent = ~0u;   // the look whose surface uniforms the program has
@@ -2292,6 +2310,10 @@ void OT_HAL_CALL video_shutdown(void) {
         g_cover_texture = 0;
         g_cover_level = -1;
     }
+    if (g_blank_texture != 0) {
+        gl.glDeleteTextures(1, &g_blank_texture);
+        g_blank_texture = 0;
+    }
     if (g_atmo_program != 0) {
         gl.glDeleteProgram(g_atmo_program);
         g_atmo_program = 0;
@@ -2730,7 +2752,9 @@ void pack_take() {
         any = true;
         Texture &texture = g_textures[job.handle];
         if (texture.name != 0 && texture.serial == job.serial) {
-            pack_apply(texture, job.picture, job.cutout);
+            if (pack_apply(texture, job.picture, job.cutout)) {
+                texture.logged = 0;   // texture_pack_log: its draws so far were logged "missed" (the game's texels until now); the next one is logged "replaced"
+            }
         } else {
             OT_SDL(SDL_DestroySurface)(job.picture);
         }
@@ -3218,6 +3242,11 @@ bool build_atmosphere_program() {
     g_atmo_cover_at = gl.glGetUniformLocation(g_atmo_program, "u_cover_at");
     gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_texture"), 0);
     gl.glUniform1i(gl.glGetUniformLocation(g_atmo_program, "u_cover"), 2);
+    if (g_cover_texture == 0) {   // until the level's cover map is made (cover_upload binds it to unit 2)
+        gl.glActiveTexture(GL_TEXTURE2);
+        gl.glBindTexture(GL_TEXTURE_2D, blank_texture());
+        gl.glActiveTexture(GL_TEXTURE0);
+    }
     gl.glUniform1i(g_atmo_surf, 0);
     gl.glUseProgram(g_program);
     g_atmo_current = false;
@@ -3586,6 +3615,11 @@ void apply_run(const DrawRun &run, ReplayState &c) {
                 gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, run.wrap);
             }
         }
+    } else if (!c.texture_known) {
+        // an untextured run first in the replay: what unit 0 holds may be a texture deleted since (then 0); the placeholder keeps the declared sampler valid
+        c.texture_known = true;
+        c.texture = blank_texture();
+        gl.glBindTexture(GL_TEXTURE_2D, c.texture);
     }
     // a run of the atmosphere (a level's world, graded per pixel) is drawn with its own program, which stays current over the runs of such draws; a plain run makes the
     // plain one current again and sets the plain one's uniforms (each program keeps its own)

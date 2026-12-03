@@ -3,7 +3,7 @@ r"""One summary of a played run's diagnostics (OT_DIAG, the launcher's Debug mod
 python scripts/play/perf/session_report.py RUN [RUN ...] [--slowest 8] [--scene TEXT]
   RUN: a run's folder (Logs\runs\<date_time>_...), its run.txt, or a Logs (or Logs\runs) folder for the newest run in it.
 Prints the build (build.txt), each scene's summary lines, the slowest frames with where their time went, the driver's messages and the light profile's shares
-by module. For the functions, name the profile with scripts/play/perf/profile.py RUN\profile.txt --dir <that build's Build folder> --scene TEXT.
+by module, and the game's own assertions by message (the ones the original prints on every run marked). For the functions, name the profile with scripts/play/perf/profile.py RUN\profile.txt --dir <that build's Build folder> --scene TEXT.
 """
 import argparse
 import re
@@ -32,6 +32,8 @@ def run_folder(given: str) -> Path:
 SLOW = re.compile(r"diag: slow frame (\d+) \(([\d.]+) s into scene (\d+), (.*?)\)( \(the scene's first\))?: ([\d.]+) ms \(median ([\d.]+)\) \| (.*)")
 SCENE_END = re.compile(r"diag: scene (\d+) end: (.*?) \| (.*)")
 SCENE = re.compile(r"diag: scene (\d+): (.*?) \| (.*)")
+# the game's assertions the original prints too (docs/working/FEATURES.md, Traps): not a lead
+ORIGINAL_ASSERTS = ("Failed to turn reverb on", "not four bits!")
 
 for given in args.runs:
     folder = run_folder(given)
@@ -81,6 +83,14 @@ for given in args.runs:
         print("\n   the scenes' first frames (a load ends in it):")
         for ms, _, frame, label, *_ in sorted(firsts, key=lambda s: int(s[2])):
             print(f"     {ms:7.2f} ms  frame {frame} ({label})")
+    asserts = {}
+    for line in text:
+        if line.startswith("game: ASSERT"):
+            asserts[line[len("game: "):]] = asserts.get(line[len("game: "):], 0) + 1
+    if asserts:
+        print("\n   the game's assertions (count, message; * the original prints it too):")
+        for message, count in sorted(asserts.items(), key=lambda kv: -kv[1]):
+            print(f"     {count:6d} {'*' if any(known in message for known in ORIGINAL_ASSERTS) else ' '} {message[:200]}")
     messages = [line for line in text if line.startswith("diag: driver message")]
     if messages:
         print(f"\n   driver messages ({len(messages)} kinds shown):")
