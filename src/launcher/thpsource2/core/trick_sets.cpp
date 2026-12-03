@@ -6,6 +6,7 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <random>
 
 namespace thpsource2 {
 
@@ -255,6 +256,60 @@ bool TrickCatalog::fits_special(int special_combo, int trick) const {
     const std::uint16_t flags = tricks_[static_cast<std::size_t>(trick)].flags;
     const bool grind_button = special_trick_combos()[static_cast<std::size_t>(special_combo)].button == kGrindButton;
     return (flags & kFlagSpecial) != 0 && ((flags & (kFlagGrind | kFlagLip)) != 0) == grind_button;
+}
+
+void TrickCatalog::shuffle(TrickSet& set, TrickPage page, std::uint32_t seed) const {
+    std::mt19937 random(seed);
+    std::vector<int> pool(tricks_.size());
+    for (std::size_t t = 0; t < pool.size(); ++t) {
+        pool[t] = static_cast<int>(t);
+    }
+    std::shuffle(pool.begin(), pool.end(), random);
+    std::vector<bool> used(tricks_.size(), false);
+    // the first unused trick of the shuffled list that `fits` and is not `current`; failing that, `current` itself when it fits; -1 for none
+    const auto pick = [&](const auto& fits, int current) {
+        for (const int t : pool) {
+            if (!used[static_cast<std::size_t>(t)] && t != current && fits(t)) {
+                return t;
+            }
+        }
+        return current >= 0 && !used[static_cast<std::size_t>(current)] && fits(current) ? current : -1;
+    };
+    if (page != TrickPage::Special) {
+        const TrickKind kind = page == TrickPage::Flip ? TrickKind::Flip : page == TrickPage::Grab ? TrickKind::Grab : page == TrickPage::Lip ? TrickKind::Lip : TrickKind::Grind;
+        for (std::size_t k = 0; k < kTrickCombos; ++k) {
+            if (trick_combos()[k].page != page || set.combos[k].empty()) {
+                continue;
+            }
+            const int current = find_trick(set.combos[k]);
+            const int chosen = pick([&](int t) { return tricks_[static_cast<std::size_t>(t)].kind == kind && fits(static_cast<int>(k), t); }, current);
+            if (chosen >= 0) {
+                used[static_cast<std::size_t>(chosen)] = true;
+                set.combos[k] = tricks_[static_cast<std::size_t>(chosen)].name;
+            }
+        }
+        return;
+    }
+    const auto group = [](TrickKind kind) { return kind == TrickKind::Flip || kind == TrickKind::Grab ? TrickKind::Flip : kind; };   // the air is one kind
+    // a slot left as it is (no buttons, or no trick to replace) keeps its special out of the others' choice
+    for (const TrickSet::Special& special : set.specials) {
+        if ((special.combo.empty() || find_special_combo(special.combo) < 0) && !special.trick.empty() && find_trick(special.trick) >= 0) {
+            used[static_cast<std::size_t>(find_trick(special.trick))] = true;
+        }
+    }
+    for (TrickSet::Special& special : set.specials) {
+        const int combo = find_special_combo(special.combo);
+        const int current = special.trick.empty() ? -1 : find_trick(special.trick);
+        if (combo < 0 || current < 0) {
+            continue;
+        }
+        const TrickKind kind = group(tricks_[static_cast<std::size_t>(current)].kind);
+        const int chosen = pick([&](int t) { return group(tricks_[static_cast<std::size_t>(t)].kind) == kind && fits_special(combo, t); }, current);
+        if (chosen >= 0) {
+            used[static_cast<std::size_t>(chosen)] = true;
+            special.trick = tricks_[static_cast<std::size_t>(chosen)].name;
+        }
+    }
 }
 
 TrickSet TrickCatalog::skater_set(int skater) const {

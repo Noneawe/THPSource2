@@ -701,7 +701,7 @@ private:
     // the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv as last read (when the page opens and when the game returns)
     opentony::stats::File stat_file;
     bool stat_loaded = false;
-    int stats_sub = 0;              // its sub-page (kStatsPages, the Levels first): remembered while the launcher runs
+    int stats_sub = 0;              // its sub-page (kStatsPages, the Levels first): back to the Levels grid each time the page is opened (open_stats)
     int stats_level = -1;           // the Levels sub-page's open level (-1 the grid of every level), the Skaters' open skater
     int stats_skater = -1;
     bool board_loaded = false;
@@ -2051,7 +2051,7 @@ private:
                 }
             }
             page.clear();
-            open_stats();
+            open_stats(true);
         } else if (page == "quickstart" || page == "home") {   // --page quickstart: the home page (the launcher opens on it anyway)
             page.clear();
             go_home();
@@ -3056,8 +3056,14 @@ private:
         stat_loaded = true;
     }
 
-    void open_stats() {
+    // `keep`: a --page deep link has chosen the sub-page and the open level or skater; otherwise the page opens on the Levels grid, wherever it was left
+    void open_stats(bool keep = false) {
         load_stats();   // read each time the page opens, and when the game returns
+        if (!keep) {
+            stats_sub = 0;
+            stats_level = -1;
+            stats_skater = -1;
+        }
         view = View::Stats;
     }
 
@@ -3594,8 +3600,6 @@ private:
     void stats_skaters(opentony::stats::Units units) {
         namespace st = opentony::stats;
         const std::vector<st::Place> places = st::skater_places(stat_file.visits);
-        const auto [played, of] = st::visited_count(places, false);
-        stats_heading(("Crew: " + std::to_string(played) + " of " + std::to_string(of) + " skaters played").c_str());
         dim_wrapped("Select a skater for details.");
         ImGui::Spacing();
         stats_place_cards(places, false, units);
@@ -3789,7 +3793,10 @@ private:
                     }
                 }
             }
-            if (!level || st::level_goals(id) != nullptr) {   // under the goals or the career
+            if (level && st::is_contest_level(id)) {
+                stats_golds(id);
+            }
+            if (!level || st::level_goals(id) != nullptr || st::is_contest_level(id)) {   // under the goals, the career or the golds
                 ImGui::Spacing();
                 ImGui::Spacing();
             }
@@ -3815,6 +3822,82 @@ private:
                 ImGui::EndTable();
             }
             ImGui::EndTable();
+        }
+    }
+
+    // A gold medal drawn at `at`, `size` across (the disc) with its ribbon above it: two crossed bands, a rim, a ring and a star. `lit` false: a dim grey one,
+    // the medal still to win.
+    void gold_medal(ImVec2 at, float size, bool lit) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const auto col = [lit](ImVec4 c) {
+            if (!lit) {
+                const float grey = (c.x + c.y + c.z) / 3.0f;
+                c = ImVec4(grey, grey, grey, c.w * 0.45f);
+            }
+            return ImGui::GetColorU32(c);
+        };
+        const float r = size * 0.5f;
+        const float ribbon_h = size * 0.62f, band = size * 0.30f;
+        const ImVec2 c(at.x + r, at.y + ribbon_h + r * 0.78f);
+        // the ribbon: a red band from the top left to the disc and a blue one from the top right, the red over it
+        const ImVec2 tl(at.x + size * 0.06f, at.y), tr(at.x + size * 0.94f, at.y);
+        const ImVec2 bottom_l(c.x - band * 0.62f, c.y - r * 0.55f), bottom_r(c.x + band * 0.62f, c.y - r * 0.55f);
+        draw->AddQuadFilled(ImVec2(tr.x - band, tr.y), tr, ImVec2(bottom_l.x + band, bottom_l.y), bottom_l, col(ImVec4(0.20f, 0.42f, 0.78f, 1.0f)));
+        draw->AddQuadFilled(tl, ImVec2(tl.x + band, tl.y), bottom_r, ImVec2(bottom_r.x - band, bottom_r.y), col(ImVec4(0.82f, 0.20f, 0.22f, 1.0f)));
+        draw->AddLine(ImVec2(tl.x + band * 0.5f, tl.y), ImVec2(bottom_r.x - band * 0.5f, bottom_r.y), col(ImVec4(1.0f, 1.0f, 1.0f, 0.35f)), std::max(px(1.2f), 1.0f));
+        // the disc: a darker rim, the gold face, a fine ring, a highlight and a five-pointed star
+        draw->AddCircleFilled(c, r, col(ImVec4(0.72f, 0.50f, 0.06f, 1.0f)), 48);
+        draw->AddCircleFilled(c, r * 0.86f, col(ImVec4(0.96f, 0.76f, 0.20f, 1.0f)), 48);
+        draw->AddCircle(c, r * 0.72f, col(ImVec4(0.78f, 0.56f, 0.08f, 1.0f)), 48, std::max(px(1.2f), 1.0f));
+        draw->PathArcTo(c, r * 0.78f, 3.45f, 4.55f, 16);
+        draw->PathStroke(col(ImVec4(1.0f, 0.95f, 0.70f, 0.75f)), std::max(px(1.6f), 1.0f));
+        ImVec2 star[10];
+        for (int k = 0; k < 10; ++k) {
+            const float a = -1.5707963f + static_cast<float>(k) * 0.6283185f;
+            const float rr = (k % 2 == 0 ? 0.46f : 0.19f) * r;
+            star[k] = ImVec2(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr);
+        }
+        for (int k = 0; k < 10; k += 2) {   // five triangles from the centre (a concave polygon fills wrongly in one call)
+            draw->AddTriangleFilled(c, star[(k + 9) % 10], star[k], col(ImVec4(0.80f, 0.58f, 0.08f, 1.0f)));
+            draw->AddTriangleFilled(c, star[k], star[k + 1], col(ImVec4(0.80f, 0.58f, 0.08f, 1.0f)));
+        }
+    }
+
+    // A contest level's page: the golds won there and with how many of the roster's skaters (named in the tooltip), beside a medal
+    void stats_golds(int level) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        if (!board_loaded) {
+            load_scores();
+        }
+        const st::ContestGolds g = st::contest_golds(board.records, level);
+        const float size = ImGui::GetTextLineHeight() * 3.4f;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float height = size * 0.62f + size * 0.5f * 1.78f;
+        ImGui::BeginGroup();
+        gold_medal(at, size, g.golds > 0);
+        ImGui::Dummy(ImVec2(size, height));
+        ImGui::SameLine(0.0f, px(14.0f));
+        ImGui::BeginGroup();
+        const float text_h = ImGui::GetTextLineHeight() * 2.0f + ImGui::GetTextLineHeightWithSpacing();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max((height - text_h) * 0.5f, 0.0f));
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 2.0f);
+        if (g.golds > 0) {
+            ImGui::TextColored(gold, "%s %s", sc::thousands(g.golds).c_str(), g.golds == 1 ? "gold" : "golds");
+        } else {
+            ImGui::TextColored(kDim, "%s", "No gold yet");
+        }
+        ImGui::PopFont();
+        ImGui::TextColored(kDim, "%s", (std::to_string(g.skaters.size()) + " / " + std::to_string(sc::kSkaterNames.size()) + " skaters").c_str());
+        ImGui::EndGroup();
+        ImGui::EndGroup();
+        if (ImGui::IsItemHovered()) {
+            std::string names;
+            for (const int s : g.skaters) {
+                names += (names.empty() ? "" : ", ") + std::string(sc::skater_name(s));
+            }
+            ImGui::SetTooltip("%s", g.skaters.empty() ? "Win the competition here to earn a gold." : ("Gold with " + names).c_str());
         }
     }
 
@@ -4634,8 +4717,7 @@ private:
         slider_row("Snow cover", "Snow that builds up on the ground. 0 is off.", settings.snow_cover, 0, 10);
         // W7: the weather's sound (rain, wind, crickets), made by the program
         section("Sound");
-        slider_row("Weather sound", "Rain and wind ambience. 0 is off.", settings.weather_sound, 0, 10);
-        check_row("Crickets at night", "Crickets on clear nights outdoors.", settings.crickets);
+        slider_row("Weather sound", "Rain, wind and, on a clear night outdoors, crickets. 0 is off.", settings.weather_sound, 0, 10);
         ImGui::Spacing();
         dim_wrapped("Applies to Quick Start and Split Screen with a time of day or weather set. Not used in Career.");
     }
@@ -5477,11 +5559,25 @@ private:
         });
     }
 
+    // A page's Shuffle (TrickCatalog::shuffle): its tricks swapped for random ones of the same kind, at once (like every change, kept)
+    void shuffle_page_button(const TrickCatalog& catalog, TrickSet& set, TrickPage page) {
+        static constexpr const char* kTips[kTrickPageCount] = {
+            "Swap each trick on this page for a random flip trick.", "Swap each trick on this page for a random grab trick.",
+            "Swap each lip trick for a random one.", "Swap each grind for a random one.",
+            "Swap each special for a random one of the same kind: air stays air, grind stays grind, manual stays manual. The buttons stay."};
+        ImGui::AlignTextToFramePadding();
+        if (button("Shuffle", kTips[static_cast<std::size_t>(page)])) {
+            catalog.shuffle(set, page, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS()));
+        }
+    }
+
     void combos_tab(const TrickCatalog& catalog, TrickSet& set, TrickPage page) {
         const char* note = page == TrickPage::Flip   ? "Direction + Flip. Grab tricks can go here too."
                            : page == TrickPage::Grab ? "Direction + Grab. Flip tricks can go here too."
                            : page == TrickPage::Lip  ? "Direction + Grind on a ramp's lip."
                                                      : "Double-tap + Grind on a rail or ledge.";
+        shuffle_page_button(catalog, set, page);
+        ImGui::SameLine(0.0f, px(12.0f));
         ImGui::TextColored(kDim, "%s", note);
         ImGui::Spacing();
         const std::vector<TrickKind> kinds = page == TrickPage::Flip   ? std::vector<TrickKind>{TrickKind::Flip, TrickKind::Grab}
@@ -5515,6 +5611,8 @@ private:
         for (const TrickSet::Special& special : set.specials) {
             used += !special.combo.empty() && !special.trick.empty() ? 1 : 0;
         }
+        shuffle_page_button(catalog, set, TrickPage::Special);
+        ImGui::SameLine(0.0f, px(12.0f));
         ImGui::TextColored(kDim, "%d of %d specials. Specials require a full special meter.", used, static_cast<int>(kSpecialSlots));
         ImGui::Spacing();
         const float combo_width = px(240.0f);
@@ -5655,7 +5753,6 @@ private:
         fresh.wet_ground = settings.wet_ground;
         fresh.snow_cover = settings.snow_cover;
         fresh.weather_sound = settings.weather_sound;
-        fresh.crickets = settings.crickets;
         fresh.day_length = settings.day_length;
         fresh.quick_trick_set = settings.quick_trick_set;
         fresh.speed_run_cash = settings.speed_run_cash;

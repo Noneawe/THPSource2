@@ -598,7 +598,6 @@ Settings read_settings(const IniFile& ini) {
     s.wet_ground = std::clamp(ini.get_int(kAtmosphere, "WetGround", d.wet_ground), 0, 10);
     s.snow_cover = std::clamp(ini.get_int(kAtmosphere, "SnowCover", d.snow_cover), 0, 10);
     s.weather_sound = std::clamp(ini.get_int(kAtmosphere, "WeatherSound", d.weather_sound), 0, 10);
-    s.crickets = ini.get_bool(kAtmosphere, "Crickets", d.crickets);
     s.day_length = std::clamp(ini.get_int(kAtmosphere, "DayLength", d.day_length), 2, 30);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
     // the Split Screen page ([SplitScreen]) and the two players' devices
@@ -754,7 +753,6 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kAtmosphere, "WetGround", s.wet_ground);
     ini.set_int(kAtmosphere, "SnowCover", s.snow_cover);
     ini.set_int(kAtmosphere, "WeatherSound", s.weather_sound);
-    ini.set_bool(kAtmosphere, "Crickets", s.crickets);
     ini.set_int(kAtmosphere, "DayLength", s.day_length);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
     ini.set_int(kSplitScreen, "Mode", s.split_mode);
@@ -958,12 +956,9 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
             if (weather == 3 || s.snow_cover != 10) {
                 atmosphere += ",cover=" + tenths(std::clamp(s.snow_cover, 0, 10));
             }
-            // W7: the weather's sound, only when it is not the default (full, crickets on)
+            // W7: the weather's sound, only when it is not the default (full); the crickets come with it (no switch of their own since 2026-12-03)
             if (s.weather_sound != 10) {
                 atmosphere += ",sound=" + tenths(std::clamp(s.weather_sound, 0, 10));
-            }
-            if (!s.crickets) {
-                atmosphere += ",crickets=off";
             }
         }
         env.emplace_back("OT_ATMOSPHERE", atmosphere);

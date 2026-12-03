@@ -2188,6 +2188,35 @@ inline Career skater_career(const std::vector<Visit>& visits, int skater, const 
     return out;
 }
 
+// A contest level's golds on the scores board (a level's Stats page): every competition run there with a gold medal, and the different skaters who won one,
+// in the roster's order. The board only grows, so every gold since it began is counted.
+inline bool is_contest_level(int level) {
+    return std::find(std::begin(kContestLevels), std::end(kContestLevels), level) != std::end(kContestLevels);
+}
+struct ContestGolds {
+    int golds = 0;
+    std::vector<int> skaters;   // the skaters with a gold here, by id
+};
+inline ContestGolds contest_golds(const std::vector<opentony::scores::Record>& runs, int level) {
+    namespace sc = opentony::scores;
+    ContestGolds out;
+    std::vector<bool> won(sc::kSkaterNames.size(), false);
+    for (const sc::Record& r : runs) {
+        if (r.mode == sc::Mode::Competition && r.level == level && r.medal == "gold") {
+            ++out.golds;
+            if (r.skater >= 0 && r.skater < static_cast<int>(won.size())) {
+                won[static_cast<std::size_t>(r.skater)] = true;
+            }
+        }
+    }
+    for (std::size_t k = 0; k < won.size(); ++k) {
+        if (won[k]) {
+            out.skaters.push_back(static_cast<int>(k));
+        }
+    }
+    return out;
+}
+
 // ---- where you skate and bail (S13) ----
 
 // A level's ride cells summed over its visits (one cell size: a visit with another is left out), its bails, and the extent

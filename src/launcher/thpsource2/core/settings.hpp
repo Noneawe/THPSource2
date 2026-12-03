@@ -168,8 +168,7 @@ struct Settings {
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
     int wet_ground = 10;           // 0..10 (tenths): how strongly rain wets the open ground (0: no wet ground)
     int snow_cover = 10;           // 0..10 (tenths): how strongly snow settles on the open ground (0: none settles)
-    int weather_sound = 10;        // W7: 0..10 (tenths): the weather's sound (rain, wind, crickets) under the game's effects level (0: none)
-    bool crickets = true;          // W7: crickets on a clear night in an open level
+    int weather_sound = 10;        // W7: 0..10 (tenths): the weather's sound (rain, wind, a clear night's crickets) under the game's effects level (0: none)
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set
     // [SplitScreen]: the Split Screen page. split_start is never stored: its Start sets it for one launch (with split_tricks, player two's set as the game takes it)

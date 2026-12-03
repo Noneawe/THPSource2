@@ -279,10 +279,8 @@ void test_settings() {
         quick.weather_wind = 0;
         // W7: the weather's sound only when it is not the default
         quick.weather_sound = 4;
-        quick.crickets = false;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0,sound=0.4,crickets=off");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0,sound=0.4");
         quick.weather_sound = 10;
-        quick.crickets = true;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
         {   // the lit textures' overrides file (W4): handed over with an atmosphere, never without one
             const std::string lit = "C:\\Games\\THPS2\\Config\\Atmosphere\\lit_textures.txt";
@@ -1748,6 +1746,14 @@ void test_stats(const fs::path& scratch) {
               tony.rows[1].level == 1 && tony.rows[1].got == 1 && tony.rows[2].contest && tony.rows[2].medal == "silver" && tony.rows[2].got == 0 &&
               tony.rows[5].level == 5 && tony.rows[5].got == 1 && tony.rows[7].level == 7 && tony.rows[7].medal.empty() && tony.got == 4);
         CHECK(st::skater_career({g1, g2}, 1, {other}).got == 2 && st::skater_career({}, 3, {}).got == 0);
+        // a contest level's golds: every gold run there, and the different skaters with one; silver, another level and another mode count for nothing
+        opentony::scores::Record again = gold, third = gold, single = gold;
+        third.skater = 4;
+        single.mode = opentony::scores::Mode::Single;
+        const st::ContestGolds skate_street = st::contest_golds({silver, gold, other, again, third, single}, 5);
+        CHECK((skate_street.golds == 3 && skate_street.skaters == std::vector<int>{0, 4}));
+        CHECK(st::contest_golds({silver}, 2).golds == 0 && st::contest_golds({silver}, 2).skaters.empty() && st::contest_golds({other}, 7).golds == 1);
+        CHECK(st::is_contest_level(2) && st::is_contest_level(5) && st::is_contest_level(7) && !st::is_contest_level(0) && !st::is_contest_level(8));
     }
     // a gap's name in sentence case: acronyms and the game's places and people kept, a new sentence after "!", not after "Co."
     CHECK(st::gap_case("[TC'S ROOF GAP]") == "TC's roof gap" && st::gap_case("[Table Transfer]") == "Table transfer" &&
@@ -2344,6 +2350,53 @@ void test_trick_sets(const char* tricks_bin) {
     const auto left_out = catalog->block(wrong, &problems);
     CHECK(problems.size() == 6 && left_out[0] == 0xff && left_out[1] == 0xff);
     CHECK(left_out[0x2b] == the_900 && left_out[0x2c] == 0xff && left_out[0x30] == grab_special && left_out[0x31] == 0xff);
+    // Shuffle: a page's tricks change to others of the page's kind, none twice, the rest of the set untouched; the specials keep their buttons and their kind
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        for (std::size_t page = 0; page < kTrickPageCount; ++page) {
+            TrickSet mixed = hawk;
+            catalog->shuffle(mixed, static_cast<TrickPage>(page), seed);
+            problems.clear();
+            (void)catalog->block(mixed, &problems);
+            CHECK(problems.empty());   // still a set the game takes whole
+            std::vector<std::string> seen;
+            int changed = 0;
+            for (std::size_t k = 0; k < kTrickCombos; ++k) {
+                if (trick_combos()[k].page != static_cast<TrickPage>(page)) {
+                    CHECK(mixed.combos[k] == hawk.combos[k]);
+                    continue;
+                }
+                CHECK(mixed.combos[k].empty() == hawk.combos[k].empty());
+                if (mixed.combos[k].empty()) {
+                    continue;
+                }
+                const TrickInfo& info = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(mixed.combos[k]))];
+                CHECK(static_cast<std::size_t>(info.kind) == page && !info.special);   // TrickPage and TrickKind share the first four
+                CHECK(std::find(seen.begin(), seen.end(), mixed.combos[k]) == seen.end());
+                seen.push_back(mixed.combos[k]);
+                changed += mixed.combos[k] != hawk.combos[k] ? 1 : 0;
+            }
+            if (static_cast<TrickPage>(page) == TrickPage::Flip || static_cast<TrickPage>(page) == TrickPage::Grab) {
+                CHECK(changed == static_cast<int>(seen.size()));   // plenty of flips and grabs: every row gets another
+            }
+            const auto air = [](TrickKind k) { return k == TrickKind::Flip || k == TrickKind::Grab; };
+            for (std::size_t slot = 0; slot < kSpecialSlots; ++slot) {
+                CHECK(mixed.specials[slot].combo == hawk.specials[slot].combo && mixed.specials[slot].trick.empty() == hawk.specials[slot].trick.empty());
+                if (static_cast<TrickPage>(page) != TrickPage::Special) {
+                    CHECK(mixed.specials[slot] == hawk.specials[slot]);
+                } else if (!hawk.specials[slot].trick.empty()) {
+                    const TrickKind was = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(hawk.specials[slot].trick))].kind;
+                    const TrickKind now = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(mixed.specials[slot].trick))].kind;
+                    CHECK(air(was) ? air(now) : now == was);
+                }
+            }
+        }
+    }
+    {   // the same seed, the same set
+        TrickSet a = hawk, b = hawk;
+        catalog->shuffle(a, TrickPage::Flip, 7);
+        catalog->shuffle(b, TrickPage::Flip, 7);
+        CHECK(a == b && a != hawk);
+    }
 }
 
 // The update notice's rules (core/update_check.hpp): what is a version, which is newer, and which redirect is believed

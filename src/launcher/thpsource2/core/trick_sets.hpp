@@ -88,6 +88,11 @@ public:
     // The binding block the game takes (OT_QUICK_TRICKS, as 106 hex digits): what does not fit, an unknown name, a special used twice and a special combination
     // used twice are left out, each with a line in `problems`
     std::array<std::uint8_t, kTrickBlockSize> block(const TrickSet& set, std::vector<std::string>* problems = nullptr) const;
+    // The editor's Shuffle, one page at a time. An ordinary page: each row that has a trick gets another of the page's own kind (a flip trick on the Flip page, a grab
+    // on the Grab page, a lip trick, a grind), none twice on the page and, where the list allows, not the one it had. The Specials: each slot keeps its buttons and
+    // gets another special of its kind (an air special, flip or grab, stays air; a grind, a lip trick and a manual stay one), none on two slots. Empty rows and slots
+    // stay empty. The same seed gives the same set.
+    void shuffle(TrickSet& set, TrickPage page, std::uint32_t seed) const;
 
 private:
     std::vector<TrickInfo> tricks_;
