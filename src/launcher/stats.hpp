@@ -621,6 +621,12 @@ inline TrickKind trick_kind(std::string_view name) {
     return TrickKind::air;
 }
 
+// A trick the player's picks count: not a bonus ("BIG DROP") and not a manual, which links the others and would top every list
+inline bool is_pick_trick(std::string_view name) {
+    const TrickKind kind = trick_kind(name);
+    return kind != TrickKind::bonus && kind != TrickKind::manual;
+}
+
 // A trick across all visits; tricks are the same without regard to case (the game's own spelling of a name varies: "varial kickflip", "VARIAL KICKFLIP"), and the
 // name shown is the first one seen. Gaps ("[...]") are not tricks and are left out (gaps_found has them).
 struct TrickCount {
@@ -1267,11 +1273,11 @@ inline std::string per_minute_text(std::int64_t count, std::int64_t millis) {
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
 }
 
-// The trick landed most (trick_counts' order: ties by name); a bonus ("BIG DROP") is not a trick of the player's
+// The trick landed most (trick_counts' order: ties by name); a bonus ("BIG DROP") or a manual is not a pick (is_pick_trick)
 inline Pick signature_trick(const std::vector<Visit>& visits) {
     Pick out;
     for (const TrickCount& t : trick_counts(visits)) {
-        if (t.landed > 0 && trick_kind(t.name) != TrickKind::bonus) {
+        if (t.landed > 0 && is_pick_trick(t.name)) {
             out.any = true;
             out.name = shown_name(t.name);
             out.value = t.landed;
@@ -1644,7 +1650,7 @@ inline std::int64_t vocabulary(const std::vector<Visit>& visits) {
     return n;
 }
 
-// The One-Trick Pony index: the top trick's share of every landing (bonuses left out), with a title. Twenty landings first.
+// The One-Trick Pony index: the top trick's share of every landing (bonuses and manuals left out), with a title. Twenty landings first.
 inline constexpr std::int64_t kPonyMinLandings = 20;
 struct Pony {
     bool known = false;
@@ -1658,7 +1664,7 @@ inline Pony one_trick_pony(const std::vector<Visit>& visits) {
     std::int64_t all = 0, top = 0;
     std::string name;
     for (const TrickCount& t : trick_counts(visits)) {
-        if (trick_kind(t.name) == TrickKind::bonus) {
+        if (!is_pick_trick(t.name)) {
             continue;
         }
         all += t.landed;
@@ -1822,12 +1828,12 @@ inline std::vector<ChecklistGroup> trick_checklist(const std::vector<Visit>& vis
         out.push_back(ChecklistGroup{title, {}});
         return out.back();
     };
-    for (const char* title : {"Flip", "Grab", "Lip", "Manual"}) {   // the menu's order, whatever order the list has
+    for (const char* title : {"Flip", "Grab", "Lip"}) {   // the menu's order, whatever order the list has
         group(title);
     }
     for (std::size_t k = 0; k < catalog.size(); ++k) {
         const CatalogTrick& c = catalog[k];
-        if (c.special || c.kind == TrickKind::grind) {
+        if (c.special || c.kind == TrickKind::grind || c.kind == TrickKind::manual) {   // manuals link the others: not on the list
             continue;
         }
         const std::string title = !c.group.empty() ? c.group : c.kind == TrickKind::lip ? "Lip" : c.kind == TrickKind::manual ? "Manual" : "Air";
@@ -1905,7 +1911,7 @@ inline Pick kryptonite(const std::vector<Visit>& visits) {
     Pick out;
     std::optional<TrickCount> best;
     for (const TrickCount& t : trick_counts(visits)) {
-        if (t.bailed_on < kKryptoniteMin || trick_kind(t.name) == TrickKind::bonus) {
+        if (t.bailed_on < kKryptoniteMin || !is_pick_trick(t.name)) {
             continue;
         }
         if (!best || t.bailed_on > best->bailed_on || (t.bailed_on == best->bailed_on && t.landed < best->landed)) {
@@ -1928,7 +1934,7 @@ inline Pick most_attempted(const std::vector<Visit>& visits) {
     Pick out;
     std::int64_t best = 0;
     for (const TrickCount& t : trick_counts(visits)) {
-        if (trick_kind(t.name) != TrickKind::bonus && t.attempts() > best) {
+        if (is_pick_trick(t.name) && t.attempts() > best) {
             best = t.attempts();
             out.any = true;
             out.name = shown_name(t.name);

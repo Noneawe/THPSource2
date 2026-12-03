@@ -3812,8 +3812,9 @@ private:
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        // the split by kind, as one stacked bar
-        const st::TrickSplit split = st::trick_split(visits);
+        // the split by kind, as one stacked bar; gaps are left out (each level's page has them)
+        st::TrickSplit split = st::trick_split(visits);
+        split.landed[static_cast<int>(st::TrickKind::gap)] = 0;
         if (split.total() > 0) {
             stats_heading("What you land");
             static const ImVec4 kKinds[st::kTrickKindCount] = {ImVec4(0.30f, 0.62f, 0.95f, 1.0f), kAccent, ImVec4(0.36f, 0.74f, 0.40f, 1.0f), kGold,
@@ -3854,7 +3855,7 @@ private:
             std::int64_t top = 1;
             int shown = 0;
             for (const st::TrickCount& t : counts) {
-                if (t.landed <= 0 || st::trick_kind(t.name) == st::TrickKind::bonus) {
+                if (t.landed <= 0 || !st::is_pick_trick(t.name)) {   // no bonuses or manuals
                     continue;
                 }
                 top = std::max(top, t.landed);
@@ -3873,23 +3874,30 @@ private:
             if (shown == 0) {
                 ImGui::TextColored(kDim, "%s", "No trick line landed yet.");
             }
-            ImGui::Spacing();
-            const std::vector<st::GapFound> gaps = st::gaps_found(visits);
-            std::int64_t gap_times = 0;
-            for (const st::GapFound& g : gaps) {
-                gap_times += g.times;
-            }
-            stats_heading("Gaps");
-            ImGui::Text("%s different, landed %s %s", sc::thousands(static_cast<std::int64_t>(gaps.size())).c_str(), sc::thousands(gap_times).c_str(),
-                        gap_times == 1 ? "time" : "times");
-            ImGui::TableNextColumn();
+            // the specials, under the top ten: every special of the game, lit when landed
             const std::vector<st::CatalogTrick> catalog = stats_catalog();
+            const float wide = ImGui::GetContentRegionAvail().x - px(8.0f);
+            if (!catalog.empty()) {
+                const std::vector<st::ChecklistTrick> specials = st::special_checklist(visits, catalog);
+                std::int64_t sgot = 0;
+                for (const st::ChecklistTrick& t : specials) {
+                    sgot += t.landed > 0 ? 1 : 0;
+                }
+                const std::int64_t sof = static_cast<std::int64_t>(specials.size());
+                ImGui::Spacing();
+                ImGui::Spacing();
+                stats_heading(("Specials: " + std::to_string(sgot) + " / " + std::to_string(sof)).c_str());
+                share_bar(sof > 0 ? static_cast<float>(sgot) / static_cast<float>(sof) : 0.0f, st::percent_text(sof > 0 ? (sgot * 1000 + sof / 2) / sof : 0),
+                          ImVec4(kGold.x, kGold.y, kGold.z, 0.55f), wide);
+                ImGui::Spacing();
+                stats_chips(specials, wide);
+            }
+            ImGui::TableNextColumn();
             if (catalog.empty()) {
                 stats_heading("Tricks");
                 ImGui::TextColored(kDim, "%s", "Launch the game once to load the trick list.");
             } else {
-                const float wide = ImGui::GetContentRegionAvail().x - px(8.0f);
-                // every ordinary trick of the game, by the menu's pages, lit when landed
+                // every ordinary trick of the game (manuals left out: they link the others), by the menu's pages, lit when landed
                 const std::vector<st::ChecklistGroup> groups = st::trick_checklist(visits, catalog);
                 std::int64_t got = 0, of = 0;
                 for (const st::ChecklistGroup& g : groups) {
@@ -3903,45 +3911,6 @@ private:
                     ImGui::Spacing();
                     ImGui::TextColored(kDim, "%s  %lld / %d", g.title.c_str(), static_cast<long long>(g.got()), static_cast<int>(g.tricks.size()));
                     stats_chips(g.tricks, wide);
-                }
-                // the specials: all of them, then each skater played with their own
-                const std::vector<st::ChecklistTrick> specials = st::special_checklist(visits, catalog);
-                std::int64_t sgot = 0;
-                for (const st::ChecklistTrick& t : specials) {
-                    sgot += t.landed > 0 ? 1 : 0;
-                }
-                const std::int64_t sof = static_cast<std::int64_t>(specials.size());
-                ImGui::Spacing();
-                ImGui::Spacing();
-                stats_heading(("Specials: " + std::to_string(sgot) + " / " + std::to_string(sof)).c_str());
-                share_bar(sof > 0 ? static_cast<float>(sgot) / static_cast<float>(sof) : 0.0f, st::percent_text(sof > 0 ? (sgot * 1000 + sof / 2) / sof : 0),
-                          ImVec4(kGold.x, kGold.y, kGold.z, 0.55f), wide);
-                const st::Totals life = st::lifetime(visits);
-                if (life.counters.count("special_ms") != 0) {
-                    ImGui::TextColored(kDim, "Time with special: %s", st::duration_text(life.counter("special_ms")).c_str());
-                }
-                ImGui::Spacing();
-                stats_chips(specials, wide);
-                const TrickCatalog* tc = tricks_catalog();
-                const std::vector<st::UseRow> crew = st::skaters_used(visits);
-                if (tc != nullptr && !crew.empty()) {
-                    ImGui::Spacing();
-                    ImGui::TextColored(kDim, "%s", "Each skater's own specials, landed as that skater");
-                    for (const st::UseRow& r : crew) {
-                        std::vector<std::string> own;
-                        for (const TrickSet::Special& sp : tc->skater_set(r.id).specials) {
-                            if (!sp.trick.empty()) {
-                                own.push_back(sp.trick);
-                            }
-                        }
-                        const std::vector<st::ChecklistTrick> mine = st::own_specials(visits, catalog, r.id, own);
-                        if (mine.empty()) {
-                            continue;
-                        }
-                        const auto landed = std::count_if(mine.begin(), mine.end(), [](const st::ChecklistTrick& t) { return t.landed > 0; });
-                        ImGui::Text("%s  %d / %d", r.name.c_str(), static_cast<int>(landed), static_cast<int>(mine.size()));
-                        stats_chips(mine, wide);
-                    }
                 }
             }
             ImGui::EndTable();

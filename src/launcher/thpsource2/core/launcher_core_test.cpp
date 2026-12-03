@@ -1596,14 +1596,14 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::never_landed({tv}, catalog, true) == std::vector<std::size_t>({5}) && (st::catalog_reach({tv}, catalog) == std::pair<std::int64_t, std::int64_t>(2, 3)) &&
               (st::catalog_reach({tv}, catalog, true) == std::pair<std::int64_t, std::int64_t>(1, 2)) && st::never_landed({}, catalog).size() == 3);
         CHECK(st::vocabulary({tv}) == 4 && st::specials_landed({tv}).size() == 1 && st::specials_landed({tv})[0].landed == 2);   // kickflip, ffi, layback, pop shove it
-        // the checklist: the catalog's tricks by page (the catalog's grinds left out for the 26 named by stance), the grinds by name, case ignored
+        // the checklist: the catalog's tricks by page (the catalog's grinds left out for the 26 named by stance, the manuals left out), the grinds by name, case ignored
         st::Visit gv = tv;
         gv.tricks.push_back({"bs noseGRIND", 2, 0});
         gv.tricks.push_back({"BS Bluntslide", 1, 0});
         const auto groups = st::trick_checklist({gv}, catalog);
-        CHECK(groups.size() == 4 && groups[0].title == "Flip" && groups[0].tricks.size() == 1 && groups[0].tricks[0].landed == 10 && groups[1].title == "Manual" &&
-              groups[2].title == "Air" && groups[2].tricks[0].label == "Front Foot Impos." && groups[2].got() == 1 && groups[3].title == "Grind" &&
-              groups[3].tricks.size() == std::size(st::kGrindNames) && groups[3].got() == 2 && groups[3].tricks[4].label == "BS NoseGrind" && groups[3].tricks[4].landed == 2);
+        CHECK(groups.size() == 3 && groups[0].title == "Flip" && groups[0].tricks.size() == 1 && groups[0].tricks[0].landed == 10 &&
+              groups[1].title == "Air" && groups[1].tricks[0].label == "Front Foot Impos." && groups[1].got() == 1 && groups[2].title == "Grind" &&
+              groups[2].tricks.size() == std::size(st::kGrindNames) && groups[2].got() == 2 && groups[2].tricks[4].label == "BS NoseGrind" && groups[2].tricks[4].landed == 2);
         const auto specials = st::special_checklist({gv}, catalog);
         CHECK(specials.size() == 2 && specials[0].label == "Layback Grind" && specials[0].landed == 2 && specials[1].landed == 0);
         const auto own = st::own_specials({gv}, catalog, 0, {"the 900", "LAYBACK GRIND", "no such special"});
@@ -1625,6 +1625,11 @@ void test_stats(const fs::path& scratch) {
         tv.tricks[6].landed = 4;
         tv.tricks.push_back({"h", 4, 0});
         CHECK(st::one_trick_pony({tv}).title == "Mixed Bag");   // 5 of 36: 139
+        // a manual links the others: never the signature, the pony's trick, the kryptonite or the most attempted, and not in the pony's whole
+        tv.tricks = {{"NOSE MANUAL", 50, 0, 6, 6}, {"manual", 40, 0}, {"kickflip", 15, 0, 6, 5}, {"melon", 10, 0}};
+        CHECK(st::is_pick_trick("kickflip") && !st::is_pick_trick("nose manual") && !st::is_pick_trick("BIG DROP"));
+        CHECK(st::signature_trick({tv}).name == "kickflip" && st::one_trick_pony({tv}).trick == "kickflip" && st::one_trick_pony({tv}).permille == 600 &&
+              st::kryptonite({tv}).name == "kickflip" && st::most_attempted({tv}).name == "kickflip");
     }
     // records and history (S10): days across a month end and a year end, a visit just after midnight, timelines and ties
     {
