@@ -3412,8 +3412,9 @@ private:
         ImGui::Dummy(ImVec2(width, tricks.empty() ? 0.0f : y + h - at.y));
     }
 
-    // A row of small tiles inside a card, as wide as the card: each a dim label in capitals over its value in gold (a dash, dim, when there is none)
-    void stats_mini_tiles(std::initializer_list<std::pair<const char*, std::string>> tiles) {
+    // A row of small tiles inside a card, as wide as the card: each a dim label in capitals over its value in gold (a dash, dim, when there is none).
+    // With tips, each tile is a button (the hand cursor, a brighter edge, the tip): the tile clicked is returned, else -1.
+    int stats_mini_tiles(std::initializer_list<std::pair<const char*, std::string>> tiles, std::initializer_list<const char*> tips = {}) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
         const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;   // the light theme's gold, dark enough to read on its cream
@@ -3422,9 +3423,25 @@ private:
         const float h = pad * 2.0f + small + big + px(2.0f);
         const float w = (ImGui::GetContentRegionAvail().x - gap * static_cast<float>(tiles.size() - 1)) / static_cast<float>(tiles.size());
         float x = at.x;
+        int clicked = -1, index = 0;
+        const char* const* tip = tips.size() == tiles.size() ? tips.begin() : nullptr;
         for (const auto& [label, value] : tiles) {
-            draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.08f)), px(4.0f));
-            draw->AddRect(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.22f)), px(4.0f));
+            bool hovered = false;
+            if (tip != nullptr) {
+                ImGui::SetCursorScreenPos(ImVec2(x, at.y));
+                ImGui::PushID(index);
+                if (ImGui::InvisibleButton("##tile", ImVec2(w, h))) {
+                    clicked = index;
+                }
+                hovered = ImGui::IsItemHovered();
+                if (hovered) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::SetTooltip("%s", tip[index]);
+                }
+                ImGui::PopID();
+            }
+            draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hovered ? 0.16f : 0.08f)), px(4.0f));
+            draw->AddRect(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hovered ? 0.55f : 0.22f)), px(4.0f));
             draw->AddText(ImGui::GetFont(), small, ImVec2(x + pad, at.y + pad), ImGui::GetColorU32(kDim), label);
             const bool none = value == "-";
             // the value shrinks to fit a narrow tile
@@ -3436,8 +3453,11 @@ private:
             }
             draw->AddText(heading, size, ImVec2(x + pad, at.y + pad + small + px(2.0f) + (big - size)), ImGui::GetColorU32(none ? kDim : gold), value.c_str());
             x += w + gap;
+            ++index;
         }
+        ImGui::SetCursorScreenPos(at);
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
+        return clicked;
     }
 
     // A card's top right: a small label over "12/41" and a thin bar of the share, gold when all are got: a level's GAPS FOUND (the level's total in the
@@ -3639,9 +3659,18 @@ private:
             const std::vector<sc::Record> speed = sc::best(board.records, id, sc::Board::SpeedRuns, 1);
             const std::int64_t combo = st::level_best_combo(all, id);
             ImGui::Spacing();
-            stats_mini_tiles({{"TOP SCORE", score.empty() ? std::string("-") : sc::thousands(score.front().score)},
-                              {"TOP COMBO", combo < 0 ? std::string("-") : sc::thousands(combo)},
-                              {"SPEED RUN", speed.empty() ? std::string("-") : sc::run_time(speed.front().time_ms)}});
+            // a tile opens the level's leaderboard on its board: Scores, Combos, Speed Runs (every goal)
+            const int board_tile = stats_mini_tiles({{"TOP SCORE", score.empty() ? std::string("-") : sc::thousands(score.front().score)},
+                                                     {"TOP COMBO", combo < 0 ? std::string("-") : sc::thousands(combo)},
+                                                     {"SPEED RUN", speed.empty() ? std::string("-") : sc::run_time(speed.front().time_ms)}},
+                                                    {"Show this level's top scores.", "Show this level's top combos.", "Show this level's speed runs."});
+            if (board_tile >= 0) {
+                open_scores();
+                board_kind = board_tile == 0 ? 0 : board_tile == 1 ? 3 : 1;
+                board_cash = false;
+                board_level = id;
+                return;
+            }
         }
         ImGui::Spacing();
         const st::Archetype type = st::archetype(st::style_mix(mine));
@@ -3714,6 +3743,43 @@ private:
                 }
             }
             ImGui::TableNextColumn();
+            if (!level) {
+                stats_career(id);
+            }
+            if (level && st::level_goals(id) != nullptr) {
+                const std::vector<st::GoalRow> goals = st::goal_checklist(mine, id);
+                const auto got = std::count_if(goals.begin(), goals.end(), [](const st::GoalRow& g) { return g.got; });
+                stats_heading(("Career goals: " + std::to_string(got) + " / " + std::to_string(goals.size())).c_str());
+                for (const st::GoalRow& g : goals) {
+                    stats_tick(g.got);
+                    ImGui::SameLine(0.0f, px(6.0f));
+                    if (!g.got) {
+                        ImGui::TextColored(kDim, "%s", g.words.c_str());
+                        continue;
+                    }
+                    ImGui::TextUnformatted(g.words.c_str());
+                    ImGui::SameLine(0.0f, px(8.0f));
+                    // "fastest 1:42 · 3 / 20 skaters": the fastest in every mode, the different skaters of the roster (named in the tooltip with who set the fastest)
+                    std::string line = g.time.best >= 0 ? "fastest " + st::moment_text(g.time.best) + " \xc2\xb7 " : std::string();
+                    line += std::to_string(g.time.skaters.size()) + " / " + std::to_string(sc::kSkaterNames.size()) + " skaters";
+                    ImGui::TextColored(kDim, "%s", line.c_str());
+                    if (ImGui::IsItemHovered()) {
+                        std::string names;
+                        for (const std::string& name : g.time.skaters) {
+                            names += (names.empty() ? "" : ", ") + name;
+                        }
+                        if (g.time.best >= 0) {
+                            ImGui::SetTooltip("Fastest: %s, %s\nGot by %s", g.time.skater_name.c_str(), date_short(g.time.date).c_str(), names.c_str());
+                        } else {
+                            ImGui::SetTooltip("Got by %s", names.c_str());
+                        }
+                    }
+                }
+            }
+            if (!level || st::level_goals(id) != nullptr) {   // under the goals or the career
+                ImGui::Spacing();
+                ImGui::Spacing();
+            }
             stats_heading("Records");
             const auto records = st::record_list(mine);
             if (records.empty()) {
@@ -3735,55 +3801,6 @@ private:
                 }
                 ImGui::EndTable();
             }
-            ImGui::Spacing();
-            const st::VisitPick worst = st::worst_day(mine), longest = st::marathon(mine);
-            if (worst.any) {
-                const st::Visit& v = mine[worst.index];
-                ImGui::TextColored(kBad, "Most bails in a session");
-                ImGui::TextWrapped("%s: %s, %s, %s", count_text(worst.value, "bail", "bails").c_str(), date_short(v.date).c_str(),
-                                   level ? v.skater_name.c_str() : v.level_name.c_str(), st::duration_text(v.millis).c_str());
-            }
-            if (longest.any) {
-                const st::Visit& v = mine[longest.index];
-                ImGui::TextColored(kGood, "Marathon");
-                ImGui::TextWrapped("%s: %s, %s", st::duration_text(longest.value).c_str(), date_short(v.date).c_str(),
-                                   level ? v.skater_name.c_str() : v.level_name.c_str());
-            }
-            if (!level) {
-                stats_career(id);
-            }
-            if (level && st::level_goals(id) != nullptr) {
-                const std::vector<st::GoalRow> goals = st::goal_checklist(mine, id);
-                const auto got = std::count_if(goals.begin(), goals.end(), [](const st::GoalRow& g) { return g.got; });
-                ImGui::Spacing();
-                stats_heading(("Career goals: " + std::to_string(got) + " / " + std::to_string(goals.size())).c_str());
-                for (const st::GoalRow& g : goals) {
-                    stats_tick(g.got);
-                    ImGui::SameLine(0.0f, px(6.0f));
-                    if (!g.got) {
-                        ImGui::TextColored(kDim, "%s", g.words.c_str());
-                        continue;
-                    }
-                    ImGui::TextUnformatted(g.words.c_str());
-                    ImGui::SameLine(0.0f, px(8.0f));
-                    // "fastest 1:42 · 7× · 3 skaters": the times got in every mode, the different skaters (named in the tooltip with who set the fastest)
-                    std::string line = g.time.best >= 0 ? "fastest " + st::moment_text(g.time.best) + " \xc2\xb7 " : std::string();
-                    line += std::to_string(g.time.times) + "\xc3\x97 \xc2\xb7 " + std::to_string(g.time.skaters.size()) + (g.time.skaters.size() == 1 ? " skater" : " skaters");
-                    ImGui::TextColored(kDim, "%s", line.c_str());
-                    if (ImGui::IsItemHovered()) {
-                        std::string names;
-                        for (const std::string& name : g.time.skaters) {
-                            names += (names.empty() ? "" : ", ") + name;
-                        }
-                        if (g.time.best >= 0) {
-                            ImGui::SetTooltip("Fastest: %s, %s\nGot %lld %s by %s", g.time.skater_name.c_str(), date_short(g.time.date).c_str(),
-                                              static_cast<long long>(g.time.times), g.time.times == 1 ? "time" : "times", names.c_str());
-                        } else {
-                            ImGui::SetTooltip("Got %lld %s by %s", static_cast<long long>(g.time.times), g.time.times == 1 ? "time" : "times", names.c_str());
-                        }
-                    }
-                }
-            }
             ImGui::EndTable();
         }
     }
@@ -3797,7 +3814,6 @@ private:
             load_scores();
         }
         const st::Career career = st::skater_career(stat_file.visits, skater, board.records);
-        ImGui::Spacing();
         stats_heading(("Career: " + std::to_string(career.got) + " / " + std::to_string(career.total)).c_str());
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", "The goals this skater got and the contests won with gold,\nas recorded since the stats began.");
