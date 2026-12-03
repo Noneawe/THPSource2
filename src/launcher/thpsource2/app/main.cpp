@@ -4547,6 +4547,10 @@ private:
         if (fit && modes_fixed >= 0.0f) {
             height = std::clamp((column_room - modes_fixed - px(2.0f)) / kButtons, ImGui::GetFrameHeight() * 1.6f, tall);
         }
+        // whole pixels: ImGui floors each item's position, so a fractional height would change the measured rest of the column with the height itself, and
+        // the fit above would chase it from frame to frame (the column shook when the Last run card squeezed the buttons)
+        height = std::floor(height);
+        const float career_height = std::floor(height * 1.12f);
         ImGui::Spacing();
         ImGui::BeginDisabled(task.running || blocked || !check.usable());
         // Console mode: the way last started has the focus when the page comes back, so A starts it again
@@ -4560,7 +4564,7 @@ private:
         };
         focus_on(-1);
         if (mode_button("##career", running ? "Running" : "Career", "The original game, menus and saves", "", {}, kCareer, kCareerHover, kCareerActive,
-                        ImVec2(width, height * 1.12f), 1.5f)) {
+                        ImVec2(width, career_height), 1.5f)) {
             start_play();
         }
         nav_spot(1, 0, true);
@@ -4659,7 +4663,7 @@ private:
             ImGui::TextColored(kDim, "Last shuffle: %s", shuffled_last.c_str());
             ImGui::PopTextWrapPos();
         }
-        modes_fixed = ImGui::GetCursorPosY() - column_top - kButtons * height;
+        modes_fixed = ImGui::GetCursorPosY() - column_top - career_height - (kButtons - 1.12f) * height;
     }
 
     // After the game returns: the runs the session wrote (records or not) and how long it was played, for the Last run card
