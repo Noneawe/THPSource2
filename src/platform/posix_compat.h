@@ -9,7 +9,7 @@
 #if defined(_WIN32)
 #error "posix_compat.h is for the Linux build only"
 #endif
-#if !defined(__x86_64__)
+#if !defined(__x86_64__) && !(defined(__aarch64__) && defined(OPENTONY_MATH_DOUBLE))
 #error "the Linux build targets x86-64 only (math_kit.hpp runs x87 instructions, docs/PORT64_AUDIT.md)"
 #endif
 
@@ -44,3 +44,5 @@
 #define strnicmp strncasecmp
 
 #endif /* OPENTONY_POSIX_COMPAT_H */
+
+#include "ot_ext.h"

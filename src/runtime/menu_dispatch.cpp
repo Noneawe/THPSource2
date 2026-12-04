@@ -17,7 +17,7 @@ std::int32_t s(std::uint32_t v) { return static_cast<std::int32_t>(v); }
 
 std::string engine_name(std::uint32_t address) {
     char buffer[24];
-    std::snprintf(buffer, sizeof buffer, "engine_%08x", address);
+    ot_hex_name(buffer, "engine_", address);
     return buffer;
 }
 

@@ -62,7 +62,7 @@ constexpr std::uint32_t kMsgNotEnoughMemory = 0x0052b904;
 
 inline std::string service_name(std::uint32_t address) {
     char buffer[24];
-    std::snprintf(buffer, sizeof buffer, "engine_%08x", address);
+    ot_hex_name(buffer, "engine_", address);
     return buffer;
 }
 

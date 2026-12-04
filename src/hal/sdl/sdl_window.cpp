@@ -200,7 +200,7 @@ int OT_HAL_CALL window_create(const OtHalWindowDesc *desc) {
     // SDL's fullscreen is the desktop's size; an exclusive one changes the display to the mode closest to the size asked for
     if (g_window != 0 && (desc->flags & OT_HAL_WINDOW_FULLSCREEN) != 0 && (desc->flags & OT_HAL_WINDOW_EXCLUSIVE) != 0) {
         SDL_DisplayMode mode;
-        if (OT_SDL(SDL_GetClosestFullscreenDisplayMode)(OT_SDL(SDL_GetDisplayForWindow)(g_window), desc->width, desc->height, 0.0f, true, &mode)) {
+        if (OT_SDL(SDL_GetClosestFullscreenDisplayMode)(OT_SDL(SDL_GetDisplayForWindow)(g_window), desc->width, desc->height, getenv("OT_REFRESH") ? static_cast<float>(atof(getenv("OT_REFRESH"))) : 0.0f, true, &mode)) {
             OT_SDL(SDL_SetWindowFullscreenMode)(g_window, &mode);
         }
     }

@@ -336,10 +336,10 @@ inline Raw camera_effect_saved_alignment_q12(
         transform_to_matrix_q12(target), {0, 0x1000, 0});
     const auto forward = transform_matrix_q12_trunc(
         transform_to_matrix_q12(saved), {0, 0, 0x1000});
-    const long double dot = static_cast<long double>(up.z) * forward.z
-        + static_cast<long double>(up.y) * forward.y
-        + static_cast<long double>(up.x) * forward.x;
-    return truncate_x87_result(dot * static_cast<long double>(kOneOver4096));
+    const ot_ext dot = static_cast<ot_ext>(up.z) * forward.z
+        + static_cast<ot_ext>(up.y) * forward.y
+        + static_cast<ot_ext>(up.x) * forward.x;
+    return truncate_x87_result(dot * static_cast<ot_ext>(kOneOver4096));
 }
 
 inline void apply_camera_saved_transform(

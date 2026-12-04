@@ -167,7 +167,7 @@ private:
         all.insert(all.end(), args.begin(), args.end());
         if (s_.live()) {
             char target[24];
-            std::snprintf(target, sizeof target, "vcall_%08x", guest::read_scalar<std::uint32_t>(m_, guest::read_scalar<std::uint32_t>(m_, object) + 4 * slot));
+            ot_hex_name(target, "vcall_", guest::read_scalar<std::uint32_t>(m_, guest::read_scalar<std::uint32_t>(m_, object) + 4 * slot));
             s_.note(target, std::move(all), std::move(text));
             s_.rename_pending(name);
             return;

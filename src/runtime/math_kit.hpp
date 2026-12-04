@@ -10,7 +10,9 @@
 #include <vector>
 
 // 11b (docs/PORT64_AUDIT.md D5): the x87 emulation below computes in `long double` and needs its 64-bit mantissa; x86-64 MinGW and Linux have it, MSVC does not.
+#ifndef OPENTONY_MATH_DOUBLE
 static_assert(LDBL_MANT_DIG == 64, "long double must be the x87 80-bit extended type");
+#endif
 
 namespace opentony::runtime::mathkit {
 
@@ -53,29 +55,29 @@ namespace x87 {
 enum class Precision { k24, k53 };
 
 // 0x005004f4 `_ftol`: truncate toward zero; a value that does not fit 64 bits is the "integer indefinite", whose low dword is 0
-inline std::int32_t ftol(long double value) {
-    if (!(std::fabs(value) < 9223372036854775808.0L)) {
+inline std::int32_t ftol(ot_ext value) {
+    if (!(std::fabs(value) < OT_L(9223372036854775808.0))) {
         return 0;
     }
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(value))));
 }
 // the result of an fadd / fsub / fmul / fdiv / fsqrt at the given precision
-inline long double round_to(Precision precision, long double value) {
-    return precision == Precision::k24 ? static_cast<long double>(static_cast<float>(value)) : static_cast<long double>(static_cast<double>(value));
+inline ot_ext round_to(Precision precision, ot_ext value) {
+    return precision == Precision::k24 ? static_cast<ot_ext>(static_cast<float>(value)) : static_cast<ot_ext>(static_cast<double>(value));
 }
 // the transcendental instructions always work at full precision
-inline long double fcos(long double x) {
-#if defined(__x86_64__) || defined(__i386__)
-    long double r = x;
+inline ot_ext fcos(ot_ext x) {
+#ifdef OT_HAS_X87
+    ot_ext r = x;
     __asm__("fcos" : "+t"(r));
     return r;
 #else
     return std::cos(x);
 #endif
 }
-inline long double fsin(long double x) {
-#if defined(__x86_64__) || defined(__i386__)
-    long double r = x;
+inline ot_ext fsin(ot_ext x) {
+#ifdef OT_HAS_X87
+    ot_ext r = x;
     __asm__("fsin" : "+t"(r));
     return r;
 #else
@@ -83,16 +85,16 @@ inline long double fsin(long double x) {
 #endif
 }
 // fpatan: atan(y / x) with the quadrant of both
-inline long double fpatan(long double y, long double x) {
-#if defined(__x86_64__) || defined(__i386__)
-    long double r;
+inline ot_ext fpatan(ot_ext y, ot_ext x) {
+#ifdef OT_HAS_X87
+    ot_ext r;
     __asm__("fpatan" : "=t"(r) : "0"(x), "u"(y) : "st(1)");
     return r;
 #else
     return std::atan2(y, x);
 #endif
 }
-inline long double fsqrt(long double x) { return std::sqrt(x); }
+inline ot_ext fsqrt(ot_ext x) { return std::sqrt(x); }
 
 constexpr float kQuarterTurnStep = 0.000244140625F;       // 0x00518910 (1 / 4096)
 constexpr float kTwoPi = 6.2831854820251465F;             // 0x00519a08
@@ -101,8 +103,8 @@ constexpr double kInvQ12 = 0.000244140625;                // 0x00519908
 constexpr double kRadiansToAngle = 651.8986287636712;     // 0x00519a10 (4096 / 2 pi)
 
 // the angle (4096 per turn) in radians the way 0x004e7c60 and its relatives build it: the integer, times 1/4096, times 2 pi, each product rounded
-inline long double angle_to_radians(Precision precision, std::int32_t angle) {
-    return round_to(precision, round_to(precision, static_cast<long double>(angle) * kQuarterTurnStep) * kTwoPi);
+inline ot_ext angle_to_radians(Precision precision, std::int32_t angle) {
+    return round_to(precision, round_to(precision, static_cast<ot_ext>(angle) * kQuarterTurnStep) * kTwoPi);
 }
 inline std::int32_t cos_q12(Precision precision, std::int32_t angle) { return ftol(round_to(precision, fcos(angle_to_radians(precision, angle)) * kQ12)); }
 inline std::int32_t sin_q12(Precision precision, std::int32_t angle) { return ftol(round_to(precision, fsin(angle_to_radians(precision, angle)) * kQ12)); }
@@ -203,7 +205,7 @@ public:
     void forget_scrap() { scrap_.clear(); }
 
 private:
-    long double r(long double value) const { return x87::round_to(precision_, value); }
+    ot_ext r(ot_ext value) const { return x87::round_to(precision_, value); }
     x87::Precision precision_ = x87::Precision::k53;
     // MAC = (matrix * vector) [>> 12] [+ addend], then the clamp: the shared shape of the matrix ops (a RuntimeQ12Matrix, a RuntimeShortVector3 and, unless 0, a RuntimeIntVector3)
     void matrix_op(std::uint32_t matrix, std::uint32_t vector, std::uint32_t addend, bool shift, bool unsigned_clamp);

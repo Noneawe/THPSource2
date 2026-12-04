@@ -361,6 +361,11 @@ BOOL IsBadReadPtr(const void* at, UINT_PTR size) {
         iovec local{&byte, 1};
         iovec remote{reinterpret_cast<void*>(probe), 1};
         if (::process_vm_readv(::getpid(), &local, 1, &remote, 1, 0) != 1) {
+            if (errno == ENOSYS) {   // qemu-user, or a kernel without CONFIG_CROSS_MEMORY_ATTACH: msync answers whether the page is mapped
+                if (::msync(reinterpret_cast<void*>(probe & ~(page - 1)), 1, MS_ASYNC) == 0) {
+                    continue;
+                }
+            }
             return TRUE;
         }
     }

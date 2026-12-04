@@ -77,7 +77,7 @@ float LevelEditor::cursor_scaled(std::uint32_t self) {
     const std::uint32_t bits = global_word(m_, 0x00518910);
     float scale;
     std::memcpy(&scale, &bits, sizeof scale);
-    return static_cast<float>(static_cast<long double>(level_editor_cursor_cursor_at(m_, self).field_8c()) * static_cast<long double>(scale));
+    return static_cast<float>(static_cast<ot_ext>(level_editor_cursor_cursor_at(m_, self).field_8c()) * static_cast<ot_ext>(scale));
 }
 
 // ---- the piece in hand -------------------------------------------------------------------------------------------------------

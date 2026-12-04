@@ -210,9 +210,9 @@ MatrixQ12 transpose(const MatrixQ12& matrix) noexcept {
 
 MatrixQ12 rotation_y_q12(std::int32_t angle_q12) noexcept {
     const auto angle = static_cast<std::uint32_t>(angle_q12) & 0xfffU;
-    constexpr long double scale = 4096.0L;
-    constexpr long double pi = 3.141592653589793238462643383279502884L;
-    const auto radians = static_cast<long double>(angle) * (2.0L * pi / 4096.0L);
+    constexpr ot_ext scale = OT_L(4096.0);
+    constexpr ot_ext pi = OT_L(3.141592653589793238462643383279502884);
+    const auto radians = static_cast<ot_ext>(angle) * (OT_L(2.0) * pi / OT_L(4096.0));
     const auto cosine = static_cast<std::int32_t>(std::trunc(std::cos(radians) * scale));
     const auto sine = static_cast<std::int32_t>(std::trunc(std::sin(radians) * scale));
 

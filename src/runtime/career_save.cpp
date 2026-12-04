@@ -273,7 +273,7 @@ void Career::reset_save_image(const ResetSource& reset_source) {
     constexpr std::uint32_t kMemNew = 0x0046f490, kMemDelete = 0x0046f4d0;
     auto heap_call = [&](std::uint32_t address, std::vector<std::uint32_t> args) {
         char name[24];
-        std::snprintf(name, sizeof name, "engine_%08x", address);
+        ot_hex_name(name, "engine_", address);
         s_.note(name, std::move(args));
         return static_cast<std::uint32_t>(s_.value(name));
     };
@@ -336,7 +336,7 @@ void Career::reset_save_image(const ResetSource& reset_source) {
     constexpr std::uint32_t kTricksImageSize = 33168;
     auto engine = [&](std::uint32_t address, std::vector<std::uint32_t> args) {
         char name[24];
-        std::snprintf(name, sizeof name, "engine_%08x", address);
+        ot_hex_name(name, "engine_", address);
         s_.note(name, std::move(args));
         return static_cast<std::uint32_t>(s_.value(name));
     };

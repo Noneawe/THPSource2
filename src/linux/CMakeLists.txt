@@ -13,12 +13,23 @@ cmake_minimum_required(VERSION 3.20)
 # into .tools/linux/sysroot without root).
 project(OpenTonyLinux LANGUAGES C CXX)
 
-if(WIN32 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+option(OPENTONY_MATH_DOUBLE "compute the x87 emulation in double (src/platform/ot_ext.h)" OFF)
+if(WIN32 OR NOT (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64" OR (CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" AND OPENTONY_MATH_DOUBLE)))
     message(FATAL_ERROR "src/linux builds the x86-64 Linux standalone only")
 endif()
 
 get_filename_component(OPENTONY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include("${OPENTONY_ROOT}/cmake/opentony_sources.cmake")
+
+if(OPENTONY_MATH_DOUBLE)
+    add_compile_definitions(OPENTONY_MATH_DOUBLE=1)
+endif()
+option(OPENTONY_GLES "draw with OpenGL ES 3.1 instead of desktop OpenGL 3.3" OFF)
+if(OPENTONY_GLES)
+    add_compile_definitions(OPENTONY_GLES=1)
+endif()
+# aarch64 has fused multiply-add and plain char unsigned: keep both as on x86-64
+add_compile_options(-ffp-contract=off -fsigned-char)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -135,6 +146,7 @@ add_library(opentony_spike_video SHARED
     "${HAL}/audio.cpp"
     "${HAL}/movie_video.cpp"
     "${HAL}/sdl/sdl_video_gl.cpp"
+    "${HAL}/sdl/sdl_video_thread.cpp"
     "${HAL}/sdl/sdl_video_gpu.cpp"
     "${HAL}/oracle/video_gpu.cpp"
 )

@@ -37,24 +37,24 @@ namespace {
 }
 // 0x004f5fc0
 [[nodiscard]] std::int32_t q12_mul(std::int32_t a, std::int32_t b) noexcept {
-    return camera::truncate_x87_result(static_cast<long double>(a) * static_cast<long double>(b) * 0.000244140625L);
+    return camera::truncate_x87_result(static_cast<ot_ext>(a) * static_cast<ot_ext>(b) * OT_L(0.000244140625));
 }
 // 0x004f5f90
 [[nodiscard]] std::int32_t q12_dot(const ScriptVec3& a, const ScriptVec3& b) noexcept {
-    const long double sum = static_cast<long double>(a[2]) * b[2] + static_cast<long double>(a[1]) * b[1]
-        + static_cast<long double>(a[0]) * b[0];
-    return camera::truncate_x87_result(sum * 0.000244140625L);
+    const ot_ext sum = static_cast<ot_ext>(a[2]) * b[2] + static_cast<ot_ext>(a[1]) * b[1]
+        + static_cast<ot_ext>(a[0]) * b[0];
+    return camera::truncate_x87_result(sum * OT_L(0.000244140625));
 }
 // 0x004f5f50: sign of (a*b + c*d) / 4096.
 [[nodiscard]] int cross_sign(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d) noexcept {
-    const long double sum = static_cast<long double>(a) * b + static_cast<long double>(c) * d;
-    const std::int32_t value = camera::truncate_x87_result(sum * 0.000244140625L);
+    const ot_ext sum = static_cast<ot_ext>(a) * b + static_cast<ot_ext>(c) * d;
+    const std::int32_t value = camera::truncate_x87_result(sum * OT_L(0.000244140625));
     return value == 0 ? 0 : (value > 0 ? 1 : -1);
 }
 // 0x004e8560: atan2(a, b) in 4096ths of a turn, truncated.
 [[nodiscard]] std::int32_t ratan2(std::int32_t a, std::int32_t b) noexcept {
     return camera::truncate_x87_result(
-        std::atan2(static_cast<long double>(a), static_cast<long double>(b)) * 651.89862876367124L);
+        std::atan2(static_cast<ot_ext>(a), static_cast<ot_ext>(b)) * OT_L(651.89862876367124));
 }
 // FUN_00412930: target - current wrapped into [-0x800, 0x7ff].
 [[nodiscard]] std::int32_t angle_difference(std::int32_t current, std::int32_t target) noexcept {

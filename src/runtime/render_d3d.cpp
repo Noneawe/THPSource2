@@ -79,23 +79,23 @@ void RenderKit::d3d_setup_fog(Word colour) {
     }
     const std::uint32_t alpha = colour >> 24;
     set_global_word(m_, kFogColour, colour);
-    const long double red = (colour >> 16) & 0xff;
-    const long double green = (colour >> 8) & 0xff;
-    const long double blue = colour & 0xff;
-    const long double near_constant = float_at(0x00518d70);
-    const long double step_constant = float_at(0x00518d74);
+    const ot_ext red = (colour >> 16) & 0xff;
+    const ot_ext green = (colour >> 8) & 0xff;
+    const ot_ext blue = colour & 0xff;
+    const ot_ext near_constant = float_at(0x00518d70);
+    const ot_ext step_constant = float_at(0x00518d74);
     auto clamp = [](std::int32_t value) { return static_cast<Word>(value) > 0xff ? 0xffu : static_cast<Word>(value); };
-    auto round = [this](long double value) { return mathkit::x87::round_to(math().precision(), value); };
+    auto round = [this](ot_ext value) { return mathkit::x87::round_to(math().precision(), value); };
     for (Word row = 0; row < 0x100; ++row) {
         Word offset = row << 10;
         for (Word column = 0; column < 0x100; ++column, offset += 4) {
-            const long double steps = round(static_cast<long double>(column) * step_constant);
-            const long double span = round(near_constant - steps);
-            const long double product = round(span * static_cast<long double>(row));
+            const ot_ext steps = round(static_cast<ot_ext>(column) * step_constant);
+            const ot_ext span = round(near_constant - steps);
+            const ot_ext product = round(span * static_cast<ot_ext>(row));
             std::int32_t a = mathkit::x87::ftol(product);
             std::int32_t r, g, b;
             if (alpha == 2) {
-                r = g = b = mathkit::x87::ftol(static_cast<long double>(row));
+                r = g = b = mathkit::x87::ftol(static_cast<ot_ext>(row));
             } else {
                 r = mathkit::x87::ftol(round(round(steps * red) + product));
                 g = mathkit::x87::ftol(round(round(steps * green) + product));
@@ -122,9 +122,9 @@ void RenderKit::d3d_build_sprite_quad(Word self, Word table, Word x_offset_bits,
     if (count <= 0) {
         return;
     }
-    auto round = [this](long double value) { return mathkit::x87::round_to(math().precision(), value); };
-    const long double x_offset = float_from(x_offset_bits);
-    const long double y_offset = float_from(y_offset_bits);
+    auto round = [this](ot_ext value) { return mathkit::x87::round_to(math().precision(), value); };
+    const ot_ext x_offset = float_from(x_offset_bits);
+    const ot_ext y_offset = float_from(y_offset_bits);
     Word rect_cursor = 0;
     Word info_cursor = 0;
     for (std::int32_t k = 0; k < count; ++k) {
@@ -140,10 +140,10 @@ void RenderKit::d3d_build_sprite_quad(Word self, Word table, Word x_offset_bits,
         const Word word14 = word_at(m_, self + 0x14);
         set_word_at(m_, prim + 0x10, info_cursor + word_at(m_, self + 0x10));
         const Word texture = word_at(m_, info_cursor + word_at(m_, self + 0x10) + 0x14);
-        const float x0 = static_cast<float>(round(static_cast<long double>(s(word_at(m_, rect))) + x_offset));
-        const float y0 = static_cast<float>(round(static_cast<long double>(top) + y_offset));
-        const float x1 = static_cast<float>(round(static_cast<long double>(right) + x_offset));
-        const float y1 = static_cast<float>(round(static_cast<long double>(bottom) + y_offset));
+        const float x0 = static_cast<float>(round(static_cast<ot_ext>(s(word_at(m_, rect))) + x_offset));
+        const float y0 = static_cast<float>(round(static_cast<ot_ext>(top) + y_offset));
+        const float x1 = static_cast<float>(round(static_cast<ot_ext>(right) + x_offset));
+        const float y1 = static_cast<float>(round(static_cast<ot_ext>(bottom) + y_offset));
         set_byte_at(m_, prim + 4, 0xff);
         set_byte_at(m_, prim + 5, 0xff);
         set_byte_at(m_, prim + 6, 0xff);
@@ -180,17 +180,17 @@ void RenderKit::d3d_build_sprite_quad(Word self, Word table, Word x_offset_bits,
         set_word_at(m_, prim + 0x84, 0x3f800000);
         // the vertices in the display's pixels: the width and height of the display (as unsigned numbers) times the coordinate times a constant (two sets: textures with bit 3 are scaled differently)
         const bool wide = (byte_at(m_, texture + 0x10) & 8) != 0;
-        const long double kx = float_at(wide ? 0x00519968 : 0x00519970);
-        const long double ky = float_at(wide ? 0x00519964 : 0x0051996c);
-        const long double width = global_word(m_, kScaleX);
-        const long double height = global_word(m_, kScaleY);
+        const ot_ext kx = float_at(wide ? 0x00519968 : 0x00519970);
+        const ot_ext ky = float_at(wide ? 0x00519964 : 0x0051996c);
+        const ot_ext width = global_word(m_, kScaleX);
+        const ot_ext height = global_word(m_, kScaleY);
         for (Word offset : {0x18u, 0x34u, 0x50u, 0x6cu}) {
             set_word_at(m_, prim + offset, float_bits(static_cast<float>(round(round(width * float_from(word_at(m_, prim + offset))) * kx))));
             set_word_at(m_, prim + offset + 4, float_bits(static_cast<float>(round(round(height * float_from(word_at(m_, prim + offset + 4))) * ky))));
         }
         const Word head = word_at(m_, global_word(m_, kCurrentBuffer) + 0x84);
         const Word viewport = global_word(m_, kViewport);
-        const long double depth = half_at(m_, viewport + 8);
+        const ot_ext depth = half_at(m_, viewport + 8);
         if (word14 == 0x3f666666) {
             if (table == head) {
                 set_word_at(m_, prim + 0xc, 0xbf800000);
@@ -221,19 +221,19 @@ void RenderKit::submit_geometry_packets(Word packets, std::int32_t count, Word l
     constexpr Word kCursorAddress = 0x0058f324;
     constexpr Word kTable = 0x0056e874;
     constexpr Word kColours = 0x0057e888;
-    auto r = [this](long double value) { return mathkit::x87::round_to(math().precision(), value); };
-    auto f32 = [](long double value) { return static_cast<float>(value); };
-    const long double q = float_at(0x00518910);
+    auto r = [this](ot_ext value) { return mathkit::x87::round_to(math().precision(), value); };
+    auto f32 = [](ot_ext value) { return static_cast<float>(value); };
+    const ot_ext q = float_at(0x00518910);
     const float zero = float_at(0x00518484);
     const float one = float_at(0x00518d70);
-    const long double scale = float_at(0x00519938);
+    const ot_ext scale = float_at(0x00519938);
     float background[3];
     for (Word k = 0; k < 3; ++k) {
-        background[k] = f32(r(static_cast<long double>(s(word_at(m_, 0x006a3e48 + 4 * k))) * q));
+        background[k] = f32(r(static_cast<ot_ext>(s(word_at(m_, 0x006a3e48 + 4 * k))) * q));
     }
     float colour[9];
     for (Word k = 0; k < 9; ++k) {
-        colour[k] = f32(r(static_cast<long double>(static_cast<std::int16_t>(half_at(m_, 0x006a3ec8 + 2 * k))) * q));
+        colour[k] = f32(r(static_cast<ot_ext>(static_cast<std::int16_t>(half_at(m_, 0x006a3ec8 + 2 * k))) * q));
     }
     float lighting[9];
     Word source = 0x006a3e80;
@@ -246,7 +246,7 @@ void RenderKit::submit_geometry_packets(Word packets, std::int32_t count, Word l
         set_global_word(m_, kCursorAddress, kTable);
     }
     for (Word k = 0; k < 9; ++k) {
-        lighting[k] = f32(r(static_cast<long double>(static_cast<std::int16_t>(half_at(m_, source + 2 * k))) * q));
+        lighting[k] = f32(r(static_cast<ot_ext>(static_cast<std::int16_t>(half_at(m_, source + 2 * k))) * q));
     }
     if (count <= 0) {
         return;
@@ -259,46 +259,46 @@ void RenderKit::submit_geometry_packets(Word packets, std::int32_t count, Word l
             set_word_at(m_, output, word_at(m_, kTable + 4 * u(s(word_at(m_, packet)) >> 3)));
             continue;
         }
-        const long double nx = r(static_cast<long double>(static_cast<std::int16_t>(half_at(m_, packet))) * q);
-        const long double ny = r(static_cast<long double>(static_cast<std::int16_t>(half_at(m_, packet + 2))) * q);
-        const long double nz = r(static_cast<long double>(static_cast<std::int16_t>(half_at(m_, packet + 4))) * q);
+        const ot_ext nx = r(static_cast<ot_ext>(static_cast<std::int16_t>(half_at(m_, packet))) * q);
+        const ot_ext ny = r(static_cast<ot_ext>(static_cast<std::int16_t>(half_at(m_, packet + 2))) * q);
+        const ot_ext nz = r(static_cast<ot_ext>(static_cast<std::int16_t>(half_at(m_, packet + 4))) * q);
         auto row = [&](int a, int b, int c) {
-            long double t = r(static_cast<long double>(lighting[c]) * nz);
-            t = r(t + r(static_cast<long double>(lighting[b]) * ny));
-            return r(t + r(static_cast<long double>(lighting[a]) * nx));
+            ot_ext t = r(static_cast<ot_ext>(lighting[c]) * nz);
+            t = r(t + r(static_cast<ot_ext>(lighting[b]) * ny));
+            return r(t + r(static_cast<ot_ext>(lighting[a]) * nx));
         };
         float l0 = f32(row(0, 1, 2));
         float l1 = f32(row(3, 4, 5));
-        long double l2 = row(6, 7, 8);
+        ot_ext l2 = row(6, 7, 8);
         if (l0 < zero) {
             l0 = 0.0f;
         }
         if (l1 < zero) {
             l1 = 0.0f;
         }
-        if (l2 < static_cast<long double>(zero)) {
+        if (l2 < static_cast<ot_ext>(zero)) {
             l2 = zero;
         }
         auto shade = [&](int a, int b, int c, float bg) {
-            long double t = r(static_cast<long double>(colour[c]) * l2);
-            t = r(t + r(static_cast<long double>(colour[b]) * static_cast<long double>(l1)));
-            t = r(t + r(static_cast<long double>(colour[a]) * static_cast<long double>(l0)));
-            return r(t + static_cast<long double>(bg));
+            ot_ext t = r(static_cast<ot_ext>(colour[c]) * l2);
+            t = r(t + r(static_cast<ot_ext>(colour[b]) * static_cast<ot_ext>(l1)));
+            t = r(t + r(static_cast<ot_ext>(colour[a]) * static_cast<ot_ext>(l0)));
+            return r(t + static_cast<ot_ext>(bg));
         };
         float c0 = f32(shade(0, 1, 2, background[0]));
         float c1 = f32(shade(3, 4, 5, background[1]));
-        long double c2 = shade(6, 7, 8, background[2]);
+        ot_ext c2 = shade(6, 7, 8, background[2]);
         if (!(c0 <= one)) {
             c0 = 1.0f;
         }
         if (!(c1 <= one)) {
             c1 = 1.0f;
         }
-        if (!(c2 <= static_cast<long double>(one))) {
+        if (!(c2 <= static_cast<ot_ext>(one))) {
             c2 = one;
         }
-        set_byte_at(m_, output + 2, u(mathkit::x87::ftol(r(static_cast<long double>(c0) * scale))));
-        set_byte_at(m_, output + 1, u(mathkit::x87::ftol(r(static_cast<long double>(c1) * scale))));
+        set_byte_at(m_, output + 2, u(mathkit::x87::ftol(r(static_cast<ot_ext>(c0) * scale))));
+        set_byte_at(m_, output + 1, u(mathkit::x87::ftol(r(static_cast<ot_ext>(c1) * scale))));
         set_byte_at(m_, output, u(mathkit::x87::ftol(r(c2 * scale))));
         if ((flags & 1) != 0) {
             const Word cursor = global_word(m_, kCursorAddress);

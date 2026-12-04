@@ -15,6 +15,9 @@
 // counts them as the lockstep clock of src/hooks/clock.cpp does); a poll is one keyboard device update of PCInput_Poll and the keys are written after
 // it, before the bindings read them; the image is the canonical build's .data (one region, 0x00524000 + 0x024b7e3c), hashed in 64 KB blocks with
 // session_hash.h, a word that points into the game's two memory zones hashed as an offset from the lowest zone.
+#ifdef OT_PGO_GENERATE
+extern "C" void __gcov_dump(void);
+#endif
 #include "../../platform/path_separator.h"
 #include "kit_bridge.hpp"
 
@@ -324,6 +327,9 @@ void session_stop() {
         std::fclose(done);
     }
     std::fflush(stdout);
+    #ifdef OT_PGO_GENERATE
+    __gcov_dump();
+#endif
     ExitProcess(0);
 }
 

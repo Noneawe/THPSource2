@@ -30,8 +30,8 @@ void M3dKit::set_translation(Word vector) {
 // 0x004f5f10: `fild a; fimul b; fidiv c; _ftol`: the product and the quotient rounded to the precision control, then truncated (a division by zero or an overflow is the integer indefinite)
 Word M3dKit::mul_div_truncated(std::int32_t a, std::int32_t b, std::int32_t c) {
     const auto precision = math_.precision();
-    const long double product = mathkit::x87::round_to(precision, static_cast<long double>(a) * b);
-    const long double quotient = mathkit::x87::round_to(precision, product / c);
+    const ot_ext product = mathkit::x87::round_to(precision, static_cast<ot_ext>(a) * b);
+    const ot_ext quotient = mathkit::x87::round_to(precision, product / c);
     return u(mathkit::x87::ftol(quotient));
 }
 

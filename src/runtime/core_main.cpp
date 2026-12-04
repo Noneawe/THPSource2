@@ -263,7 +263,7 @@ void CoreKit::flip_primitives() {
                     float value;
                     const Word bits = word_at(m_, at);
                     std::memcpy(&value, &bits, sizeof value);
-                    const long double difference = mathkit::x87::round_to(precision, static_cast<long double>(width) - static_cast<long double>(value));
+                    const ot_ext difference = mathkit::x87::round_to(precision, static_cast<ot_ext>(width) - static_cast<ot_ext>(value));
                     const auto result = static_cast<float>(difference);
                     Word out;
                     std::memcpy(&out, &result, sizeof out);

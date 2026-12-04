@@ -34,7 +34,7 @@ inline std::int32_t add(std::int32_t a, std::int32_t b) { return static_cast<std
 
 std::int32_t CollisionKit::mul_div(std::int32_t a, std::int32_t b, std::int32_t c) {
     using mathkit::x87::Precision;
-    const long double product = mathkit::x87::round_to(Precision::k53, static_cast<long double>(a) * b);
+    const ot_ext product = mathkit::x87::round_to(Precision::k53, static_cast<ot_ext>(a) * b);
     return mathkit::x87::ftol(mathkit::x87::round_to(Precision::k53, product / c));
 }
 

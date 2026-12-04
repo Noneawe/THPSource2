@@ -74,17 +74,17 @@ inline TimerResult advance_timer(
     const auto before = state.accumulated_ms;
     state.accumulated_ms += state.interval_ms;
 
-    const long double interval_delta =
-        static_cast<long double>(state.interval_ms) * 0.001L * 60.0L;
+    const ot_ext interval_delta =
+        static_cast<ot_ext>(state.interval_ms) * OT_L(0.001) * OT_L(60.0);
     const double stored_delta = static_cast<double>(interval_delta);
     state.public_accumulator = static_cast<double>(
-        static_cast<long double>(state.public_accumulator)
-        + static_cast<long double>(stored_delta));
+        static_cast<ot_ext>(state.public_accumulator)
+        + static_cast<ot_ext>(stored_delta));
 
     if (!state.simulation_pause_gate_a && !state.simulation_pause_gate_b) {
         state.simulation_accumulator = static_cast<double>(
-            static_cast<long double>(state.simulation_accumulator)
-            + static_cast<long double>(stored_delta));
+            static_cast<ot_ext>(state.simulation_accumulator)
+            + static_cast<ot_ext>(stored_delta));
     }
 
     state.public_tick = timer_double_to_raw(state.public_accumulator);

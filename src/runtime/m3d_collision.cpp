@@ -129,7 +129,7 @@ void M3dKit::cull_linked_objects(Word objects, Word, Word box, std::int32_t gene
                     for (Word k = 0; k < 3; ++k) {
                         const std::int32_t scale = object.matrix_scale(k);
                         for (const RuntimeIntVector3View& corner : {object_low, object_high}) {
-                            set_component(corner, k, u(mathkit::x87::ftol(static_cast<long double>(static_cast<std::int32_t>(component(corner, k))) * scale * mathkit::x87::kQuarterTurnStep)));
+                            set_component(corner, k, u(mathkit::x87::ftol(static_cast<ot_ext>(static_cast<std::int32_t>(component(corner, k))) * scale * mathkit::x87::kQuarterTurnStep)));
                         }
                     }
                 }
@@ -473,9 +473,9 @@ void M3dKit::cull_objects_to_view(Word objects, Word mask) {
     constexpr Word kOffsetScale = 0x00549d98;
     constexpr Word kDefaultOffset = 0x00518484;
     const auto precision = math_.precision();
-    const auto round = [precision](long double v) { return mathkit::x87::round_to(precision, v); };
+    const auto round = [precision](ot_ext v) { return mathkit::x87::round_to(precision, v); };
     const auto as_float = [this](Word at) { return std::bit_cast<float>(global_word(m_, at)); };
-    const auto to_float = [](long double v) { return static_cast<float>(v); };
+    const auto to_float = [](ot_ext v) { return static_cast<float>(v); };
     const Word test_mask = mask | 0x1000;
     const float step = as_float(kQ12Step);
     // HostOptions::detail_distance also stretches the box around the camera (cull_reach), while the polygon arena is under three quarters used (the same rule as
@@ -503,23 +503,23 @@ void M3dKit::cull_objects_to_view(Word objects, Word mask) {
         }
         if (!outside) {
             const RuntimeIntVector3View camera = RuntimeViewportRecordView(m_, global_word(m_, kCamera)).camera_position();
-            const float rel[3] = {to_float(static_cast<long double>((object.position_q12(0) >> 12) - camera.x())), to_float(static_cast<long double>((object.position_q12(1) >> 12) - camera.y())),
-                                  to_float(static_cast<long double>((object.position_q12(2) >> 12) - camera.z()))};
+            const float rel[3] = {to_float(static_cast<ot_ext>((object.position_q12(0) >> 12) - camera.x())), to_float(static_cast<ot_ext>((object.position_q12(1) >> 12) - camera.y())),
+                                  to_float(static_cast<ot_ext>((object.position_q12(2) >> 12) - camera.z()))};
             const float high = cull_reach(as_float(kLimitHigh), box_room);
             const float low = cull_reach(as_float(kLimitLow), box_room);
             outside =!(rel[0] < high) || rel[0] < low || !(rel[1] < high) || rel[1] < low || (((flags & 0x2000) == 0) && !(rel[2] < high)) || rel[2] < low;
             if (!outside) {
                 const CollisionModelDataHeaderView model(m_, model_of(m_, object));
-                float radius = to_float(static_cast<long double>(static_cast<std::int32_t>(model.radius()) >> 12));
+                float radius = to_float(static_cast<ot_ext>(static_cast<std::int32_t>(model.radius()) >> 12));
                 if ((flags & 0x200) != 0) {
                     std::int32_t smallest = object.matrix_scale(0);
                     smallest = std::min(smallest, std::int32_t{object.matrix_scale(1)});
                     smallest = std::min(smallest, std::int32_t{object.matrix_scale(2)});
                     const std::int32_t scaled = static_cast<std::int32_t>(u(mathkit::x87::ftol(radius)) * u(smallest)) >> 12;
-                    radius = to_float(static_cast<long double>(scaled));
+                    radius = to_float(static_cast<ot_ext>(scaled));
                 }
                 if ((flags & 2) != 0) {
-                    radius = to_float(round(static_cast<long double>(radius) * as_float(kSphereScale)));
+                    radius = to_float(round(static_cast<ot_ext>(radius) * as_float(kSphereScale)));
                 }
                 const auto plane_shorts = [this](Word plane, std::int32_t out[3]) {
                     const RuntimeShortVector3View normal(m_, plane < 3 ? kPlanesA + 6 * plane : kPlanesB + 6 * (plane - 3));
@@ -534,14 +534,14 @@ void M3dKit::cull_objects_to_view(Word objects, Word mask) {
                     }
                     std::int32_t n[3];
                     plane_shorts(plane, n);
-                    long double sum = round(round(round(static_cast<long double>(static_cast<float>(n[2])) * step) * rel[2]) + round(round(static_cast<long double>(static_cast<float>(n[1])) * step) * rel[1]));
-                    sum = round(sum + round(round(static_cast<long double>(static_cast<float>(n[0])) * step) * rel[0]));
+                    ot_ext sum = round(round(round(static_cast<ot_ext>(static_cast<float>(n[2])) * step) * rel[2]) + round(round(static_cast<ot_ext>(static_cast<float>(n[1])) * step) * rel[1]));
+                    sum = round(sum + round(round(static_cast<ot_ext>(static_cast<float>(n[0])) * step) * rel[0]));
                     if (plane == 0) {
-                        sum = round(sum + round(static_cast<long double>(global_short(m_, kNearOffset)) * as_float(kOffsetScale)));
+                        sum = round(sum + round(static_cast<ot_ext>(global_short(m_, kNearOffset)) * as_float(kOffsetScale)));
                     } else if (plane == 1) {
-                        sum = round(sum + static_cast<long double>(global_short(m_, kFarOffset)));
+                        sum = round(sum + static_cast<ot_ext>(global_short(m_, kFarOffset)));
                     }
-                    if (sum < -static_cast<long double>(radius)) {
+                    if (sum < -static_cast<ot_ext>(radius)) {
                         outside = true;
                     }
                 }
@@ -550,8 +550,8 @@ void M3dKit::cull_objects_to_view(Word objects, Word mask) {
                     float box_high[3];
                     float box_low[3];
                     for (Word k = 0; k < 3; ++k) {
-                        box_high[k] = to_float(round(static_cast<long double>(model.bounds(2 * k + 1)) + rel[k]));
-                        box_low[k] = to_float(round(static_cast<long double>(model.bounds(2 * k)) + rel[k]));
+                        box_high[k] = to_float(round(static_cast<ot_ext>(model.bounds(2 * k + 1)) + rel[k]));
+                        box_low[k] = to_float(round(static_cast<ot_ext>(model.bounds(2 * k)) + rel[k]));
                     }
                     for (Word plane = 0; plane < 6 && !outside; ++plane) {
                         if (plane == 0 && (flags & 0x2000) != 0) {
@@ -559,21 +559,21 @@ void M3dKit::cull_objects_to_view(Word objects, Word mask) {
                         }
                         std::int32_t n[3];
                         plane_shorts(plane, n);
-                        const long double nx = static_cast<long double>(static_cast<float>(n[0])) * step;
-                        const long double ny = static_cast<long double>(static_cast<float>(n[1])) * step;
-                        const long double nz = static_cast<long double>(static_cast<float>(n[2])) * step;
-                        long double offset = static_cast<long double>(as_float(kDefaultOffset));
+                        const ot_ext nx = static_cast<ot_ext>(static_cast<float>(n[0])) * step;
+                        const ot_ext ny = static_cast<ot_ext>(static_cast<float>(n[1])) * step;
+                        const ot_ext nz = static_cast<ot_ext>(static_cast<float>(n[2])) * step;
+                        ot_ext offset = static_cast<ot_ext>(as_float(kDefaultOffset));
                         if (plane == 0) {
-                            offset = round(static_cast<long double>(global_short(m_, kNearOffset)) * as_float(kOffsetScale));
+                            offset = round(static_cast<ot_ext>(global_short(m_, kNearOffset)) * as_float(kOffsetScale));
                         } else if (plane == 1) {
-                            offset = static_cast<long double>(global_short(m_, kFarOffset));
+                            offset = static_cast<ot_ext>(global_short(m_, kFarOffset));
                         }
                         bool all_beyond = true;
                         for (Word corner = 0; corner < 8 && all_beyond; ++corner) {
                             const float c[3] = {(corner & 4) ? box_low[0] : box_high[0], (corner & 2) ? box_low[1] : box_high[1], (corner & 1) ? box_low[2] : box_high[2]};
-                            long double dot = round(round(nz * c[2]) + round(nx * c[0]));
+                            ot_ext dot = round(round(nz * c[2]) + round(nx * c[0]));
                             dot = round(dot + round(ny * c[1]));
-                            all_beyond = round(dot + offset) < -static_cast<long double>(radius);
+                            all_beyond = round(dot + offset) < -static_cast<ot_ext>(radius);
                         }
                         if (all_beyond) {
                             outside = true;

@@ -157,7 +157,7 @@ inline std::uint32_t f32_to_bits(float value) {
     return bits;
 }
 
-inline float store_f32_x87(long double value) {
+inline float store_f32_x87(ot_ext value) {
     // The retail code performs the linear operation in x87 precision, then
     // stores the result to a float scratch word before perspective math.
     return static_cast<float>(value);
@@ -166,25 +166,25 @@ inline float store_f32_x87(long double value) {
 inline CommonVertexTransformProducerResultRaw build_common_vertex_transform(
     const CommonVertexTransformProducerInputRaw& input) {
     CommonVertexTransformProducerResultRaw result;
-    constexpr long double q12_scale = 1.0L / 4096.0L;
+    constexpr ot_ext q12_scale = OT_L(1.0) / OT_L(4096.0);
 
     for (std::size_t index = 0; index < 9; ++index) {
         result.transform.linear_bits[index] = f32_to_bits(
-            store_f32_x87(static_cast<long double>(input.object_basis_q12[index])
+            store_f32_x87(static_cast<ot_ext>(input.object_basis_q12[index])
                           * q12_scale));
     }
 
     std::array<float, 9> view_basis{};
     for (std::size_t index = 0; index < 9; ++index) {
         view_basis[index] = store_f32_x87(
-            static_cast<long double>(input.view_basis_q12[index]) * q12_scale);
+            static_cast<ot_ext>(input.view_basis_q12[index]) * q12_scale);
     }
 
     for (std::size_t row = 0; row < 3; ++row) {
-        long double value = 0.0L;
+        ot_ext value = OT_L(0.0);
         for (std::size_t column = 0; column < 3; ++column) {
-            value += static_cast<long double>(view_basis[row * 3 + column])
-                * static_cast<long double>(input.relative_translation[column]);
+            value += static_cast<ot_ext>(view_basis[row * 3 + column])
+                * static_cast<ot_ext>(input.relative_translation[column]);
         }
         result.transform.bias_bits[row] = f32_to_bits(store_f32_x87(value));
     }
@@ -243,30 +243,30 @@ inline CommonVertexProjectionResultRaw project_common_vertex(
     std::uint32_t state_flags = 0,
     float near_limit = 10.0f,
     float far_limit = 20512000.0f) {
-    const long double x = source.x;
-    const long double y = source.y;
-    const long double z = source.z;
-    const std::array<long double, 3> input{x, y, z};
+    const ot_ext x = source.x;
+    const ot_ext y = source.y;
+    const ot_ext z = source.z;
+    const std::array<ot_ext, 3> input{x, y, z};
 
     CommonVertexProjectionResultRaw result;
     for (std::size_t row = 0; row < 3; ++row) {
-        long double value = f32_from_bits(transform.bias_bits[row]);
+        ot_ext value = f32_from_bits(transform.bias_bits[row]);
         for (std::size_t column = 0; column < 3; ++column) {
-            value += static_cast<long double>(f32_from_bits(
+            value += static_cast<ot_ext>(f32_from_bits(
                 transform.linear_bits[row * 3 + column])) * input[column];
         }
         result.pre_perspective[row] = store_f32_x87(value);
     }
 
     const float reciprocal_depth = store_f32_x87(
-        static_cast<long double>(f32_from_bits(transform.depth_scale_bits))
+        static_cast<ot_ext>(f32_from_bits(transform.depth_scale_bits))
         / result.pre_perspective[2]);
     const float projected_x = store_f32_x87(
-        static_cast<long double>(reciprocal_depth)
+        static_cast<ot_ext>(reciprocal_depth)
             * result.pre_perspective[0]
         + f32_from_bits(transform.center_x_bits));
     const float projected_y = store_f32_x87(
-        static_cast<long double>(reciprocal_depth)
+        static_cast<ot_ext>(reciprocal_depth)
             * result.pre_perspective[1]
         + f32_from_bits(transform.center_y_bits));
 
@@ -339,11 +339,11 @@ struct LookAngles {
     std::uint16_t third{};
 };
 
-inline Raw truncate_x87_result(long double value) {
+inline Raw truncate_x87_result(ot_ext value) {
     // 0x5004f4 changes the x87 control word to round-toward-zero and uses
     // FISTP. std::trunc expresses that conversion without accidental nearby
     // rounding. Values used by the original helpers fit in signed 32 bits.
-    const long double truncated = std::trunc(value);
+    const ot_ext truncated = std::trunc(value);
     if (truncated > std::numeric_limits<Raw>::max()) {
         return std::numeric_limits<Raw>::max();
     }
@@ -364,18 +364,18 @@ inline Raw shift_left_12(Raw value) {
 inline Raw atan_ratio_to_angle(Raw ratio_q12) {
     // 0x4e8580: fild ratio; multiply by 1/4096; fpatan; multiply by
     // 4096/(2*pi); x87 conversion truncates toward zero in 0x5004f4.
-    const long double ratio = static_cast<long double>(ratio_q12)
-        * static_cast<long double>(kOneOver4096);
-    return truncate_x87_result(std::atan(ratio) * static_cast<long double>(kRadiansToAngle));
+    const ot_ext ratio = static_cast<ot_ext>(ratio_q12)
+        * static_cast<ot_ext>(kOneOver4096);
+    return truncate_x87_result(std::atan(ratio) * static_cast<ot_ext>(kRadiansToAngle));
 }
 
 inline Raw acos_ratio_to_angle(Raw ratio_q12) {
     // 0x004ca0a0 -> 0x00500db0: fild(dot), multiply by 1/4096, compute
     // acos through the x87 atan identity, multiply by 4096/(2*pi), and
     // truncate toward zero.
-    const long double ratio = static_cast<long double>(ratio_q12)
-        * static_cast<long double>(kOneOver4096);
-    return truncate_x87_result(std::acos(ratio) * static_cast<long double>(kRadiansToAngle));
+    const ot_ext ratio = static_cast<ot_ext>(ratio_q12)
+        * static_cast<ot_ext>(kOneOver4096);
+    return truncate_x87_result(std::acos(ratio) * static_cast<ot_ext>(kRadiansToAngle));
 }
 
 inline Raw sin_angle_q12(Raw angle) {
@@ -383,17 +383,17 @@ inline Raw sin_angle_q12(Raw angle) {
     // (angle / 4096) * 2*pi, scales by 4096, then truncates via 0x5004f4.
     const Raw normalized = static_cast<Raw>(static_cast<std::uint32_t>(angle) & kAngleMask);
     return truncate_x87_result(
-        std::sin(static_cast<long double>(normalized) * static_cast<long double>(kOneOver4096)
-            * static_cast<long double>(kTwoPi))
-        * 4096.0L);
+        std::sin(static_cast<ot_ext>(normalized) * static_cast<ot_ext>(kOneOver4096)
+            * static_cast<ot_ext>(kTwoPi))
+        * OT_L(4096.0));
 }
 
 inline Raw cos_angle_q12(Raw angle) {
     const Raw normalized = static_cast<Raw>(static_cast<std::uint32_t>(angle) & kAngleMask);
     return truncate_x87_result(
-        std::cos(static_cast<long double>(normalized) * static_cast<long double>(kOneOver4096)
-            * static_cast<long double>(kTwoPi))
-        * 4096.0L);
+        std::cos(static_cast<ot_ext>(normalized) * static_cast<ot_ext>(kOneOver4096)
+            * static_cast<ot_ext>(kTwoPi))
+        * OT_L(4096.0));
 }
 
 inline Raw sar12_world(Raw value) {
@@ -411,17 +411,17 @@ inline Raw horizontal_range_q4(const Q16Vec3& delta) {
     if (square <= 0) {
         return 0;
     }
-    return truncate_x87_result(std::sqrt(static_cast<long double>(square)));
+    return truncate_x87_result(std::sqrt(static_cast<ot_ext>(square)));
 }
 
 // 0x004f5f90: x87 dot product of two three-word integer vectors, scaled by
 // 1/4096 and truncated through the shared return helper. This is used by the
 // follow routine for angular/state thresholds; it is not a vector length.
 inline Raw dot_q12_x87(const Q12Vec3& first, const Q12Vec3& second) {
-    const long double dot = static_cast<long double>(first.x) * second.x
-        + static_cast<long double>(first.y) * second.y
-        + static_cast<long double>(first.z) * second.z;
-    return truncate_x87_result(dot * static_cast<long double>(kOneOver4096));
+    const ot_ext dot = static_cast<ot_ext>(first.x) * second.x
+        + static_cast<ot_ext>(first.y) * second.y
+        + static_cast<ot_ext>(first.z) * second.z;
+    return truncate_x87_result(dot * static_cast<ot_ext>(kOneOver4096));
 }
 
 // Reproduces 0x004c9770. Inputs are the original world-position words; the
@@ -895,14 +895,14 @@ inline Q12Vec3 transform_matrix_q12_trunc(
     const std::array<std::int16_t, 9>& matrix,
     const std::array<Raw, 3>& vector) {
     const auto dot = [&](std::size_t row) {
-        return static_cast<long double>(matrix[row * 3]) * vector[0]
-            + static_cast<long double>(matrix[row * 3 + 1]) * vector[1]
-            + static_cast<long double>(matrix[row * 3 + 2]) * vector[2];
+        return static_cast<ot_ext>(matrix[row * 3]) * vector[0]
+            + static_cast<ot_ext>(matrix[row * 3 + 1]) * vector[1]
+            + static_cast<ot_ext>(matrix[row * 3 + 2]) * vector[2];
     };
     return {
-        truncate_x87_result(dot(0) * static_cast<long double>(kOneOver4096)),
-        truncate_x87_result(dot(1) * static_cast<long double>(kOneOver4096)),
-        truncate_x87_result(dot(2) * static_cast<long double>(kOneOver4096)),
+        truncate_x87_result(dot(0) * static_cast<ot_ext>(kOneOver4096)),
+        truncate_x87_result(dot(1) * static_cast<ot_ext>(kOneOver4096)),
+        truncate_x87_result(dot(2) * static_cast<ot_ext>(kOneOver4096)),
     };
 }
 
@@ -915,14 +915,14 @@ inline Q12Vec3 camera_transform_matrix_q12_trunc(
     const std::array<std::int16_t, 9>& matrix,
     const std::array<Raw, 3>& vector) {
     const auto dot = [&](std::size_t row) {
-        return static_cast<long double>(matrix[row * 3]) * vector[0]
-            + static_cast<long double>(matrix[row * 3 + 1]) * vector[1]
-            + static_cast<long double>(matrix[row * 3 + 2]) * vector[2];
+        return static_cast<ot_ext>(matrix[row * 3]) * vector[0]
+            + static_cast<ot_ext>(matrix[row * 3 + 1]) * vector[1]
+            + static_cast<ot_ext>(matrix[row * 3 + 2]) * vector[2];
     };
     return {
-        truncate_x87_result(dot(1) * static_cast<long double>(kOneOver4096)),
-        truncate_x87_result(dot(2) * static_cast<long double>(kOneOver4096)),
-        truncate_x87_result(dot(0) * static_cast<long double>(kOneOver4096)),
+        truncate_x87_result(dot(1) * static_cast<ot_ext>(kOneOver4096)),
+        truncate_x87_result(dot(2) * static_cast<ot_ext>(kOneOver4096)),
+        truncate_x87_result(dot(0) * static_cast<ot_ext>(kOneOver4096)),
     };
 }
 
@@ -975,7 +975,7 @@ inline std::uint32_t isqrt_u32_x87(std::uint32_t value) {
         return 0;
     }
     return static_cast<std::uint32_t>(truncate_x87_result(
-        std::sqrt(static_cast<long double>(value))));
+        std::sqrt(static_cast<ot_ext>(value))));
 }
 
 inline std::int32_t arithmetic_shift_right_one(std::int32_t value) {

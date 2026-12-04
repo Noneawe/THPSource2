@@ -150,12 +150,18 @@ extern const std::size_t kNativeCount;
 
 // The x87 unit. The caller's control word decides the precision the Kits emulate (the game runs
 // the render thread at 24 bits); the Kits' own long double arithmetic needs the full 64 bits.
+#ifndef OT_HAS_X87
+// no x87 unit in use: the control word is only a number the callers save and restore
+inline std::uint16_t x87_control() { return 0x027f; }
+inline void x87_load(std::uint16_t) {}
+#else
 inline std::uint16_t x87_control() {
     std::uint16_t word;
     __asm__ volatile("fnstcw %0" : "=m"(word));
     return word;
 }
 inline void x87_load(std::uint16_t word) { __asm__ volatile("fldcw %0" : : "m"(word)); }
+#endif
 
 // the control word of the retail code that called the innermost native on this thread: the live host
 // restores it around a service call, so the callee runs as when retail called it

@@ -90,15 +90,15 @@ void MathKit::leading_zero_count(std::uint32_t value) {
 // 0x004e22f0: OTZ = the average of SZ0..SZ3 as the retail x87 sequence computes it: (sum * 1024 / 4096) truncated, then divided by 4 again (MAC0 gets the quotient, OTZ its clamp to 16 bits)
 void MathKit::average_z4() {
     const RuntimeGteRegisterFileView g(m_, kRegisters);
-    long double sum = 0;
+    ot_ext sum = 0;
     for (std::uint32_t k = 0; k < 4; ++k) {
-        sum += static_cast<long double>(g.sz(k));
+        sum += static_cast<ot_ext>(g.sz(k));
     }
-    std::int32_t quarter = x87::ftol(sum * 1024.0L * x87::kInvQ12);
+    std::int32_t quarter = x87::ftol(sum * OT_L(1024.0) * x87::kInvQ12);
     quarter += (quarter >> 31) & 3;
     const std::int32_t mac0 = quarter >> 2;
     g.set_mac0_copy(static_cast<std::uint32_t>(mac0));
-    const std::uint32_t top = static_cast<std::uint32_t>(x87::ftol(65536.0L - 1.0L)) & 0xffff;
+    const std::uint32_t top = static_cast<std::uint32_t>(x87::ftol(OT_L(65536.0) - OT_L(1.0))) & 0xffff;
     const std::uint32_t low = static_cast<std::uint32_t>(mac0) & 0xffff;
     g.set_otz(static_cast<std::uint16_t>(low > top ? top : low));
 }
@@ -269,7 +269,7 @@ void MathKit::project_vertex(std::uint32_t vector, std::size_t sz_index, std::si
     if (z < 0) {
         z = 0;
     } else {
-        const std::int32_t top = x87::ftol(65536.0L - 1.0L) & 0xffff;
+        const std::int32_t top = x87::ftol(OT_L(65536.0) - OT_L(1.0)) & 0xffff;
         if (z > top) {
             z = top;
         }

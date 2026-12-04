@@ -40,10 +40,17 @@
 
 namespace {
 
+// OPENTONY_GLES: OpenGL ES 3.1 for devices with no desktop GL (Mali, libmali). No multisampling, supersampling, ambient occlusion or atmosphere there yet.
+#ifdef OPENTONY_GLES
+#define OT_GL_DESKTOP_FUNCTIONS(X)
+#else
+#define OT_GL_DESKTOP_FUNCTIONS(X) X(glClearDepth) X(glProvokingVertex) X(glGetTexImage) X(glTexImage2DMultisample) X(glDrawBuffer)
+#endif
+
 // OpenGL entry points, resolved through SDL_GL_GetProcAddress.
 #define OT_GL_FUNCTIONS(X)                                                                                         \
     X(glGetString) X(glGetError) X(glViewport) X(glScissor) X(glEnable) X(glDisable) X(glClearColor)              \
-    X(glClearDepth) X(glClear) X(glBlendFuncSeparate) X(glBlendEquation) X(glDepthFunc) X(glDepthMask)            \
+    X(glClear) X(glBlendFuncSeparate) X(glBlendEquation) X(glDepthFunc) X(glDepthMask)            \
     X(glFinish) X(glGenTextures) X(glDeleteTextures) X(glBindTexture) X(glTexImage2D) X(glTexSubImage2D) X(glTexParameteri)  \
     X(glPixelStorei) X(glActiveTexture) X(glReadPixels) X(glCreateShader) X(glShaderSource) X(glCompileShader)    \
     X(glGetShaderiv) X(glGetShaderInfoLog) X(glCreateProgram) X(glAttachShader) X(glLinkProgram)                  \
@@ -53,17 +60,122 @@ namespace {
     X(glBindFramebuffer) X(glFramebufferRenderbuffer) X(glGenRenderbuffers) X(glBindRenderbuffer)                 \
     X(glRenderbufferStorage) X(glCheckFramebufferStatus) X(glBlitFramebuffer) X(glDeleteFramebuffers)             \
     X(glDeleteRenderbuffers) X(glDeleteBuffers) X(glDeleteVertexArrays) X(glDeleteProgram) X(glDeleteShader)      \
-    X(glProvokingVertex) X(glDrawArrays) X(glGetIntegerv) X(glRenderbufferStorageMultisample)                      \
+    X(glDrawArrays) X(glGetIntegerv) X(glRenderbufferStorageMultisample)                      \
     X(glFramebufferTexture2D) X(glUniform2f)                                                                       \
     X(glGenerateMipmap) X(glGetFloatv) X(glGetStringi) X(glGenSamplers) X(glDeleteSamplers) X(glBindSampler)      \
-    X(glSamplerParameteri) X(glSamplerParameterf) X(glGetTexImage) X(glTexImage2DMultisample) X(glDrawBuffer) X(glReadBuffer) X(glUniform2i) X(glUniform4fv)
+    X(glSamplerParameteri) X(glSamplerParameterf) OT_GL_DESKTOP_FUNCTIONS(X) X(glReadBuffer) X(glUniform2i) X(glUniform4fv)
 
 struct GlApi {
 #define OT_GL_POINTER(name) decltype(&::name) name;
     OT_GL_FUNCTIONS(OT_GL_POINTER)
 #undef OT_GL_POINTER
+#ifdef OPENTONY_GLES
+    decltype(&::glClearDepth) glClearDepth;
+    decltype(&::glProvokingVertex) glProvokingVertex;
+    decltype(&::glGetTexImage) glGetTexImage;
+    decltype(&::glTexImage2DMultisample) glTexImage2DMultisample;
+    decltype(&::glDrawBuffer) glDrawBuffer;
+#endif
 };
 GlApi gl;
+
+#ifdef OPENTONY_GLES
+// BGRA pixels: EXT_texture_format_BGRA8888 / EXT_read_format_bgra take them with BGRA as the internal format too and bytes as the type (the same bytes as 8_8_8_8_REV)
+constexpr GLenum kBgraEs = 0x80E1;
+struct EsReal {
+    decltype(&::glTexImage2D) tex_image;
+    decltype(&::glTexSubImage2D) tex_sub_image;
+    decltype(&::glReadPixels) read_pixels;
+    void(APIENTRY *clear_depth)(GLfloat);
+    decltype(&::glGetTexLevelParameteriv) level_parameter;
+    GLuint read_framebuffer;
+};
+EsReal es = {};
+
+void APIENTRY es_tex_image(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format, GLenum type, const void *pixels) {
+    if (format == kBgraEs) {
+        internal = static_cast<GLint>(kBgraEs);
+        type = GL_UNSIGNED_BYTE;
+    }
+    es.tex_image(target, level, internal, w, h, border, format, type, pixels);
+}
+void APIENTRY es_tex_sub_image(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, const void *pixels) {
+    // the game's 16-bit texels: ES has none of the _REV layouts and a BGRA texture takes BGRA only, so they are widened here (rows are tight: the callers give no row length)
+    if (type == GL_UNSIGNED_SHORT_1_5_5_5_REV || type == GL_UNSIGNED_SHORT_4_4_4_4_REV || type == GL_UNSIGNED_SHORT_5_6_5) {
+        static uint32_t *wide = 0;
+        static size_t room = 0;
+        const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+        if (count > room) {
+            uint32_t *grown = static_cast<uint32_t *>(realloc(wide, count * 4u));
+            if (grown == 0) {
+                return;
+            }
+            wide = grown;
+            room = count;
+        }
+        const uint16_t *in = static_cast<const uint16_t *>(pixels);
+        for (size_t i = 0; i < count; ++i) {
+            const uint32_t v = in[i];
+            uint32_t a = 255u, r, g, b;
+            if (type == GL_UNSIGNED_SHORT_1_5_5_5_REV) {
+                a = (v >> 15) * 255u;
+                r = (((v >> 10) & 31u) * 255u + 15u) / 31u;
+                g = (((v >> 5) & 31u) * 255u + 15u) / 31u;
+                b = ((v & 31u) * 255u + 15u) / 31u;
+            } else if (type == GL_UNSIGNED_SHORT_4_4_4_4_REV) {
+                a = (v >> 12) * 17u;
+                r = ((v >> 8) & 15u) * 17u;
+                g = ((v >> 4) & 15u) * 17u;
+                b = (v & 15u) * 17u;
+            } else {
+                r = (((v >> 11) & 31u) * 255u + 15u) / 31u;
+                g = (((v >> 5) & 63u) * 255u + 31u) / 63u;
+                b = ((v & 31u) * 255u + 15u) / 31u;
+            }
+            wide[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        es.tex_sub_image(target, level, x, y, w, h, kBgraEs, GL_UNSIGNED_BYTE, wide);
+        return;
+    }
+    es.tex_sub_image(target, level, x, y, w, h, format, format == kBgraEs ? static_cast<GLenum>(GL_UNSIGNED_BYTE) : type, pixels);
+}
+void APIENTRY es_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void *pixels) {
+    es.read_pixels(x, y, w, h, format, format == kBgraEs ? static_cast<GLenum>(GL_UNSIGNED_BYTE) : type, pixels);
+}
+void APIENTRY es_clear_depth(GLdouble depth) { es.clear_depth(static_cast<GLfloat>(depth)); }
+void APIENTRY es_provoking_vertex(GLenum) {}   // ES takes the last vertex: the draw queue turns flat triangles round
+void APIENTRY es_tex_image_multisample(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLboolean) {}
+void APIENTRY es_draw_buffer(GLenum) {}
+// level `level` of the bound 2D texture, read through a framebuffer of its own
+void APIENTRY es_get_tex_image(GLenum, GLint level, GLenum format, GLenum, void *pixels) {
+    GLint texture = 0, w = 0, h = 0, before = 0;
+    gl.glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+    gl.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &before);
+    es.level_parameter(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &w);
+    es.level_parameter(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &h);
+    if (es.read_framebuffer == 0) {
+        gl.glGenFramebuffers(1, &es.read_framebuffer);
+    }
+    gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, es.read_framebuffer);
+    gl.glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, static_cast<GLuint>(texture), level);
+    es.read_pixels(0, 0, w, h, format, GL_UNSIGNED_BYTE, pixels);
+    gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(before));
+}
+#endif
+
+#ifdef OPENTONY_GLES
+#define OT_BGRA ".bgra"
+constexpr GLint kColourSize = 4;
+#else
+#define OT_BGRA ""
+constexpr GLint kColourSize = GL_BGRA;
+#endif
+
+#ifdef OPENTONY_GLES
+constexpr int kContextMinor = 1, kContextProfile = SDL_GL_CONTEXT_PROFILE_ES;
+#else
+constexpr int kContextMinor = 3, kContextProfile = SDL_GL_CONTEXT_PROFILE_CORE;
+#endif
 
 const char *kVertexShader =
     "#version 330 core\n"
@@ -79,8 +191,8 @@ const char *kVertexShader =
     "    vec2 ndc = vec2(pixel.x / u_target.x * 2.0 - 1.0, 1.0 - pixel.y / u_target.y * 2.0);\n"
     "    float w = (u_target.z != 0.0 && a_position.w > 0.0) ? 1.0 / a_position.w : 1.0;\n"
     "    gl_Position = vec4(ndc * w, (a_position.z * 2.0 - 1.0) * w, w);\n"
-    "    v_color = a_color;\n"
-    "    v_flat_color = a_color;\n"
+    "    v_color = a_color" OT_BGRA ";\n"
+    "    v_flat_color = a_color" OT_BGRA ";\n"
     "    v_uv = a_uv;\n"
     "}\n";
 
@@ -138,8 +250,8 @@ const char *kAtmosphereVertexShader =
     "    vec2 ndc = vec2(pixel.x / u_target.x * 2.0 - 1.0, 1.0 - pixel.y / u_target.y * 2.0);\n"
     "    float w = (u_target.z != 0.0 && a_position.w > 0.0) ? 1.0 / a_position.w : 1.0;\n"
     "    gl_Position = vec4(ndc * w, (a_position.z * 2.0 - 1.0) * w, w);\n"
-    "    v_color = a_color;\n"
-    "    v_flat_color = a_color;\n"
+    "    v_color = a_color" OT_BGRA ";\n"
+    "    v_flat_color = a_color" OT_BGRA ";\n"
     "    v_uv = a_uv;\n"
     "    v_fog = a_specular.a;\n"
     "}\n";
@@ -1033,6 +1145,26 @@ bool load_gl() {
     }
     OT_GL_FUNCTIONS(OT_GL_RESOLVE)
 #undef OT_GL_RESOLVE
+#ifdef OPENTONY_GLES
+    es = {};
+    es.clear_depth = reinterpret_cast<decltype(es.clear_depth)>(OT_SDL(SDL_GL_GetProcAddress)("glClearDepthf"));
+    es.level_parameter = reinterpret_cast<decltype(es.level_parameter)>(OT_SDL(SDL_GL_GetProcAddress)("glGetTexLevelParameteriv"));
+    if (es.clear_depth == 0 || es.level_parameter == 0) {
+        set_error("OpenGL ES lacks glClearDepthf or glGetTexLevelParameteriv");
+        complete = false;
+    }
+    es.tex_image = gl.glTexImage2D;
+    es.tex_sub_image = gl.glTexSubImage2D;
+    es.read_pixels = gl.glReadPixels;
+    gl.glTexImage2D = es_tex_image;
+    gl.glTexSubImage2D = es_tex_sub_image;
+    gl.glReadPixels = es_read_pixels;
+    gl.glClearDepth = es_clear_depth;
+    gl.glProvokingVertex = es_provoking_vertex;
+    gl.glGetTexImage = es_get_tex_image;
+    gl.glTexImage2DMultisample = es_tex_image_multisample;
+    gl.glDrawBuffer = es_draw_buffer;
+#endif
     return complete;
 }
 
@@ -1219,7 +1351,13 @@ void stop_driver_messages() {
 GLuint compile(GLenum type, const char *source) {
     const uint64_t from = OT_SDL(SDL_GetPerformanceCounter)();
     GLuint shader = gl.glCreateShader(type);
+#ifdef OPENTONY_GLES
+    const char *body = strchr(source, '\n');
+    const char *parts[2] = {"#version 310 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n", body != 0 ? body + 1 : source};
+    gl.glShaderSource(shader, 2, parts, 0);
+#else
     gl.glShaderSource(shader, 1, &source, 0);
+#endif
     gl.glCompileShader(shader);
     GLint ok = 0;
     gl.glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);   // the status waits for the compile: the time below is the compile's
@@ -1583,9 +1721,9 @@ bool create_target(int32_t width, int32_t height) {
         gl.glBindFramebuffer(GL_FRAMEBUFFER, g_framebuffer);
     }
     if (g_samples != 0) {
-        gl.glEnable(GL_MULTISAMPLE);
+        if (kContextProfile != SDL_GL_CONTEXT_PROFILE_ES) gl.glEnable(GL_MULTISAMPLE);
     } else {
-        gl.glDisable(GL_MULTISAMPLE);
+        if (kContextProfile != SDL_GL_CONTEXT_PROFILE_ES) gl.glDisable(GL_MULTISAMPLE);
     }
     gl.glViewport(0, 0, width, height);
     g_target_width = width;
@@ -2134,7 +2272,7 @@ int OT_HAL_CALL video_init(const OtHalVideoMode *mode) {
     gl.glGenBuffers(1, &g_vertex_buffer);
     gl.glBindBuffer(GL_ARRAY_BUFFER, g_vertex_buffer);
     gl.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(OtHalVertex), reinterpret_cast<void *>(0));
-    gl.glVertexAttribPointer(1, GL_BGRA, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(OtHalVertex), reinterpret_cast<void *>(16));
+    gl.glVertexAttribPointer(1, kColourSize, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(OtHalVertex), reinterpret_cast<void *>(16));
     gl.glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(OtHalVertex), reinterpret_cast<void *>(24));
     gl.glEnableVertexAttribArray(0);
     gl.glEnableVertexAttribArray(1);
@@ -3827,7 +3965,12 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
     // a sky draw widens the band its own uniform shows (each one sees the draws before it and itself): it is a run of its own, drawn at once
     const bool sky = run.atmosphere && cls == OT_HAL_ATMOSPHERE_SKY && g_atmo_look.sky_horizon[3] > 0.5f && g_atmo_look.projection[0] > 0.0f;
     // with OT_GL_BATCH=0 every draw is drawn as it came, in its own call, at once
-    const bool listed = g_batching == 1 && (topology == OT_HAL_TRIANGLES || topology == OT_HAL_TRIANGLE_FAN);
+#ifdef OPENTONY_GLES
+    const bool turn_flat = (state->flags & OT_HAL_DRAW_FLAT) != 0;   // a flat strip is not handled: its colour comes from another vertex than on desktop
+#else
+    const bool turn_flat = false;
+#endif
+    const bool listed = (g_batching == 1 || turn_flat) && (topology == OT_HAL_TRIANGLES || topology == OT_HAL_TRIANGLE_FAN);
     run.topology = listed ? static_cast<uint32_t>(OT_HAL_TRIANGLES) : topology;
     run.open = listed && !sky;
     if (sky) {
@@ -3857,9 +4000,21 @@ void draw_impl(const OtHalDrawState *state, uint32_t topology, const OtHalVertex
     if (listed && topology == OT_HAL_TRIANGLE_FAN) {
         // triangle i of the fan as (i + 1, i + 2, 0): under the first vertex convention vertex i + 1 gives a flat draw its colour, and this is the order the driver cuts a fan in
         for (uint32_t i = 0; i + 2u < count; ++i) {
+            if (turn_flat) {
+                *out++ = vertices[i + 2u];
+                *out++ = vertices[0];
+                *out++ = vertices[i + 1u];
+            } else {
+                *out++ = vertices[i + 1u];
+                *out++ = vertices[i + 2u];
+                *out++ = vertices[0];
+            }
+        }
+    } else if (turn_flat && listed) {
+        for (uint32_t i = 0; i + 2u < queued; i += 3u) {
             *out++ = vertices[i + 1u];
             *out++ = vertices[i + 2u];
-            *out++ = vertices[0];
+            *out++ = vertices[i];
         }
     } else {
         memcpy(out, vertices, static_cast<size_t>(queued) * sizeof(OtHalVertex));
@@ -4340,8 +4495,8 @@ extern "C" void ot_hal_sdl_video_gl_lit_textures(const char *overrides) {
 
 extern "C" void ot_hal_sdl_video_gl_hints(void) {
     OT_SDL(SDL_GL_SetAttribute)(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    OT_SDL(SDL_GL_SetAttribute)(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    OT_SDL(SDL_GL_SetAttribute)(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    OT_SDL(SDL_GL_SetAttribute)(SDL_GL_CONTEXT_MINOR_VERSION, kContextMinor);
+    OT_SDL(SDL_GL_SetAttribute)(SDL_GL_CONTEXT_PROFILE_MASK, kContextProfile);
     OT_SDL(SDL_GL_SetAttribute)(SDL_GL_DOUBLEBUFFER, 1);
 }
 
@@ -4359,6 +4514,10 @@ extern "C" void ot_hal_sdl_video_gl_options(const OtHalSdlVideoOptions *options)
         g_pack_scanned = false; // a folder is read at the first upload that could use it
     }
     g_options = *options;
+#ifdef OPENTONY_GLES
+    g_options.samples = 0;
+    g_options.ambient_occlusion = 0;
+#endif
     g_options.texture_pack = g_pack_dir;
 }
 

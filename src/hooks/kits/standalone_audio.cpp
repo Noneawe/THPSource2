@@ -313,14 +313,14 @@ std::uint64_t tick_stamp() { return (static_cast<std::uint64_t>(retail<std::uint
 
 // ---- the arithmetic of the retail code -------------------------------------------------------------------------------------------
 // `_ftol` (VC6): truncation to a 64-bit integer, the low dword returned
-std::int32_t ftol(long double value) {
-    if (!(value > -9223372036854775808.0L && value < 9223372036854775808.0L)) {
+std::int32_t ftol(ot_ext value) {
+    if (!(value > -OT_L(9223372036854775808.0) && value < OT_L(9223372036854775808.0))) {
         return 0;
     }
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(value))));
 }
 // the result of an x87 operation at the precision control the game has set (24, 53 or 64 bits)
-long double rounded(long double value) {
+ot_ext rounded(ot_ext value) {
     switch (standalone_precision()) {
     case 0:
         return static_cast<float>(value);
@@ -340,7 +340,7 @@ void set_flags(std::uint32_t slot, std::uint32_t value) { retail<std::uint32_t>(
 // the volume of a pair of PlayStation levels in millibels: the louder one times the sound's scale times 0.4, at most 2857.14, minus 2857 (0x004f2fc9..0x004f3012)
 std::int32_t volume_mb(std::uint32_t record, std::int32_t left, std::int32_t right) {
     const std::int32_t loudest = (std::max)(left, right);
-    long double level = rounded(static_cast<long double>(loudest) * constant(record + 4));
+    ot_ext level = rounded(static_cast<ot_ext>(loudest) * constant(record + 4));
     level = rounded(level * constant(kConstVolumeScale));
     float stored = static_cast<float>(level);           // fst dword
     if (!(stored <= constant(kConstVolumeCeiling))) {
@@ -351,16 +351,16 @@ std::int32_t volume_mb(std::uint32_t record, std::int32_t left, std::int32_t rig
 // the pan: the quieter side over the louder, scaled to +-10000 (0x004f30b7..0x004f30f1)
 std::int32_t pan_mb(std::int32_t left, std::int32_t right) {
     if (right < left) {
-        return ftol(rounded(rounded(static_cast<long double>(right) / left) * constant(kConstPanLeft)));
+        return ftol(rounded(rounded(static_cast<ot_ext>(right) / left) * constant(kConstPanLeft)));
     }
     if (right > left) {
-        return ftol(rounded(rounded(static_cast<long double>(left) / right) * constant(kConstPanRight)));
+        return ftol(rounded(rounded(static_cast<ot_ext>(left) / right) * constant(kConstPanRight)));
     }
     return 0;
 }
 // the frequency from the record's pitch (0x004f3131..0x004f314c): pitch / 60 * 44100, at most 88200
 std::uint32_t frequency_of(std::uint32_t record) {
-    long double value = rounded(static_cast<long double>(static_cast<std::int32_t>(retail<std::uint32_t>(record + 8))) * constant(kConstFrequencyScale));
+    ot_ext value = rounded(static_cast<ot_ext>(static_cast<std::int32_t>(retail<std::uint32_t>(record + 8))) * constant(kConstFrequencyScale));
     value = rounded(value * constant(kConstFrequencyBase));
     const auto frequency = static_cast<std::uint32_t>(ftol(value));
     return frequency > kMaxFrequency ? kMaxFrequency : frequency;
@@ -608,7 +608,7 @@ std::uint32_t get_voice_frequency(const Args& args) {
     }
     const Buffer& buffer = g_slots[slot].buffers[dup];
     const std::uint32_t frequency = buffer.frequency != 0 ? buffer.frequency : g_slots[slot].rate;
-    long double value = rounded(static_cast<long double>(frequency) * constant(kConstFrequencyBack));
+    ot_ext value = rounded(static_cast<ot_ext>(frequency) * constant(kConstFrequencyBack));
     value = rounded(value * constant(kConstSixty));
     return static_cast<std::uint32_t>(ftol(value));
 }

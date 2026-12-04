@@ -75,13 +75,13 @@ char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 0x20) :
 
 void ResourceKit::service(std::uint32_t address, std::vector<std::uint32_t> args) {
     char name[24];
-    std::snprintf(name, sizeof name, "engine_%08x", address);
+    ot_hex_name(name, "engine_", address);
     s_.note(name, std::move(args));
 }
 
 std::uint32_t ResourceKit::service_value(std::uint32_t address) {
     char name[24];
-    std::snprintf(name, sizeof name, "engine_%08x", address);
+    ot_hex_name(name, "engine_", address);
     return static_cast<std::uint32_t>(s_.value(name));
 }
 
@@ -92,7 +92,7 @@ std::uint32_t ResourceKit::call(std::uint32_t address, std::vector<std::uint32_t
 
 std::uint32_t ResourceKit::virtual_call(std::uint32_t target, std::vector<std::uint32_t> args) {
     char name[24];
-    std::snprintf(name, sizeof name, "vcall_%08x", target);
+    ot_hex_name(name, "vcall_", target);
     s_.note(name, std::move(args));
     return static_cast<std::uint32_t>(s_.value(name));
 }

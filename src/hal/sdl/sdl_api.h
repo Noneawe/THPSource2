@@ -86,6 +86,7 @@
     X(SDL_GL_SetAttribute)       \
     X(SDL_GL_CreateContext)      \
     X(SDL_GL_MakeCurrent)        \
+    X(SDL_GL_GetCurrentContext)  \
     X(SDL_GL_GetProcAddress)     \
     X(SDL_GL_DestroyContext)     \
     X(SDL_GL_SwapWindow)         \

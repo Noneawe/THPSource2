@@ -354,13 +354,13 @@ void CoreKit::draw_player_in_front() {
     engine(0x00461bf0, {global_word(m_, kPlayer0)});
     set_global_word(m_, 0x00564378, 1);
     const auto precision = math_.precision();
-    long double scaled = mathkit::x87::round_to(precision, static_cast<long double>(skater_at(m_, global_word(m_, kPlayer0)).depth_scale_source()) * static_cast<long double>(std::bit_cast<float>(0x3b808081u)));
-    if (scaled < 0.0L) {
-        scaled = 0.0L;
-    } else if (!(scaled <= 1.0L)) {
-        scaled = 1.0L;
+    ot_ext scaled = mathkit::x87::round_to(precision, static_cast<ot_ext>(skater_at(m_, global_word(m_, kPlayer0)).depth_scale_source()) * static_cast<ot_ext>(std::bit_cast<float>(0x3b808081u)));
+    if (scaled < OT_L(0.0)) {
+        scaled = OT_L(0.0);
+    } else if (!(scaled <= OT_L(1.0))) {
+        scaled = OT_L(1.0);
     }
-    const float depth = static_cast<float>(mathkit::x87::round_to(precision, 1.0L - scaled));
+    const float depth = static_cast<float>(mathkit::x87::round_to(precision, OT_L(1.0) - scaled));
     set_global_word(m_, 0x00563a5c, std::bit_cast<Word>(depth));
     if ((engine_value(0x004cde70) & 0xff) == 0) {
         const Word software = global_word(m_, kD3dSoftware);

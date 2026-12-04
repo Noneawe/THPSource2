@@ -58,7 +58,7 @@ namespace {
     return stored;
 }
 
-[[nodiscard]] float store_f32(long double value) {
+[[nodiscard]] float store_f32(ot_ext value) {
     volatile float stored = static_cast<float>(value);
     return stored;
 }
@@ -96,11 +96,11 @@ void set_color_byte(
 [[nodiscard]] std::uint8_t interpolate_color_byte(
     std::uint8_t current,
     std::uint8_t next,
-    long double factor) {
+    ot_ext factor) {
     // The retail helper loads both bytes as unsigned integers, calls the
     // truncating __ftol, and adds the result to the current byte in AL.
     const int delta = static_cast<int>(std::trunc(
-        (static_cast<long double>(next) - current) * factor));
+        (static_cast<ot_ext>(next) - current) * factor));
     return static_cast<std::uint8_t>(
         static_cast<unsigned int>(current + delta));
 }
@@ -110,18 +110,18 @@ void set_color_byte(
     const NearClipVertex& next,
     float near_depth,
     bool textured) {
-    const long double factor =
-        (static_cast<long double>(near_depth) - current.clip_depth)
-        / (static_cast<long double>(next.clip_depth) - current.clip_depth);
+    const ot_ext factor =
+        (static_cast<ot_ext>(near_depth) - current.clip_depth)
+        / (static_cast<ot_ext>(next.clip_depth) - current.clip_depth);
     NearClipVertex result = current;
     result.clip_depth = near_depth;
     result.vertex.projected.x = store_f32(
-        (static_cast<long double>(next.vertex.projected.x)
+        (static_cast<ot_ext>(next.vertex.projected.x)
          - current.vertex.projected.x)
             * factor
         + current.vertex.projected.x);
     result.vertex.projected.y = store_f32(
-        (static_cast<long double>(next.vertex.projected.y)
+        (static_cast<ot_ext>(next.vertex.projected.y)
          - current.vertex.projected.y)
             * factor
         + current.vertex.projected.y);
@@ -142,12 +142,12 @@ void set_color_byte(
 
     if (textured) {
         result.vertex.uv[0] = store_f32(
-            (static_cast<long double>(next.vertex.uv[0])
+            (static_cast<ot_ext>(next.vertex.uv[0])
              - current.vertex.uv[0])
                 * factor
             + current.vertex.uv[0]);
         result.vertex.uv[1] = store_f32(
-            (static_cast<long double>(next.vertex.uv[1])
+            (static_cast<ot_ext>(next.vertex.uv[1])
              - current.vertex.uv[1])
                 * factor
             + current.vertex.uv[1]);
@@ -155,7 +155,7 @@ void set_color_byte(
     return result;
 }
 
-[[nodiscard]] long double winding_determinant(
+[[nodiscard]] ot_ext winding_determinant(
     const RenderPolygonPacket& polygon,
     std::size_t origin_index,
     std::size_t first,
@@ -167,17 +167,17 @@ void set_color_byte(
         polygon.vertices[first].projected;
     const RenderProjectedVertex& edge_last =
         polygon.vertices[last].projected;
-    const long double first_x =
-        static_cast<long double>(edge_first.x) - origin.x;
-    const long double first_y =
-        static_cast<long double>(edge_first.y) - origin.y;
-    const long double last_x =
-        static_cast<long double>(edge_last.x) - origin.x;
-    const long double last_y =
-        static_cast<long double>(edge_last.y) - origin.y;
+    const ot_ext first_x =
+        static_cast<ot_ext>(edge_first.x) - origin.x;
+    const ot_ext first_y =
+        static_cast<ot_ext>(edge_first.y) - origin.y;
+    const ot_ext last_x =
+        static_cast<ot_ext>(edge_last.x) - origin.x;
+    const ot_ext last_y =
+        static_cast<ot_ext>(edge_last.y) - origin.y;
 
     // This is the retail operand order: last_y * first_x - last_x * first_y.
-    const long double determinant = last_y * first_x - last_x * first_y;
+    const ot_ext determinant = last_y * first_x - last_x * first_y;
     return reverse_operands ? -determinant : determinant;
 }
 
@@ -185,15 +185,15 @@ void set_color_byte(
     // 0x005004f4 (__ftol) truncates toward zero. Do the range checks before
     // converting to an integer so extreme test fixtures remain defined on the
     // host while retaining the retail 0..0xfff result.
-    const long double rounded = static_cast<long double>(selected_depth) + 0.5L;
-    if (!(rounded > 0.0L)) {
+    const ot_ext rounded = static_cast<ot_ext>(selected_depth) + OT_L(0.5);
+    if (!(rounded > OT_L(0.0))) {
         return 0;
     }
-    if (rounded >= 16384.0L) {
+    if (rounded >= OT_L(16384.0)) {
         return kRenderDepthBucketCount - 1;
     }
-    const long double truncated = std::trunc(rounded);
-    if (!(truncated > 0.0L)) {
+    const ot_ext truncated = std::trunc(rounded);
+    if (!(truncated > OT_L(0.0))) {
         return 0;
     }
     const auto quantized = static_cast<std::size_t>(truncated) >> 2;
@@ -250,9 +250,9 @@ void adjust_depth(
     float selected = 0.0F;
     for (std::size_t index = 0; index < polygon.vertices.size(); ++index) {
         RenderProjectedVertex& projected = polygon.vertices[index].projected;
-        const long double adjusted_extended =
-            (static_cast<long double>(offset) + projected.z)
-            * static_cast<long double>(multiplier);
+        const ot_ext adjusted_extended =
+            (static_cast<ot_ext>(offset) + projected.z)
+            * static_cast<ot_ext>(multiplier);
         const float adjusted = store_f32(adjusted_extended);
         projected.z = adjusted;
         if (index == 0 || (choose_nearest ? adjusted < selected
@@ -262,9 +262,9 @@ void adjust_depth(
         if (projected.z < options.near_depth) {
             projected.z = options.near_depth;
         }
-        const long double reciprocal =
-            static_cast<long double>(options.near_depth) / projected.z;
-        if (static_cast<long double>(options.reciprocal_depth_cap)
+        const ot_ext reciprocal =
+            static_cast<ot_ext>(options.near_depth) / projected.z;
+        if (static_cast<ot_ext>(options.reciprocal_depth_cap)
             < reciprocal) {
             projected.z = options.reciprocal_depth_cap;
         } else {
@@ -500,19 +500,19 @@ RenderNearClipResult RenderPacketBuilder::clip_near_plane(
     source.reserve(polygon.vertices.size());
     for (const RenderPolygonVertex& input : polygon.vertices) {
         NearClipVertex transformed{input, 0.0F};
-        const long double reciprocal =
-            static_cast<long double>(options.projection_unit_scale)
-            / static_cast<long double>(input.projected.reciprocal_depth);
+        const ot_ext reciprocal =
+            static_cast<ot_ext>(options.projection_unit_scale)
+            / static_cast<ot_ext>(input.projected.reciprocal_depth);
         transformed.vertex.projected.x = store_f32(
-            (static_cast<long double>(input.projected.x)
+            (static_cast<ot_ext>(input.projected.x)
              - options.screen_center_x)
             * reciprocal);
         transformed.vertex.projected.y = store_f32(
-            (static_cast<long double>(input.projected.y)
+            (static_cast<ot_ext>(input.projected.y)
              - options.screen_center_y)
             * reciprocal);
         transformed.clip_depth = store_f32(
-            static_cast<long double>(options.depth_scale) * reciprocal);
+            static_cast<ot_ext>(options.depth_scale) * reciprocal);
         // The clipper uses +0xc as view depth until its final reprojection.
         transformed.vertex.projected.reciprocal_depth =
             transformed.clip_depth;
@@ -557,18 +557,18 @@ RenderNearClipResult RenderPacketBuilder::clip_near_plane(
 
             // Retail keeps this reciprocal extended for X, stores it to +0xc,
             // then reloads that f32 for Y.
-            const long double reciprocal_extended =
-                static_cast<long double>(options.depth_scale)
-                / static_cast<long double>(clip_depth);
+            const ot_ext reciprocal_extended =
+                static_cast<ot_ext>(options.depth_scale)
+                / static_cast<ot_ext>(clip_depth);
             const float reciprocal = store_f32(reciprocal_extended);
             vertex.vertex.projected.reciprocal_depth = reciprocal;
             vertex.vertex.projected.x = store_f32(
                 reciprocal_extended
-                    * static_cast<long double>(vertex.vertex.projected.x)
+                    * static_cast<ot_ext>(vertex.vertex.projected.x)
                 + options.screen_center_x);
             vertex.vertex.projected.y = store_f32(
-                static_cast<long double>(vertex.vertex.projected.y)
-                    * static_cast<long double>(reciprocal)
+                static_cast<ot_ext>(vertex.vertex.projected.y)
+                    * static_cast<ot_ext>(reciprocal)
                 + options.screen_center_y);
 
             std::uint32_t lateral_flags = 0;
@@ -668,13 +668,13 @@ RenderBucketDecision RenderPacketBuilder::classify_polygon(
         return decision;
     }
 
-    const long double first_determinant = winding_determinant(
+    const ot_ext first_determinant = winding_determinant(
         polygon, 0, 1, polygon.vertex_count - 1);
     decision.first_winding_determinant = store_f32(first_determinant);
     const bool first_is_back_facing =
         first_determinant <= options.winding_threshold;
     if (polygon.vertex_count == 4) {
-        const long double second_determinant = winding_determinant(
+        const ot_ext second_determinant = winding_determinant(
             polygon, 2, 1, 3, true);
         decision.second_winding_determinant = store_f32(second_determinant);
         const bool second_is_back_facing =

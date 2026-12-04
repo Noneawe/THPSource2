@@ -312,7 +312,12 @@ bool parse_address(const std::string& name, std::uint32_t& address) {
     for (const char* prefix : {"engine_", "vcall_"}) {
         const std::size_t length = std::strlen(prefix);
         if (name.compare(0, length, prefix) == 0 && name.size() == length + 8) {
-            address = static_cast<std::uint32_t>(std::strtoul(name.c_str() + length, nullptr, 16));
+            std::uint32_t value = 0;
+            for (std::size_t k = length; k < name.size(); ++k) {
+                const char c = name[k];
+                value = value << 4 | static_cast<std::uint32_t>(c <= '9' ? c - '0' : (c | 32) - 'a' + 10);
+            }
+            address = value;
             return true;
         }
     }

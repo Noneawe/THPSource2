@@ -574,18 +574,18 @@ int DrawKit::fog_level(float rhw) const {
         return -1;
     }
     const std::uint32_t edges = global_word(m_, kViewportEdges);
-    const auto far_edge = static_cast<long double>(half_at(m_, edges + 0xe));
-    const auto span = static_cast<long double>(half_at(m_, edges + 0xa));
-    const long double yon = f32(kFogYonScale);
-    const long double distance = round_to(Precision::k24, round_to(Precision::k24, far_edge / rhw) / round_to(Precision::k24, span * yon));
+    const auto far_edge = static_cast<ot_ext>(half_at(m_, edges + 0xe));
+    const auto span = static_cast<ot_ext>(half_at(m_, edges + 0xa));
+    const ot_ext yon = f32(kFogYonScale);
+    const ot_ext distance = round_to(Precision::k24, round_to(Precision::k24, far_edge / rhw) / round_to(Precision::k24, span * yon));
     if (distance < threshold || distance != distance) {
         return -1;
     }
-    long double fade = round_to(Precision::k24, round_to(Precision::k24, distance - threshold) / round_to(Precision::k24, static_cast<long double>(unit) - threshold));
+    ot_ext fade = round_to(Precision::k24, round_to(Precision::k24, distance - threshold) / round_to(Precision::k24, static_cast<ot_ext>(unit) - threshold));
     if (fade > unit) {   // fcom; test ah, 0x41: below, equal and unordered keep the value
         fade = unit;
     }
-    const long double scaled = round_to(Precision::k24, fade * 255.0L);
+    const ot_ext scaled = round_to(Precision::k24, fade * OT_L(255.0));
     if (scaled != scaled) {
         return 0;   // fistp of a NaN stores the integer indefinite, whose low dword (what retail keeps) is 0
     }

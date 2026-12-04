@@ -38,7 +38,7 @@ void LevelEditor::log(std::uint32_t format) { s_.note("printf_log", {format}); }
 namespace {
 std::string service_name(std::uint32_t address) {
     char buffer[24];
-    std::snprintf(buffer, sizeof buffer, "engine_%08x", address);
+    ot_hex_name(buffer, "engine_", address);
     return buffer;
 }
 }  // namespace

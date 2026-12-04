@@ -18,7 +18,7 @@ namespace opentony::runtime::pcplatform {
 // the CRT, the Win32 calls) is a named service, reported in order and answered from the scripted values of the replay: `engine_<address>` for a retail function, `win32_<name>` for an API.
 inline std::string engine_name(std::uint32_t address) {
     char buffer[24];
-    std::snprintf(buffer, sizeof buffer, "engine_%08x", address);
+    ot_hex_name(buffer, "engine_", address);
     return buffer;
 }
 
@@ -64,7 +64,7 @@ protected:
         if (s_.live()) {
             // any class's method can sit in the slot, so the live host calls the address the vtable holds (a thiscall with the object in ECX) instead of looking up a service
             char name[24];
-            std::snprintf(name, sizeof name, "vcall_%08x", target);
+            ot_hex_name(name, "vcall_", target);
             s_.note(name, std::move(args), std::move(text));
             return static_cast<std::uint32_t>(s_.value(name));
         }

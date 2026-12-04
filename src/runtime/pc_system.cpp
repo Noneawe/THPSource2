@@ -831,7 +831,7 @@ void PcSystem::build_gamma_table(std::uint32_t gamma_bits) {
     const float exponent = static_cast<float>(static_cast<double>(float_at(m_, 0x00518d70)) / static_cast<double>(gamma));
     for (std::uint32_t level = 0; level < 256; ++level) {
         const double base = static_cast<double>(level) * static_cast<double>(float_at(m_, 0x00518d74));
-        const double power = static_cast<double>(powl(static_cast<long double>(base), static_cast<long double>(exponent)));
+        const double power = static_cast<double>(powl(static_cast<ot_ext>(base), static_cast<ot_ext>(exponent)));
         const double scaled = power * static_cast<double>(float_at(m_, 0x00519938)) + static_cast<double>(float_at(m_, 0x00519948));
         std::uint32_t value = static_cast<std::uint32_t>(static_cast<std::int32_t>(scaled));
         if (value > 0xff) {

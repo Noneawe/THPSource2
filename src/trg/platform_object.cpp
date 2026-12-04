@@ -66,14 +66,14 @@ constexpr std::uint16_t kStateScaled = 0x0200;
 // 0x004f5fc0: (a * b) / 4096 through x87, truncated toward zero.
 [[nodiscard]] std::int32_t q12_mul(std::int32_t a, std::int32_t b) noexcept {
     return camera::truncate_x87_result(
-        static_cast<long double>(a) * static_cast<long double>(b) * 0.000244140625L);
+        static_cast<ot_ext>(a) * static_cast<ot_ext>(b) * OT_L(0.000244140625));
 }
 
 // 0x004f5f90: (a . b) / 4096 through x87, truncated toward zero.
 [[nodiscard]] std::int32_t q12_dot(const ScriptVec3& a, const ScriptVec3& b) noexcept {
-    const long double sum = static_cast<long double>(a[2]) * b[2] + static_cast<long double>(a[1]) * b[1]
-        + static_cast<long double>(a[0]) * b[0];
-    return camera::truncate_x87_result(sum * 0.000244140625L);
+    const ot_ext sum = static_cast<ot_ext>(a[2]) * b[2] + static_cast<ot_ext>(a[1]) * b[1]
+        + static_cast<ot_ext>(a[0]) * b[0];
+    return camera::truncate_x87_result(sum * OT_L(0.000244140625));
 }
 
 // 0x004ca9b0: components inside [-0x800, 0x800] become zero.

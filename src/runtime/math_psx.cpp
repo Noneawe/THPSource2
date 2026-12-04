@@ -114,12 +114,12 @@ void MathKit::timer_callback(std::uint32_t state_address) {
     using x87::Precision;
     using x87::round_to;
     const std::uint32_t interval = state.interval_ms();
-    const long double step = round_to(Precision::k53, round_to(Precision::k53, static_cast<long double>(interval) * f64(0x00519980)) * f64(0x00519978));
+    const ot_ext step = round_to(Precision::k53, round_to(Precision::k53, static_cast<ot_ext>(interval) * f64(0x00519980)) * f64(0x00519978));
     set_f64(kStep, static_cast<double>(step));
     state.set_accumulated_ms(state.accumulated_ms() + interval);
-    set_f64(kFrameAccumulator, static_cast<double>(round_to(Precision::k53, static_cast<long double>(f64(kFrameAccumulator)) + f64(kStep))));
+    set_f64(kFrameAccumulator, static_cast<double>(round_to(Precision::k53, static_cast<ot_ext>(f64(kFrameAccumulator)) + f64(kStep))));
     if (read_scalar<std::uint32_t>(m_, kPauseFlag) == 0 && read_scalar<std::uint32_t>(m_, kPauseFlag2) == 0) {
-        set_f64(kGameAccumulator, static_cast<double>(round_to(Precision::k53, static_cast<long double>(f64(kGameAccumulator)) + f64(kStep))));
+        set_f64(kGameAccumulator, static_cast<double>(round_to(Precision::k53, static_cast<ot_ext>(f64(kGameAccumulator)) + f64(kStep))));
     }
     write_scalar<std::uint32_t>(m_, kFrameClock, static_cast<std::uint32_t>(x87::ftol(f64(kFrameAccumulator))));
     write_scalar<std::uint32_t>(m_, kGameClock, static_cast<std::uint32_t>(x87::ftol(f64(kGameAccumulator))));

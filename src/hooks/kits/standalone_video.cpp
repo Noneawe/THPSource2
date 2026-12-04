@@ -46,6 +46,7 @@
 #include "../../hal/sdl/sdl_api.h"
 #include "../../hal/sdl/sdl_backends.h"
 #include "../../hal/sdl/sdl_video.h"
+#include "sdl/sdl_video_thread.h"
 #include "../../hal/movie.h"
 #include "../../hal/video.h"
 
@@ -330,7 +331,7 @@ void count_fps() {
             // G6: the backend's draws, vertices and the time in video_draw and in the swap, per frame over this half second
             static std::uint64_t last_draws = 0, last_gl_draws = 0, last_vertices = 0, last_draw_us = 0, last_swap_us = 0;
             static std::uint32_t last_ao = 0, last_ao_late = 0;
-            const OtHalVideoStats* stats = ot_hal_sdl_video_stats();
+            const OtHalVideoStats* stats = ot_hal_sdl_video_thread_stats();
             const double frames = static_cast<double>(g_frames_counted);
             if (stats->draws < last_draws || stats->draw_us < last_draw_us) {
                 last_draws = last_gl_draws = last_vertices = last_draw_us = last_swap_us = 0;   // the backend was restarted (a mode change): its counters began again
@@ -509,7 +510,7 @@ void screenshot_key() {
         return;
     }
     OtHalImage image{};
-    const bool as_shown = ot_hal_sdl_video_gl_capture_shown(&image) != 0;
+    const bool as_shown = ot_hal_sdl_video_thread_capture_shown(&image) != 0;
     if (!as_shown && g_inner->read_back(&image) == 0) {
         return;
     }
@@ -540,7 +541,7 @@ void pack_report() {
     if (g_inner == nullptr) {
         return;
     }
-    const OtHalVideoStats* stats = ot_hal_sdl_video_stats();
+    const OtHalVideoStats* stats = ot_hal_sdl_video_thread_stats();
     if (stats->pack_hashes != shown_hashes || stats->pack_live != shown_live || stats->pack_rejected != shown_rejected) {
         pending = true;
         changed_at = frame;
@@ -645,7 +646,7 @@ void __cdecl on_present(std::uint32_t frame, void*) {
     std::memcpy(g_walk, walk, sizeof walk);
     if (g_inner != nullptr) {
         static std::uint32_t mips = 0, cutouts = 0;
-        const OtHalVideoStats* stats = ot_hal_sdl_video_stats();
+        const OtHalVideoStats* stats = ot_hal_sdl_video_thread_stats();
         if (stats->mip_builds != mips) {
             std::printf("video: frame %u mip chains +%u (%u cut-outs), %u in all, %.0f ms in all\n", static_cast<unsigned>(frame), static_cast<unsigned>(stats->mip_builds - mips),
                         static_cast<unsigned>(stats->mip_cutouts - cutouts), static_cast<unsigned>(stats->mip_builds), static_cast<double>(stats->mip_us) / 1000.0);
@@ -863,7 +864,7 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
             std::fprintf(stderr, "video: window: %s\n", OT_SDL(SDL_GetError)());
             return false;
         }
-        g_inner = &ot_hal_sdl_video_gl;
+        g_inner = &ot_hal_sdl_video_threaded;   // passes straight through until ot_hal_sdl_video_thread_start
         // how the backend renders the mode and presents it
         OtHalSdlVideoOptions options = {};
         options.stretch = aspect.stretch ? 1 : 0;
@@ -1016,10 +1017,10 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
     // OT_ATMOSPHERE: the draw path hands the GL backend the grade of each level scene (weather.md); without the option the backend is never asked for it
     if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && *atmosphere != '\0' && g_inner != nullptr) {
         if (const auto set_sink = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalAtmosphere*))>(GetProcAddress(kits, "ot_standalone_set_atmosphere_sink"))) {
-            set_sink(&ot_hal_sdl_video_gl_atmosphere);
+            set_sink(&ot_hal_sdl_video_thread_atmosphere);
         }
         if (const auto set_cover = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalCover*))>(GetProcAddress(kits, "ot_standalone_set_cover_sink"))) {
-            set_cover(&ot_hal_sdl_video_gl_cover);   // W6: the level's cover map, for the wet ground and the settled snow
+            set_cover(&ot_hal_sdl_video_thread_cover);   // W6: the level's cover map, for the wet ground and the settled snow
         }
         // W4: the lit textures. OT_LIT_TEXTURES names the player's overrides file (`+<key>` / `-<key>` lines); the list itself is built into the backend
         std::string lit_text;
@@ -1042,6 +1043,10 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
             }
         }
         ot_hal_sdl_video_gl_lit_textures(lit_text.c_str());
+    }
+    // OT_GL_THREAD 1 | 2: the GL backend on a thread of its own, from here on (every init-time GL call is above)
+    if (const char* threaded = std::getenv("OT_GL_THREAD"); threaded != nullptr && g_inner != nullptr) {
+        ot_hal_sdl_video_thread_start(std::atoi(threaded));
     }
     std::printf("video: %s, frames to %s; window %s, input %s, audio %s, clock %s\n", g_inner != nullptr ? "SDL GL (recorded)" : "recorded only (no renderer)",
                 directory != nullptr ? directory : "(not kept)", g_inner != nullptr ? (show ? "shown" : "hidden") : "none", input_state, audio_state,

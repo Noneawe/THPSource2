@@ -231,19 +231,30 @@ void report(int code, const void* pc, const void* fault, bool write, std::uintpt
     std::fflush(stdout);
 }
 
+// the interrupted program counter and stack pointer, per CPU (aarch64 does not say here whether the fault was a write)
+#if defined(__aarch64__)
+#define OT_PC(m) ((m)->pc)
+#define OT_SP(m) ((m)->sp)
+#define OT_WRITE(m) false
+#else
+#define OT_PC(m) ((m)->gregs[REG_RIP])
+#define OT_SP(m) ((m)->gregs[REG_RSP])
+#define OT_WRITE(m) (((m)->gregs[REG_ERR] & 2) != 0)
+#endif
+
 void crash_signal(int signal, siginfo_t* info, void* context) {
     const auto* machine = &static_cast<const ucontext_t*>(context)->uc_mcontext;
-    const bool write = signal == SIGSEGV && (machine->gregs[REG_ERR] & 2) != 0;   // the page fault's error code: bit 1 is a write
+    const bool write = signal == SIGSEGV && OT_WRITE(machine);   // the page fault's error code: bit 1 is a write
     // the Windows exception code of the same fault, so a log reads the same on both systems
     const int code = signal == SIGSEGV || signal == SIGBUS ? 0xc0000005 : signal == SIGFPE ? 0xc0000094 : signal == SIGILL ? 0xc000001d : 0xc0000000 + signal;
-    report(code, reinterpret_cast<const void*>(machine->gregs[REG_RIP]), info->si_addr, write, static_cast<std::uintptr_t>(machine->gregs[REG_RSP]));
+    report(code, reinterpret_cast<const void*>(OT_PC(machine)), info->si_addr, write, static_cast<std::uintptr_t>(OT_SP(machine)));
     std::_Exit(0xc0);
 }
 
 // OT_HANG_DUMP=SECONDS: the watchdog stops the main thread with SIGUSR2; its handler reports where it was, as a crash
 void hang_signal(int, siginfo_t*, void* context) {
     const auto* machine = &static_cast<const ucontext_t*>(context)->uc_mcontext;
-    const auto sp = static_cast<std::uintptr_t>(machine->gregs[REG_RSP]);
+    const auto sp = static_cast<std::uintptr_t>(OT_SP(machine));
     if (sp >= g_stack_low && sp < g_stack_high) {   // every module on the stack, nearest first
         int printed = 0;
         for (auto word = reinterpret_cast<const std::uintptr_t*>(sp); reinterpret_cast<std::uintptr_t>(word + 1) <= g_stack_high && printed < 30; ++word) {
@@ -255,7 +266,7 @@ void hang_signal(int, siginfo_t*, void* context) {
         }
     }
     std::printf("HANG: the main thread did not finish in %u s\n", g_hang_seconds);
-    report(0x00004854, reinterpret_cast<const void*>(machine->gregs[REG_RIP]), nullptr, false, sp);
+    report(0x00004854, reinterpret_cast<const void*>(OT_PC(machine)), nullptr, false, sp);
     std::_Exit(0xc0);
 }
 

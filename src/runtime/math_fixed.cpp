@@ -156,7 +156,7 @@ std::int32_t MathKit::isqrt(std::int32_t value) {
     if (value <= 0) {
         return 0;
     }
-    return x87::ftol(r(x87::fsqrt(static_cast<long double>(value))));
+    return x87::ftol(r(x87::fsqrt(static_cast<ot_ext>(value))));
 }
 
 // (the reads and writes interleave, as retail's do: a transpose in place sees the elements it has already overwritten)
@@ -183,15 +183,15 @@ void MathKit::matrix_set_translation(std::uint32_t matrix_address, std::uint32_t
 std::int32_t MathKit::normalize(std::uint32_t vector_address, std::uint32_t out_address) {
     const RuntimeIntVector3View vector(m_, vector_address);
     const RuntimeIntVector3View out(m_, out_address);
-    const long double x = vector.x(), y = vector.y(), z = vector.z();
-    const long double sum = r(r(r(z * z) + r(y * y)) + r(x * x));
+    const ot_ext x = vector.x(), y = vector.y(), z = vector.z();
+    const ot_ext sum = r(r(r(z * z) + r(y * y)) + r(x * x));
     const std::int32_t squared = x87::ftol(sum);
     const std::int32_t length = isqrt(squared);
-    const long double parts[3] = {x, y, z};
+    const ot_ext parts[3] = {x, y, z};
     for (std::uint32_t k = 0; k < 3; ++k) {
-        long double v = r(parts[k] * x87::kQ12);
+        ot_ext v = r(parts[k] * x87::kQ12);
         if (length > 0) {
-            v = r(v / static_cast<long double>(length));
+            v = r(v / static_cast<ot_ext>(length));
         }
         set_component(out, k, static_cast<std::uint32_t>(x87::ftol(v)));
     }
@@ -199,12 +199,12 @@ std::int32_t MathKit::normalize(std::uint32_t vector_address, std::uint32_t out_
 }
 
 std::int32_t MathKit::ratan2(std::int32_t y, std::int32_t x) {
-    return x87::ftol(r(x87::fpatan(static_cast<long double>(y), static_cast<long double>(x)) * x87::kRadiansToAngle));
+    return x87::ftol(r(x87::fpatan(static_cast<ot_ext>(y), static_cast<ot_ext>(x)) * x87::kRadiansToAngle));
 }
 
 std::int32_t MathKit::atan_slope(std::int32_t value) {
-    const long double slope = r(static_cast<long double>(value) * x87::kQuarterTurnStep);
-    return x87::ftol(r(x87::fpatan(slope, 1.0L) * x87::kRadiansToAngle));
+    const ot_ext slope = r(static_cast<ot_ext>(value) * x87::kQuarterTurnStep);
+    return x87::ftol(r(x87::fpatan(slope, OT_L(1.0)) * x87::kRadiansToAngle));
 }
 
 // 0x004e85a0: the matrix goes into RT, the vector is multiplied rows 1, 2, 0 (the order of the retail sums), each sum rounded to a float
@@ -217,11 +217,11 @@ std::uint32_t MathKit::convert_vector(std::uint32_t matrix_address, std::uint32_
     for (std::uint32_t i = 0; i < 9; ++i) {
         rotation.set_elements(i, matrix.elements(i));
     }
-    const long double x = vector.x(), y = vector.y(), z = vector.z();
-    const auto m = [&](std::uint32_t i) { return static_cast<long double>(matrix.elements(i)); };
-    const long double row1 = r(r(r(r(m(5) * z) + r(m(3) * x)) + r(m(4) * y)) * x87::kInvQ12);
-    const long double row2 = r(r(r(r(m(6) * x) + r(m(7) * y)) + r(m(8) * z)) * x87::kInvQ12);
-    const long double row0 = r(r(r(r(m(0) * x) + r(m(2) * z)) + r(m(1) * y)) * x87::kInvQ12);
+    const ot_ext x = vector.x(), y = vector.y(), z = vector.z();
+    const auto m = [&](std::uint32_t i) { return static_cast<ot_ext>(matrix.elements(i)); };
+    const ot_ext row1 = r(r(r(r(m(5) * z) + r(m(3) * x)) + r(m(4) * y)) * x87::kInvQ12);
+    const ot_ext row2 = r(r(r(r(m(6) * x) + r(m(7) * y)) + r(m(8) * z)) * x87::kInvQ12);
+    const ot_ext row0 = r(r(r(r(m(0) * x) + r(m(2) * z)) + r(m(1) * y)) * x87::kInvQ12);
     out.set_x(x87::ftol(row0));
     out.set_y(x87::ftol(row1));
     out.set_z(x87::ftol(row2));
@@ -229,7 +229,7 @@ std::uint32_t MathKit::convert_vector(std::uint32_t matrix_address, std::uint32_
 }
 
 std::int32_t MathKit::cross_sign(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d) {
-    const long double sum = r(r(static_cast<long double>(a) * b) + r(static_cast<long double>(c) * d));
+    const ot_ext sum = r(r(static_cast<ot_ext>(a) * b) + r(static_cast<ot_ext>(c) * d));
     const std::int32_t value = x87::ftol(r(sum * x87::kInvQ12));
     if (value == 0) {
         return 0;
@@ -240,26 +240,26 @@ std::int32_t MathKit::cross_sign(std::int32_t a, std::int32_t b, std::int32_t c,
 std::int32_t MathKit::dot_q12(std::uint32_t a_address, std::uint32_t b_address) {
     const RuntimeIntVector3View a(m_, a_address);
     const RuntimeIntVector3View b(m_, b_address);
-    const auto product = [&](std::uint32_t k) { return r(static_cast<long double>(static_cast<std::int32_t>(component(a, k))) * static_cast<std::int32_t>(component(b, k))); };
-    const long double sum = r(r(product(2) + product(1)) + product(0));
+    const auto product = [&](std::uint32_t k) { return r(static_cast<ot_ext>(static_cast<std::int32_t>(component(a, k))) * static_cast<std::int32_t>(component(b, k))); };
+    const ot_ext sum = r(r(product(2) + product(1)) + product(0));
     return x87::ftol(r(sum * x87::kInvQ12));
 }
 
 std::int32_t MathKit::mul_q12(std::int32_t a, std::int32_t b) {
-    return x87::ftol(r(r(static_cast<long double>(a) * b) * x87::kInvQ12));
+    return x87::ftol(r(r(static_cast<ot_ext>(a) * b) * x87::kInvQ12));
 }
 
 // 0x004ca0a0: the arccosine of value / 4096 in 4096 per turn: ftol(acos(v / 4096) * 4096 * (1 / 2 pi)); the C runtime's acos is (fpatan of sqrt((1 + x)(1 - x)) over x), exact at +-1
 std::uint32_t MathKit::acos_ratio_to_angle(std::int32_t value) {
-    long double x = static_cast<long double>(value) * x87::kInvQ12;
-    long double angle;
+    ot_ext x = static_cast<ot_ext>(value) * x87::kInvQ12;
+    ot_ext angle;
     if (value == 4096) {
-        angle = 0.0L;
+        angle = OT_L(0.0);
     } else if (value == -4096) {
-        angle = 3.14159265358979323846264338327950288L;
+        angle = OT_L(3.14159265358979323846264338327950288);
     } else {
-        const long double product = r((1.0L + x) * (1.0L - x));
-        const long double root = r(x87::fsqrt(product));
+        const ot_ext product = r((OT_L(1.0) + x) * (OT_L(1.0) - x));
+        const ot_ext root = r(x87::fsqrt(product));
         angle = x87::fpatan(root, x);
     }
     angle = r(angle * x87::kQ12);
