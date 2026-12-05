@@ -1,0 +1,6 @@
+THPS2 port: built from THPSource2 (MIT License, Copyright (c) 2026 Austin and the THPSource2 contributors).
+SDL 3.4.2 (zlib License): https://github.com/libsdl-org/SDL
+FFmpeg 8.0 libraries, Bink demuxer and decoders only (LGPL 2.1 or later): https://ffmpeg.org/releases/ffmpeg-8.0.tar.xz,
+built by android/build-ffmpeg.sh in this port's source. The libraries are separate files and can be replaced.
+LGPL 2.1: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+libc++ (Apache License 2.0 with LLVM exceptions), from the Android NDK.

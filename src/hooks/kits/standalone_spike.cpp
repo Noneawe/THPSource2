@@ -632,6 +632,8 @@ int main(int argc, char** argv) {
         const DWORD length = GetModuleFileNameA(nullptr, path, sizeof path);
         std::string video = std::string(path, length);
         video = video.substr(0, video.find_last_of("\\/") + 1) + "opentony_spike_video.dll";
+#elif defined(__ANDROID__)
+        const std::string video = "libopentony_spike_video.so";   // the app's linker namespace finds it; /proc/self/exe is app_process here
 #else
         std::string video = opentony::os::executable_path();
         video = video.substr(0, video.find_last_of('/') + 1) + "opentony_spike_video.so";

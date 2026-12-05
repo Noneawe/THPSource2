@@ -1,5 +1,6 @@
 #include "sdl_internal.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 // Input service on SDL3: keyboard state from the (adopted) window, mouse
@@ -13,7 +14,13 @@ struct Pad {
     SDL_JoystickID id;
 };
 
-Pad g_pads[OT_HAL_MAX_GAMEPADS];
+#ifdef __ANDROID__
+// A device with a D-pad of its own counts as a pad here, and so does the touch overlay's: more are held than the game has, and all of them play pad 0
+constexpr uint32_t kPadSlots = 8u;
+#else
+constexpr uint32_t kPadSlots = OT_HAL_MAX_GAMEPADS;
+#endif
+Pad g_pads[kPadSlots];
 uint32_t g_sequence = 0;
 int g_ready = 0;
 
@@ -45,12 +52,12 @@ const SDL_GamepadAxis kAxes[OT_GAMEPAD_AXIS_COUNT] = {
 
 void open_pad(SDL_JoystickID id) {
     uint32_t index;
-    for (index = 0; index < OT_HAL_MAX_GAMEPADS; ++index) {
+    for (index = 0; index < kPadSlots; ++index) {
         if (g_pads[index].handle != 0 && g_pads[index].id == id) {
             return; // already open
         }
     }
-    for (index = 0; index < OT_HAL_MAX_GAMEPADS; ++index) {
+    for (index = 0; index < kPadSlots; ++index) {
         if (g_pads[index].handle == 0) {
             g_pads[index].handle = OT_SDL(SDL_OpenGamepad)(id);
             if (g_pads[index].handle != 0) {
@@ -84,7 +91,7 @@ int OT_HAL_CALL input_init(void) {
 }
 
 void OT_HAL_CALL input_shutdown(void) {
-    for (uint32_t index = 0; index < OT_HAL_MAX_GAMEPADS; ++index) {
+    for (uint32_t index = 0; index < kPadSlots; ++index) {
         if (g_pads[index].handle != 0) {
             OT_SDL(SDL_CloseGamepad)(g_pads[index].handle);
         }
@@ -135,12 +142,17 @@ void OT_HAL_CALL input_poll(OtHalInputState *state) {
                            ((buttons & SDL_BUTTON_RMASK) ? OT_MOUSE_RIGHT : 0u) |
                            ((buttons & SDL_BUTTON_MMASK) ? OT_MOUSE_MIDDLE : 0u);
 
-    for (uint32_t index = 0; index < OT_HAL_MAX_GAMEPADS; ++index) {
+    for (uint32_t index = 0; index < kPadSlots; ++index) {
         SDL_Gamepad *pad = g_pads[index].handle;
         if (pad == 0) {
             continue;
         }
+#ifdef __ANDROID__
+        OtHalGamepadState one = {};
+        OtHalGamepadState &out = one;
+#else
         OtHalGamepadState &out = state->pads[index];
+#endif
         out.connected = 1;
         for (const auto &button : kButtons) {
             if (OT_SDL(SDL_GetGamepadButton)(pad, button.sdl)) {
@@ -150,6 +162,17 @@ void OT_HAL_CALL input_poll(OtHalInputState *state) {
         for (uint32_t axis = 0; axis < OT_GAMEPAD_AXIS_COUNT; ++axis) {
             out.axes[axis] = OT_SDL(SDL_GetGamepadAxis)(pad, kAxes[axis]);
         }
+#ifdef __ANDROID__
+        // the buttons together, and of each axis the value furthest from rest
+        OtHalGamepadState &first = state->pads[0];
+        first.connected = 1;
+        first.buttons |= one.buttons;
+        for (uint32_t axis = 0; axis < OT_GAMEPAD_AXIS_COUNT; ++axis) {
+            if (abs(one.axes[axis]) > abs(first.axes[axis])) {
+                first.axes[axis] = one.axes[axis];
+            }
+        }
+#endif
     }
 }
 
@@ -157,7 +180,17 @@ int OT_HAL_CALL input_rumble(uint32_t pad, uint16_t low, uint16_t high, uint32_t
     if (pad >= OT_HAL_MAX_GAMEPADS || g_pads[pad].handle == 0) {
         return 0;
     }
+#ifdef __ANDROID__
+    int rumbled = 0;   // which of them is in the player's hands is not known
+    for (uint32_t index = 0; index < kPadSlots; ++index) {
+        if (g_pads[index].handle != 0 && OT_SDL(SDL_RumbleGamepad)(g_pads[index].handle, low, high, duration_ms)) {
+            rumbled = 1;
+        }
+    }
+    return rumbled;
+#else
     return OT_SDL(SDL_RumbleGamepad)(g_pads[pad].handle, low, high, duration_ms) ? 1 : 0;
+#endif
 }
 
 void OT_HAL_CALL input_warp_mouse(int32_t x, int32_t y) {
@@ -184,7 +217,7 @@ void ot_hal_sdl_input_pad_added(SDL_JoystickID id) {
 }
 
 void ot_hal_sdl_input_pad_removed(SDL_JoystickID id) {
-    for (uint32_t index = 0; index < OT_HAL_MAX_GAMEPADS; ++index) {
+    for (uint32_t index = 0; index < kPadSlots; ++index) {
         if (g_pads[index].handle != 0 && g_pads[index].id == id) {
             OT_SDL(SDL_CloseGamepad)(g_pads[index].handle);
             g_pads[index].handle = 0;

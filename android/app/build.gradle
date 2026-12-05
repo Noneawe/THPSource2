@@ -1,0 +1,33 @@
+plugins { id 'com.android.application' }
+
+def tools = file('../../.tools/android')   // SDL3 source and the FFmpeg libraries (README.md)
+
+android {
+    namespace 'org.opentony.app'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'org.opentony.app'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+        // the game's icon, if make-icon.py made one from the user's own copy
+        manifestPlaceholders = [icon: file('src/local/res').isDirectory() ? '@mipmap/ic_launcher' : '@android:drawable/sym_def_app_icon']
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        externalNativeBuild { cmake {
+            arguments '-DANDROID_STL=c++_shared', '-DCMAKE_BUILD_TYPE=Release', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+            targets 'SDL3-shared', 'main', 'opentony_standalone', 'opentony_spike_video'
+        } }
+    }
+    externalNativeBuild { cmake { path '../CMakeLists.txt'; version '3.22.1' } }
+    sourceSets { main {
+        java.srcDirs += new File(tools, 'SDL3-3.4.2/android-project/app/src/main/java')
+        jniLibs.srcDirs += new File(tools, 'jniLibs')
+        res.srcDirs += 'src/local/res'
+    } }
+    buildTypes { release { signingConfig signingConfigs.debug } }   // test builds
+    packaging { jniLibs { useLegacyPackaging false } }
+    lint { checkReleaseBuilds false }
+}

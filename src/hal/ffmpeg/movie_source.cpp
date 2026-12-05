@@ -134,9 +134,16 @@ bool load_api() {
     g_api.format = g_api.codec != nullptr ? load_library("", "avformat-" OT_STR(LIBAVFORMAT_VERSION_MAJOR) ".dll", tried) : nullptr;
 #else
     // the shared objects' sonames carry the same major versions (the system's FFmpeg, or one in OPENTONY_FFMPEG_DIR or beside this module)
+#ifdef __ANDROID__
+    // an APK holds only lib*.so, and FFmpeg's Android build names them so
+    g_api.util = load_library("", "libavutil.so", tried);
+    g_api.codec = g_api.util != nullptr ? load_library("", "libavcodec.so", tried) : nullptr;
+    g_api.format = g_api.codec != nullptr ? load_library("", "libavformat.so", tried) : nullptr;
+#else
     g_api.util = load_library("", "libavutil.so." OT_STR(LIBAVUTIL_VERSION_MAJOR), tried);
     g_api.codec = g_api.util != nullptr ? load_library("", "libavcodec.so." OT_STR(LIBAVCODEC_VERSION_MAJOR), tried) : nullptr;
     g_api.format = g_api.codec != nullptr ? load_library("", "libavformat.so." OT_STR(LIBAVFORMAT_VERSION_MAJOR), tried) : nullptr;
+#endif
 #endif
     if (g_api.format == nullptr) {
         g_detail = "FFmpeg " OT_STR(LIBAVFORMAT_VERSION_MAJOR) " libraries did not load (tried " + tried + ")";

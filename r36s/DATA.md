@@ -10,4 +10,4 @@ x86-64 Linux PC with the Linux launcher of this source (`opentony`, built as in 
    - from `<game>/`: `ALL.PKR`, `Music/`, `med/`
 3. Create an empty file `empty.tsv` in it.
 
-On the R36S this is `ports/thps2/data/`.
+On the R36S this is `ports/thps2/data/`. On Android copy the folder to the phone and pick it in the app.
