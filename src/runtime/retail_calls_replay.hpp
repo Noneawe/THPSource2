@@ -358,7 +358,10 @@ private:
         bool calls_ok = native_calls.size() == retail_calls.size();
         for (std::size_t i = 0; calls_ok && i < native_calls.size(); ++i) {
             const bool timed = std::find(adapter.time_dependent.begin(), adapter.time_dependent.end(), native_calls[i].name) != adapter.time_dependent.end();
-            calls_ok = native_calls[i].name == retail_calls[i].name && (timed || native_calls[i].args == retail_calls[i].args) &&
+            // the probe's printf_log stub reports only the format; a port that passes the values after it (as retail pushes them) matches on the format
+            const bool format_only = native_calls[i].name == "printf_log" && retail_calls[i].args.size() == 1 && !native_calls[i].args.empty() &&
+                                     native_calls[i].args[0] == retail_calls[i].args[0];
+            calls_ok = native_calls[i].name == retail_calls[i].name && (timed || format_only || native_calls[i].args == retail_calls[i].args) &&
                        native_calls[i].text == retail_calls[i].text;
         }
         if (!calls_ok) {

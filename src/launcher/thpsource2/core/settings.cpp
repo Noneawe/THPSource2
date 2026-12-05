@@ -1,7 +1,11 @@
 #include "settings.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
 #include <tuple>
 
 namespace thpsource2 {
@@ -15,16 +19,18 @@ constexpr const char* kGame = "Game";
 constexpr const char* kSound = "Sound";
 constexpr const char* kAtmosphere = "Atmosphere";
 constexpr const char* kHotkeysSection = "Hotkeys";
+constexpr const char* kSplitScreen = "SplitScreen";   // the Split Screen page's choices
+constexpr const char* kPlayer2 = "Player2";           // player two's device and second key set (Controls > Player 2)
 }  // namespace
 
 const std::array<HotkeyInfo, kHotkeyCount> kHotkeys = {{
-    {"Screenshot", "Screenshot", "SCREENSHOT", "Saves a PNG to the Screenshots folder."},
-    {"Retry", "Retry", "RETRY", "Restarts the current run. In a level only."},
-    {"Quit to launcher", "Quit", "QUIT", "Closes the game and returns to the launcher."},
-    {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Switches between windowed and fullscreen."},
-    {"Hour back", "HourBack", "HOUR_BACK", "Half an hour earlier (held: repeats). Only in a Quick Start with a time of day or a weather set."},
-    {"Hour forward", "HourForward", "HOUR_FORWARD", "Half an hour later (held: repeats). Only in a Quick Start with a time of day or a weather set."},
-    {"Next weather", "Weather", "WEATHER", "The next weather: Default, Overcast, Rainy, Snowy and round again. Only in a Quick Start with a time of day or a weather set."},
+    {"Screenshot", "Screenshot", "SCREENSHOT", "Save a screenshot to the Screenshots folder."},
+    {"Retry", "Retry", "RETRY", "Restart the current run."},
+    {"Quit to launcher", "Quit", "QUIT", "Quit to the launcher."},
+    {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Toggle fullscreen."},
+    {"Hour back", "HourBack", "HOUR_BACK", "Move the time of day back. Quick Start or Split Screen with time or weather only."},
+    {"Hour forward", "HourForward", "HOUR_FORWARD", "Move the time of day forward. Quick Start or Split Screen with time or weather only."},
+    {"Next weather", "Weather", "WEATHER", "Cycle the weather. Quick Start or Split Screen with time or weather only."},
 }};
 
 HotkeyBinding default_hotkey(Hotkey which) {
@@ -99,10 +105,105 @@ const std::array<const char*, 5> kAspectOptions = {"Auto", "4:3", "16:9", "16:10
 const std::array<const char*, 4> kScalingOptions = {"Clean", "Sharp pixels", "Nearest pixels", "CRT"};
 const std::array<const char*, 3> kAmbientOcclusionOptions = {"Off", "Low", "High"};
 const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
+const std::array<const char*, kSplitModeCount> kSplitModeNames = {"Free Skate", "Trick Attack", "Graffiti", "Tag", "Horse", "Combo Duel", "Gap Hunt"};
+const std::array<int, kSplitModeCount> kSplitModeValues = {4, 5, 8, 9, 7, 5, 5};
+const std::array<const char*, kSplitModeCount> kSplitModeWords = {"4", "5", "8", "9", "7", "combo", "gaps"};
+const std::array<const char*, 4> kSplitTimeNames = {"One Minute", "Two Minutes", "Five Minutes", "Ten Minutes"};
+const std::array<int, 4> kSplitTimeMinutes = {1, 2, 5, 10};
+const std::array<const char*, 4> kPlayerOneDevices = {"Keyboard and Controller 1", "Keyboard", "Controller 1", "Controller 2"};
+const std::array<const char*, 3> kPlayerTwoDevices = {"Controller 2", "Controller 1", "Keyboard (second key set)"};
+
+bool split_mode_timed(int mode) { return (mode >= 1 && mode <= 3) || mode >= kSplitFirstNew; }
+
+int player_one_pad(int device) { return device == 0 || device == 2 ? 0 : device == 3 ? 1 : -1; }
+int player_two_pad(int device) { return device == 0 ? 1 : device == 1 ? 0 : -1; }
+
+KeySet default_player_two_keys() {
+    // in kActions' order: Ollie Numpad 2, Grind Numpad 8, Grab Numpad 4, Flip Numpad 6, Spin Left Numpad 7, Nollie Numpad 1, Spin Right Numpad 9, Switch Numpad 3,
+    // Pause Numpad -, Camera Numpad +, and the arrows
+    static constexpr std::uint8_t kCodes[14] = {0x50, 0x48, 0x4b, 0x4d, 0x47, 0x4f, 0x49, 0x51, 0x4a, 0x4e, 0xc8, 0xd0, 0xcb, 0xcd};
+    KeySet keys{};
+    for (std::size_t a = 0; a < keys.size(); ++a) {
+        keys[a] = {kCodes[a], 0, 0};
+    }
+    return keys;
+}
+
+std::string key_set_text(const KeySet& keys) {
+    std::string text;
+    for (std::size_t a = 0; a < keys.size(); ++a) {
+        text += a == 0 ? "" : ",";
+        bool first = true;
+        for (const std::uint8_t code : keys[a]) {
+            if (code != 0) {
+                char hex[4];
+                std::snprintf(hex, sizeof hex, "%02x", static_cast<unsigned>(code));
+                text += (first ? "" : "+") + std::string(hex);
+                first = false;
+            }
+        }
+    }
+    return text;
+}
+
+KeySet key_set_from_text(std::string_view text, const KeySet& fallback) {
+    KeySet keys{};
+    std::size_t action = 0, at = 0;
+    while (true) {
+        const std::size_t comma = text.find(',', at);
+        const std::string_view field = text.substr(at, comma == std::string_view::npos ? std::string_view::npos : comma - at);
+        if (action >= keys.size()) {
+            return fallback;
+        }
+        std::size_t slot = 0, from = 0;
+        while (from < field.size()) {
+            const std::size_t plus = field.find('+', from);
+            const std::string code(field.substr(from, plus == std::string_view::npos ? std::string_view::npos : plus - from));
+            from = plus == std::string_view::npos ? field.size() : plus + 1;
+            char* end = nullptr;
+            const unsigned long value = std::strtoul(code.c_str(), &end, 16);
+            if (code.empty() || end == nullptr || *end != '\0' || value == 0 || value > 255 || slot >= 3) {
+                return fallback;
+            }
+            keys[action][slot++] = static_cast<std::uint8_t>(value);
+        }
+        ++action;
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        at = comma + 1;
+    }
+    return action == keys.size() ? keys : fallback;
+}
+
+std::string normalize_horse_word(std::string_view text) {
+    std::string word;
+    for (const char c : text) {
+        if (c == ' ') {
+            continue;
+        }
+        const char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (upper < 'A' || upper > 'Z') {
+            return "HORSE";
+        }
+        word.push_back(upper);
+    }
+    return word.empty() || word.size() > 10 ? "HORSE" : word;
+}
+
+std::string split_device_clash(const Settings& s) {
+    const int one = player_one_pad(s.player_one_device);
+    const int two = player_two_pad(s.player_two_device);
+    if (one >= 0 && one == two) {
+        return std::string("Both players are on Controller ") + std::to_string(one + 1) + ". Choose another device for player 2 in Settings > Controls > Player 2.";
+    }
+    return "";
+}
+
 const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
                                                  "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
-const std::array<const char*, 5> kTimeOfDayNames = {"Default", "Morning", "Midday", "Sunset", "Night"};
-const std::array<const char*, 4> kWeatherNames = {"Default", "Overcast", "Rainy", "Snowy"};
+const std::array<const char*, 6> kTimeOfDayNames = {"Default (off)", "Morning", "Midday", "Sunset", "Night", "Day to Night Transition"};
+const std::array<const char*, 5> kWeatherNames = {"Default (off)", "Overcast", "Rainy", "Snowy", "Sunny"};
 void shuffle_quick_start(Settings& s, std::uint32_t random) {
     // a small mixer of its own (splitmix32): every pick its own draw from the one number
     const auto draw = [&random](int count) {
@@ -137,14 +238,32 @@ void shuffle_quick_start(Settings& s, std::uint32_t random) {
     if (s.shuffle_time_of_day) {
         s.time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
     }
-    if (s.shuffle_weather) {
-        s.weather = draw(static_cast<int>(kWeatherNames.size()));
+    if (s.shuffle_weather) {   // never Default (off): a shuffle picks a weather
+        s.weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
+    }
+}
+
+void shuffle_split_screen(Settings& s, std::uint32_t random) {
+    // the Split Screen page's Shuffle boxes for its time of day and weather (its level is picked by the page's Start itself), drawn as shuffle_quick_start draws
+    const auto draw = [&random](int count) {
+        random += 0x9e3779b9u;
+        std::uint32_t z = random;
+        z = (z ^ (z >> 16)) * 0x85ebca6bu;
+        z = (z ^ (z >> 13)) * 0xc2b2ae35u;
+        z ^= z >> 16;
+        return static_cast<int>(z % static_cast<std::uint32_t>(count));
+    };
+    if (s.split_shuffle_time_of_day) {
+        s.split_time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
+    }
+    if (s.split_shuffle_weather) {   // never Default (off)
+        s.split_weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
     }
 }
 
 float time_of_day_hour(int time_of_day) {
-    static constexpr float kHours[5] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f};   // between the stops of runtime/atmosphere.cpp
-    return time_of_day >= 0 && time_of_day < 5 ? kHours[time_of_day] : -1.0f;
+    static constexpr float kHours[6] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f, 7.0f};   // between the stops of runtime/atmosphere.cpp; Day to Night starts at Morning
+    return time_of_day >= 0 && time_of_day < 6 ? kHours[time_of_day] : -1.0f;
 }
 const std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", "Steve Caballero", "Kareem Campbell", "Rune Glifberg", "Eric Koston", "Bucky Lasek",
                                                   "Rodney Mullen", "Chad Muska", "Andrew Reynolds", "Geoff Rowley", "Elissa Steamer", "Jamie Thomas",
@@ -479,8 +598,32 @@ Settings read_settings(const IniFile& ini) {
     s.wet_ground = std::clamp(ini.get_int(kAtmosphere, "WetGround", d.wet_ground), 0, 10);
     s.snow_cover = std::clamp(ini.get_int(kAtmosphere, "SnowCover", d.snow_cover), 0, 10);
     s.weather_sound = std::clamp(ini.get_int(kAtmosphere, "WeatherSound", d.weather_sound), 0, 10);
-    s.crickets = ini.get_bool(kAtmosphere, "Crickets", d.crickets);
+    s.day_length = std::clamp(ini.get_int(kAtmosphere, "DayLength", d.day_length), 2, 30);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
+    // the Split Screen page ([SplitScreen]) and the two players' devices
+    s.split_mode = std::clamp(ini.get_int(kSplitScreen, "Mode", d.split_mode), 0, static_cast<int>(kSplitModeCount) - 1);
+    s.split_level = std::clamp(ini.get_int(kSplitScreen, "Level", d.split_level), 0, static_cast<int>(kLevelNames.size()) - 1);
+    s.split_shuffle_level = ini.get_bool(kSplitScreen, "ShuffleLevel", d.split_shuffle_level);
+    s.split_time_of_day = std::clamp(ini.get_int(kSplitScreen, "TimeOfDay", d.split_time_of_day), 0, static_cast<int>(kTimeOfDayNames.size()) - 1);
+    s.split_weather = std::clamp(ini.get_int(kSplitScreen, "Weather", d.split_weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
+    s.split_shuffle_time_of_day = ini.get_bool(kSplitScreen, "ShuffleTimeOfDay", d.split_shuffle_time_of_day);
+    s.split_shuffle_weather = ini.get_bool(kSplitScreen, "ShuffleWeather", d.split_shuffle_weather);
+    s.split_time = std::clamp(ini.get_int(kSplitScreen, "Time", d.split_time), 0, static_cast<int>(kSplitTimeNames.size()) - 1);
+    s.split_word = normalize_horse_word(ini.get_string(kSplitScreen, "Word", d.split_word));
+    for (std::size_t p = 0; p < 2; ++p) {
+        const std::string prefix = p == 0 ? "P1" : "P2";
+        SplitPlayer& player = s.split_players[p];
+        player.skater = std::clamp(ini.get_int(kSplitScreen, (prefix + "Skater").c_str(), d.split_players[p].skater), 0, static_cast<int>(kSkaterNames.size()) - 1);
+        if (skater_is_custom(player.skater)) {
+            player.skater = d.split_players[p].skater;
+        }
+        player.look = std::clamp(ini.get_int(kSplitScreen, (prefix + "Look").c_str(), d.split_players[p].look), 0, skater_style_count(player.skater) - 1);
+        player.trick_set = ini.get_string(kSplitScreen, (prefix + "TrickSet").c_str(), d.split_players[p].trick_set);
+        player.handicap = std::clamp(ini.get_int(kSplitScreen, (prefix + "Handicap").c_str(), d.split_players[p].handicap), kHandicapMin, 0);
+    }
+    s.player_one_device = std::clamp(ini.get_int(kGamepad, "Player1Device", d.player_one_device), 0, static_cast<int>(kPlayerOneDevices.size()) - 1);
+    s.player_two_device = std::clamp(ini.get_int(kPlayer2, "Device", d.player_two_device), 0, static_cast<int>(kPlayerTwoDevices.size()) - 1);
+    s.player_two_keys = key_set_from_text(ini.get_string(kPlayer2, "Keys", ""), d.player_two_keys);
     s.speed_run_cash = ini.get_bool(kGame, "SpeedRunCash", d.speed_run_cash);
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
     s.hide_hud = ini.get_bool(kGame, "HideHUD", d.hide_hud);
@@ -610,8 +753,27 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kAtmosphere, "WetGround", s.wet_ground);
     ini.set_int(kAtmosphere, "SnowCover", s.snow_cover);
     ini.set_int(kAtmosphere, "WeatherSound", s.weather_sound);
-    ini.set_bool(kAtmosphere, "Crickets", s.crickets);
+    ini.set_int(kAtmosphere, "DayLength", s.day_length);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
+    ini.set_int(kSplitScreen, "Mode", s.split_mode);
+    ini.set_int(kSplitScreen, "Level", s.split_level);
+    ini.set_bool(kSplitScreen, "ShuffleLevel", s.split_shuffle_level);
+    ini.set_int(kSplitScreen, "TimeOfDay", s.split_time_of_day);
+    ini.set_int(kSplitScreen, "Weather", s.split_weather);
+    ini.set_bool(kSplitScreen, "ShuffleTimeOfDay", s.split_shuffle_time_of_day);
+    ini.set_bool(kSplitScreen, "ShuffleWeather", s.split_shuffle_weather);
+    ini.set_int(kSplitScreen, "Time", s.split_time);
+    ini.set(kSplitScreen, "Word", normalize_horse_word(s.split_word));
+    for (std::size_t p = 0; p < 2; ++p) {
+        const std::string prefix = p == 0 ? "P1" : "P2";
+        ini.set_int(kSplitScreen, (prefix + "Skater").c_str(), s.split_players[p].skater);
+        ini.set_int(kSplitScreen, (prefix + "Look").c_str(), s.split_players[p].look);
+        ini.set(kSplitScreen, (prefix + "TrickSet").c_str(), s.split_players[p].trick_set);
+        ini.set_int(kSplitScreen, (prefix + "Handicap").c_str(), s.split_players[p].handicap);
+    }
+    ini.set_int(kGamepad, "Player1Device", s.player_one_device);
+    ini.set_int(kPlayer2, "Device", s.player_two_device);
+    ini.set(kPlayer2, "Keys", key_set_text(s.player_two_keys));
     ini.set_bool(kGame, "SpeedRunCash", s.speed_run_cash);
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
     ini.set_bool(kGame, "HideHUD", s.hide_hud);
@@ -729,45 +891,83 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_MUSIC_SHUFFLE", custom && s.music_shuffle ? "1" : "");
     env.emplace_back("OT_MUSIC_DEFAULT", custom && s.music_include_default ? "1" : "");
     env.emplace_back("OT_MUSIC_NOW_PLAYING", s.music_now_playing ? "1" : "");   // not tied to the custom soundtrack: the game's own songs are named too
-    env.emplace_back("OT_QUICK_START", s.quick_start ? std::to_string(s.quick_level) + (s.quick_skater >= 0 ? "," + std::to_string(s.quick_skater) : "") : "");
+    // a Split Screen is a quick play too (the level, player one's skater, style and tricks through the quick start's variables), never with a Quick Start's mode, stats
+    // or speed run (its time of day and weather are the page's own, below); OT_SPLIT_SCREEN names the mode, its rules and player two (standalone_split.hpp)
+    const bool split = s.split_start;
+    if (split) {
+        s.quick_start = false;
+    }
+    const SplitPlayer& one = s.split_players[0];
+    env.emplace_back("OT_QUICK_START", split ? std::to_string(s.split_level) + "," + std::to_string(one.skater)
+                                       : s.quick_start ? std::to_string(s.quick_level) + (s.quick_skater >= 0 ? "," + std::to_string(s.quick_skater) : "") : "");
     static constexpr const char* kQuickModes[] = {"", "single", "speedrun", "competition"};
     env.emplace_back("OT_QUICK_MODE", s.quick_start && s.quick_mode >= 1 && s.quick_mode <= 3 ? kQuickModes[s.quick_mode] : "");
-    env.emplace_back("OT_QUICK_LOOK", s.quick_start ?std::to_string(s.quick_look) : "");
-    env.emplace_back("OT_MAX_STATS", s.quick_start ? "1" : "");   // a Quick Start always has every stat at 10
-    // the Experimental dropdowns (docs/LAUNCHER.md, "Atmosphere"): a quick start only, and nothing at all for the level's own time and a clear sky, so that launch is today's
+    env.emplace_back("OT_QUICK_LOOK", split ? std::to_string(one.look) : s.quick_start ? std::to_string(s.quick_look) : "");
+    env.emplace_back("OT_MAX_STATS", s.quick_start ? "1" : "");   // a Quick Start always has every stat at 10 (two players' stats are the skaters' own and the handicaps)
+    {
+        std::string rules;
+        if (split) {
+            const int mode = std::clamp(s.split_mode, 0, static_cast<int>(kSplitModeCount) - 1);
+            const SplitPlayer& two = s.split_players[1];
+            rules = std::string("mode=") + kSplitModeWords[static_cast<std::size_t>(mode)] + ",layout=side,p2=" +
+                    std::to_string(two.skater) + ":" + std::to_string(two.look) + ",hcap=" + std::to_string(std::clamp(one.handicap, kHandicapMin, 0)) + ":" +
+                    std::to_string(std::clamp(two.handicap, kHandicapMin, 0));
+            if (split_mode_timed(mode)) {
+                rules += ",time=" + std::to_string(kSplitTimeMinutes[static_cast<std::size_t>(std::clamp(s.split_time, 0, 3))]);
+            }
+            if (mode == kSplitHorse) {
+                rules += ",word=" + normalize_horse_word(s.split_word);
+            }
+            if (s.split_tricks.size() == 106) {
+                rules += ",tricks=" + s.split_tricks;
+            }
+        }
+        env.emplace_back("OT_SPLIT_SCREEN", rules);
+        static constexpr const char* kOneDevices[] = {"keyboard+pad1", "keyboard", "pad1", "pad2"};
+        env.emplace_back("OT_P1_INPUT", split ? kOneDevices[std::clamp(s.player_one_device, 0, 3)] : "");
+        const int two_pad = player_two_pad(s.player_two_device);
+        env.emplace_back("OT_P2_INPUT", !split ? "" : two_pad >= 0 ? "pad" + std::to_string(two_pad + 1) : "keys:" + key_set_text(s.player_two_keys));
+    }
+    // the Experimental dropdowns (docs/LAUNCHER.md, "Atmosphere"): a quick start or a Split Screen (the page's own pair) only, and nothing at all for the level's own time and
+    // a clear sky, so that launch is today's. The Advanced tab's rows are shared.
     {
         std::string atmosphere;
-        if (s.quick_start && (s.time_of_day > 0 || s.weather > 0)) {
-            const float hour = time_of_day_hour(s.time_of_day);
-            static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "rain", "snow"};
+        const int time_of_day = split ? s.split_time_of_day : s.time_of_day;
+        const int weather = split ? s.split_weather : s.weather;
+        if ((s.quick_start || split) && (time_of_day > 0 || weather > 0)) {
+            const float hour = time_of_day_hour(time_of_day);
+            static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "rain", "snow", "sunny"};
             atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
-                         kWeatherKeys[std::clamp(s.weather, 0, 3)];
+                         kWeatherKeys[std::clamp(weather, 0, static_cast<int>(kWeatherNames.size()) - 1)];
+            // Day to Night: the hour passes from Morning over the run (a countdown's own length; a Goals Speed Run's day is two minutes, as a Single Session's, and goes
+            // round after; else the day length, in seconds)
+            if (time_of_day == kDayToNight) {
+                const bool speed_run = !split && s.quick_mode == 2;
+                atmosphere += ",pass=day,day=" + std::to_string(speed_run ? 120 : std::clamp(s.day_length, 2, 30) * 60);
+            }
             // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
             const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };
             // the weather's rows: with that weather, or when they are not the engine's defaults (the Next weather key can bring any weather in during the run)
-            if (s.weather > 0 || s.weather_intensity != 5 || s.weather_wind != 0) {
+            if (weather > 0 || s.weather_intensity != 5 || s.weather_wind != 0) {
                 atmosphere += ",intensity=" + tenths(std::clamp(s.weather_intensity, 0, 10)) + ",wind=" + tenths(std::clamp(s.weather_wind, -10, 10));
             }
             // W6: what the weather leaves on the ground (rain: wet, snow: settled)
-            if (s.weather == 2 || s.wet_ground != 10) {
+            if (weather == 2 || s.wet_ground != 10) {
                 atmosphere += ",wet=" + tenths(std::clamp(s.wet_ground, 0, 10));
             }
-            if (s.weather == 3 || s.snow_cover != 10) {
+            if (weather == 3 || s.snow_cover != 10) {
                 atmosphere += ",cover=" + tenths(std::clamp(s.snow_cover, 0, 10));
             }
-            // W7: the weather's sound, only when it is not the default (full, crickets on)
+            // W7: the weather's sound, only when it is not the default (full); the crickets come with it (no switch of their own since 2026-12-03)
             if (s.weather_sound != 10) {
                 atmosphere += ",sound=" + tenths(std::clamp(s.weather_sound, 0, 10));
-            }
-            if (!s.crickets) {
-                atmosphere += ",crickets=off";
             }
         }
         env.emplace_back("OT_ATMOSPHERE", atmosphere);
         env.emplace_back("OT_LIT_TEXTURES", !atmosphere.empty() ? lit_textures_file : "");   // the lit textures' overrides (W4): read only with an atmosphere
     }
     // the quick start's trick set (trick_sets.hpp): the binding block every skater's career record gets before the level builds its trick table
-    env.emplace_back("OT_QUICK_TRICKS", s.quick_start && s.quick_tricks.size() == 106 ? s.quick_tricks : "");
+    env.emplace_back("OT_QUICK_TRICKS", (s.quick_start || split) && s.quick_tricks.size() == 106 ? s.quick_tricks : "");
     env.emplace_back("OT_SPEED_RUN_CASH", s.quick_start && s.quick_mode == 2 && s.speed_run_cash ? "1" : "");
     env.emplace_back("OT_FPS", s.show_fps ? "1" : "");
     env.emplace_back("OT_HIDE_HUD", s.hide_hud ? "1" : "");

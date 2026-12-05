@@ -1,0 +1,81 @@
+diff --git a/src/hooks/kits/standalone_options.cpp b/src/hooks/kits/standalone_options.cpp
+index f907876..e30918e 100644
+--- a/src/hooks/kits/standalone_options.cpp
++++ b/src/hooks/kits/standalone_options.cpp
+@@ -13,6 +13,7 @@
+ #include "../../runtime/host_options.hpp"
+ #include "../../runtime/trick_database.hpp"
+ #include "guest_arena.hpp"
++#include "ss1_probe.hpp"
+ 
+ #include <windows.h>
+ 
+@@ -643,6 +644,7 @@ void write_controller_options() {
+ }
+ 
+ void options_each_poll() {
++    ss1probe::poll();   // SS1 probe: not committed
+     const GameOptions& o = game_options();
+     if (runtime::host_options().quit_to_launcher) {   // the quick start's Quit, confirmed (FrontScreens::update): back to the launcher, as the Quit hotkey does
+         std::printf("options: quick start: quit to the launcher\n");
+@@ -743,6 +745,7 @@ bool options_before_call(std::uint32_t address, std::vector<std::uint32_t>& args
+             write_quick_tricks(o.quick_tricks);   // after the choice, so nothing the select does can set the record's tricks again
+         }
+         challenge_prepare_level();
++        ss1probe::level_select([](std::uint32_t skater, std::uint32_t player) { call_native_or_seam(kSelectCharacter, {skater, player}); });   // SS1 probe
+         *arena::host<volatile std::uint32_t>(live(args[1])) = static_cast<std::uint32_t>(o.quick_level);
+         q.level_select = 2;
+         static const char* const kModeNames[] = {"free skate", "single session", "goals speed run", "competition session"};
+@@ -768,6 +771,7 @@ void options_after_call(std::uint32_t address,const std::vector<std::uint32_t>&
+         // came after the screen had read it, so every quick start was a single session
+         retail<std::uint32_t>(kFrontMode) = quick_front_mode();
+         retail<std::uint8_t>(kFrontTwoPlayers) = 0;
++        ss1probe::main_menu_answer();   // SS1 probe
+     }
+ }
+ 
+diff --git a/src/hooks/kits/standalone_platform.cpp b/src/hooks/kits/standalone_platform.cpp
+index a278898..736ef54 100644
+--- a/src/hooks/kits/standalone_platform.cpp
++++ b/src/hooks/kits/standalone_platform.cpp
+@@ -23,6 +23,7 @@
+ // follows the wall clock and delivers the multimedia timer's ticks as they fall due.
+ #include "kit_bridge.hpp"
+ #include "standalone_options.hpp"
++#include "ss1_probe.hpp"
+ #include "standalone_music.hpp"
+ #include "standalone_scores.hpp"
+ #include "standalone_stats.hpp"
+@@ -567,6 +568,7 @@ std::uint32_t platform_poll_controllers() {
+     scenario_before_bindings();
+     options_before_bindings();
+     const std::uint32_t result = call_native_or_seam(kBuildActionMask, {});
++    ss1probe::after_bindings();   // SS1 probe: not committed
+     scenario_after_bindings();   // 10f: a Warehouse scenario's recorded input, where the retail capture injects it (after the bindings)
+     static const bool trace = std::getenv("OT_INPUT_TRACE") != nullptr;
+     static std::uint32_t last = 0;
+diff --git a/src/runtime/core_display.cpp b/src/runtime/core_display.cpp
+index dd058ad..25ab68e 100644
+--- a/src/runtime/core_display.cpp
++++ b/src/runtime/core_display.cpp
+@@ -78,7 +78,7 @@ void CoreKit::display() {
+             set_global_byte(m_, 0x0056b255, 0);
+         }
+     }
+-    set_global_word(m_, kViewportMode, 0);
++    set_global_word(m_, kViewportMode, host_options().ss1_layout >= 0 ? static_cast<Word>(host_options().ss1_layout) : 0u);   // SS1 probe: not committed
+     for (const Word name : {0x00524e74u, 0x00524e40u}) {
+         const Word region = engine_value(0x004b3230, {name});
+         if (region != 0xffffffffu) {
+diff --git a/src/runtime/host_options.hpp b/src/runtime/host_options.hpp
+index c535603..1028252 100644
+--- a/src/runtime/host_options.hpp
++++ b/src/runtime/host_options.hpp
+@@ -26,6 +26,7 @@ struct HostOptions {
+     // career's "Save Career?" questions after an unlock message are answered No without being asked, and the pause menu has a Quit line: Quit there or on the end-of-run
+     // menu, once confirmed, sets quit_to_launcher, and the host ends the program at its next poll (the launcher comes back, as with the Quit hotkey).
+     bool quick_play = false;
++    int ss1_layout = -1;   // SS1 probe (scripts/play/ss1): not committed
+     bool quit_to_launcher = false;
+     // The goals screen (the career's level checklist, GoalScreens::goals_run) is up and waiting for the player. A Goals Speed Run waits there for Play instead of passing
+     // the screen by itself (standalone_options.cpp); its clock starts once the screen is gone. In a quick start the screen's Back goes to the launcher, not to the shell.

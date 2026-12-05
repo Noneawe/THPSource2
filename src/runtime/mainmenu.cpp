@@ -1,4 +1,5 @@
 #include "auto_views.hpp"
+#include "host_options.hpp"
 #include "mainmenu.hpp"
 #include "seam_addresses_generated.hpp"
 
@@ -236,7 +237,9 @@ std::uint32_t MainMenu::window_poll(std::uint32_t self, std::uint32_t result_poi
 }
 
 std::uint32_t MainMenu::poll_to(std::uint32_t self, const std::function<void(std::uint32_t)>& store) {
-    const std::uint32_t entry = (global_word(m_, 0x0056b144) != 0 && global_word(m_, 0x0056b2b0) != 0) ? 0x27u : 0xffffffffu;
+    // (host_options disable_multiplayer: the answer retail gives with no second pad, so a confirm on it plays the error sound)
+    const bool live = global_word(m_, 0x0056b144) != 0 && global_word(m_, 0x0056b2b0) != 0 && !host_options().disable_multiplayer;
+    const std::uint32_t entry = live ? 0x27u : 0xffffffffu;
     set_global_word(m_, 0x00534508, entry);
     set_global_word(m_, 0x0053450c, entry);
     if (int_at(m_, self + 0x1f8) == 1) {

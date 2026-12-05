@@ -15,6 +15,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <wchar.h>
 
 #ifdef __cplusplus
@@ -72,6 +73,7 @@ typedef const wchar_t *LPCWSTR;
 #define ERROR_PATH_NOT_FOUND 3u
 #define ERROR_ACCESS_DENIED 5u
 #define ERROR_NO_MORE_FILES 18u
+#define ERROR_FILE_EXISTS 80u
 #define ERROR_ALREADY_EXISTS 183u
 
 typedef union LARGE_INTEGER {
@@ -208,6 +210,8 @@ intptr_t _findfirst32(const char *pattern, struct _finddata32_t *found);
 int _findnext32(intptr_t search, struct _finddata32_t *found);
 int _findclose(intptr_t search);
 char *_getcwd(char *out, int size);
+/* fopen of a wide name and mode (the host sources open the player's files by the environment's wide strings): both as UTF-8, the name's '\' as '/' */
+FILE *_wfopen(const wchar_t *path, const wchar_t *mode);
 
 #ifdef __cplusplus
 }

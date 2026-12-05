@@ -537,16 +537,16 @@ std::vector<Conflict> find_conflicts(const Bindings& b, const RetailTables& tabl
     for (std::size_t a = 0; a < kActionCount; ++a) {
         const auto keys = distinct_keys(b.keys[a]);
         if (keys.empty()) {
-            conflicts.push_back({std::string(kActions[a].label) + " has no key (the game keeps its default key in an empty binding)", a, a});
+            conflicts.push_back({std::string(kActions[a].label) + " has no key.", a, a});
         }
         for (std::uint8_t code : keys) {
             if (!key_bindable(tables, code)) {
-                conflicts.push_back({std::string("the game cannot read back the key ") + key_label(tables.key_names[code]) + " of " + kActions[a].label, a, a});
+                conflicts.push_back({key_label(tables.key_names[code]) + " can't be used for " + kActions[a].label + ".", a, a});
             }
             for (std::size_t other = a + 1; other < kActionCount; ++other) {
                 const auto theirs = distinct_keys(b.keys[other]);
                 if (std::find(theirs.begin(), theirs.end(), code) != theirs.end()) {
-                    conflicts.push_back({key_label(tables.key_names[code]) + " is bound to both " + kActions[a].label + " and " + kActions[other].label, a, other});
+                    conflicts.push_back({key_label(tables.key_names[code]) + " is bound to both " + kActions[a].label + " and " + kActions[other].label + ".", a, other});
                 }
             }
         }
@@ -556,24 +556,24 @@ std::vector<Conflict> find_conflicts(const Bindings& b, const RetailTables& tabl
         for (std::size_t a = 0; a < kActionCount; ++a) {
             const auto plan = plan_slots(tables, a, distinct_keys(b.keys[a]));
             if (!plan) {
-                conflicts.push_back({std::string("the game's reader cannot take these keys for ") + kActions[a].label +
-                                         " (one of them is a default key of an action it reads later); move it to that action or pick another",
+                conflicts.push_back({std::string("One of the keys for ") + kActions[a].label +
+                                         " is another action's default. Move it to that action or choose another key.",
                                      a, a});
                 continue;
             }
             fillers_needed += static_cast<std::size_t>(std::count(plan->begin(), plan->end(), kFiller));
         }
         if (fillers_needed > filler_pool(tables).size()) {
-            conflicts.push_back({"too many bindings need a filler key; bind fewer keys", 0, 0});
+            conflicts.push_back({"Too many keys bound. Remove some and try again.", 0, 0});
         }
     }
     for (std::size_t i = 0; i < kPadActionCount; ++i) {
         if (b.pad[i] < -1 || b.pad[i] >= kPadButtonCount) {
-            conflicts.push_back({std::string(kActions[i].label) + " has a pad button the standalone does not report", i, i});
+            conflicts.push_back({std::string(kActions[i].label) + " uses an unsupported controller button.", i, i});
         }
         for (std::size_t j = i + 1; j < kPadActionCount; ++j) {
             if (b.pad[i] != -1 && b.pad[i] == b.pad[j]) {
-                conflicts.push_back({std::string(pad_button_name(b.pad[i])) + " is bound to both " + kActions[i].label + " and " + kActions[j].label, i, j});
+                conflicts.push_back({std::string(pad_button_name(b.pad[i])) + " is bound to both " + kActions[i].label + " and " + kActions[j].label + ".", i, j});
             }
         }
     }

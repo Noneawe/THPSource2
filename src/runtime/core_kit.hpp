@@ -186,6 +186,7 @@ public:
     void message_screen(std::uint32_t font_copy, std::uint32_t text);                                         // 0x0046a600 Game_MessageScreen
     std::uint32_t main_entry();                                                                               // 0x0046a770 main
     void launch_game(std::uint32_t level);                                                                    // 0x0046a8d0 LaunchGame
+    void split_rules();   // not retail: the launcher's Split Screen answers the in-level time select and Horse word entry before the level (host_options.hpp)
     // the bytes the replay does not compare (a 32-byte copy of an 18-byte local in M3D_RenderStage)
     [[nodiscard]] const std::vector<std::pair<std::uint32_t, std::uint32_t>>& scrap() const { return scrap_; }
 

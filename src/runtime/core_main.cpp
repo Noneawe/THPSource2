@@ -1,6 +1,7 @@
 #include "core_views.hpp"
 #include "seam_addresses_generated.hpp"
 #include "frame_pacing.hpp"
+#include "host_options.hpp"
 
 #include <bit>
 #include <cstring>
@@ -712,6 +713,9 @@ void CoreKit::game_gameplay_update() {
 // 0x0046a0f0
 void CoreKit::game_display() {
     animation_clock_update();
+    if (host_options().before_level_draw != nullptr) {   // (the host's, never retail's: host_options.hpp)
+        host_options().before_level_draw();
+    }
     display();
     if (global_word(m_, 0x0056a868) != 0) {
         engine(0x0048b620, {0x12, 0x12, 0x6e, global_word(m_, 0x0056a938) + 3, 0, 0, 0, 0});
@@ -729,7 +733,7 @@ void CoreKit::game_display() {
     }
     engine(0x00454e70, {argument});
     const std::int32_t mode = global_int(m_, globals::kGameMode);
-    if (mode < 5 || mode == 10) {
+    if (mode < 5 || mode == 10 || host_options().split_screen) {   // (the music's update: the launcher's Split Screen too, as at the level's start)
         engine(0x004abe50);
     }
     set_global_word(m_, 0x00563a4c, 0);
@@ -1187,7 +1191,8 @@ void CoreKit::game_level_loop() {
     set_global_byte(m_, 0x006a1400, 0);
     engine(0x004deb00);
     const std::int32_t mode = global_int(m_, globals::kGameMode);
-    if (mode < 5 || mode == 10) {
+    // (retail stops the music in its two-player modes, 5..9; the launcher's Split Screen plays it as a single session does: host_options.hpp, split_screen)
+    if (mode < 5 || mode == 10 || host_options().split_screen) {
         engine(0x004abcb0, {1});
     } else {
         engine(0x004abc80);

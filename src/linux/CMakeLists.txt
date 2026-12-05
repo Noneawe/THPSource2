@@ -101,6 +101,7 @@ add_library(opentony_standalone SHARED
     "${KITS}/standalone_scores.cpp"
     "${KITS}/standalone_stats.cpp"
     "${KITS}/standalone_challenge.cpp"
+    "${KITS}/standalone_split.cpp"
     "${KITS}/standalone_freelook.cpp"
     "${KITS}/standalone_audio.cpp"
     "${KITS}/standalone_ambience.cpp"

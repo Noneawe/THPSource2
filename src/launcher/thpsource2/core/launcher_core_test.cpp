@@ -4,6 +4,7 @@
 #include "launcher/music_library.hpp"
 #include "launcher/scores.hpp"
 #include "launcher/stats.hpp"
+#include "launcher/split_rounds.hpp"
 #include "bindings.hpp"
 #include "game_files.hpp"
 #include "ini.hpp"
@@ -181,6 +182,7 @@ void test_settings() {
     game.weather_wind = -4;
     game.wet_ground = 7;
     game.snow_cover = 2;
+    game.day_length = 17;
     game.show_fps = true;
     game.hide_hud = true;
     game.directinput_pads = true;
@@ -259,6 +261,8 @@ void test_settings() {
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
         quick.weather = 1;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=overcast,intensity=0.5,wind=0.0");
+        quick.weather = 4;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=sunny,intensity=0.5,wind=0.0");
         quick.weather = 3;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=snow,intensity=0.5,wind=0.0,cover=1.0");
         quick.snow_cover = 3;
@@ -275,10 +279,8 @@ void test_settings() {
         quick.weather_wind = 0;
         // W7: the weather's sound only when it is not the default
         quick.weather_sound = 4;
-        quick.crickets = false;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0,sound=0.4,crickets=off");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0,sound=0.4");
         quick.weather_sound = 10;
-        quick.crickets = true;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
         {   // the lit textures' overrides file (W4): handed over with an atmosphere, never without one
             const std::string lit = "C:\\Games\\THPS2\\Config\\Atmosphere\\lit_textures.txt";
@@ -301,6 +303,18 @@ void test_settings() {
         quick.time_of_day = 0;
         quick.weather = 0;
         CHECK(time_of_day_hour(0) < 0.0f && time_of_day_hour(2) == 12.5f && time_of_day_hour(99) < 0.0f);
+        // Day to Night: Morning's hour, the passing and the day length in seconds (a countdown's own length wins in the game)
+        CHECK(time_of_day_hour(kDayToNight) == 7.0f && std::string(kTimeOfDayNames[kDayToNight]) == "Day to Night Transition");
+        quick.time_of_day = kDayToNight;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=600");
+        quick.day_length = 25;
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=1500");
+        const int mode_was = quick.quick_mode;
+        quick.quick_mode = 2;   // a Goals Speed Run's day is two minutes whatever the day length
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=120");
+        quick.quick_mode = mode_was;
+        quick.time_of_day = 0;
+        quick.day_length = 10;
         // the speed run's levels: the five with goals of their own
         int levels = 0;
         for (int level = 0; level < 13; ++level) {
@@ -352,8 +366,8 @@ void test_settings() {
           std::any_of(old_env.begin(), old_env.end(), [](const auto& entry) { return entry.first == "OT_ASPECT" && entry.second == "window"; }));
     CHECK(reloaded.unlock_cheats && reloaded.unlock_movies && !reloaded.quick_start && reloaded.quick_level == 12 && reloaded.quick_skater == 19 &&
           reloaded.quick_mode == 1 && reloaded.quick_look == 3);
-    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && default_settings().time_of_day == 0 && default_settings().weather == 0);
-    CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 4 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
+    CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && reloaded.day_length == 17 && default_settings().day_length == 10 && default_settings().time_of_day == 0 && default_settings().weather == 0);
+    CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 5 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
     // the Shuffle boxes: stored, off by default; each pick is in range, never a custom skater or Default, and every choice turns up; the boxes that are off keep the choice
     {
         Settings boxes = default_settings();
@@ -365,22 +379,23 @@ void test_settings() {
         CHECK(box_back.shuffle_level && box_back.shuffle_skater && box_back.shuffle_time_of_day && box_back.shuffle_weather && box_back.weather_advanced);
         bool seen_skater[kSkaterNames.size()] = {};
         bool seen_level[kLevelNames.size()] = {};
-        bool seen_hour[5] = {};
-        bool seen_weather[4] = {};
+        bool seen_hour[kTimeOfDayNames.size()] = {};
+        bool seen_weather[kWeatherNames.size()] = {};
         bool picks_ok = true;
         for (std::uint32_t k = 0; k < 2000; ++k) {
             Settings pick = boxes;
             shuffle_quick_start(pick, k * 2654435761u);
             picks_ok = picks_ok && !skater_is_custom(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
-                       pick.time_of_day >= 0 && pick.time_of_day <= 4 && pick.weather >= 0 && pick.weather <= 3 && pick.quick_level >= 0 && pick.quick_level <= 12;
+                       pick.time_of_day >= 0 && pick.time_of_day <= kDayToNight && pick.weather >= 1 && pick.weather < static_cast<int>(kWeatherNames.size()) && pick.quick_level >= 0 && pick.quick_level <= 12;
             seen_skater[pick.quick_skater] = seen_hour[pick.time_of_day] = seen_weather[pick.weather] = seen_level[pick.quick_level] = true;
         }
         CHECK(picks_ok);
         for (bool seen : seen_hour) {
-            CHECK(seen);   // Default too
+            CHECK(seen);   // Default and Day to Night too
         }
-        for (bool seen : seen_weather) {
-            CHECK(seen);
+        CHECK(!seen_weather[0]);   // never Default (off)
+        for (std::size_t w = 1; w < kWeatherNames.size(); ++w) {
+            CHECK(seen_weather[w]);
         }
         for (bool seen : seen_level) {
             CHECK(seen);
@@ -966,7 +981,7 @@ void test_disc_image(const fs::path& scratch) {
         ImportProgress progress;
         std::string import_error;
         const fs::path game = scratch / (std::string(layout.name) + ".game");
-        CHECK(!run_import(plan, game, progress, import_error) && import_error.find("neither the Activision Value") != std::string::npos);
+        CHECK(!run_import(plan, game, progress, import_error) && import_error.find("is not a supported version") != std::string::npos);
         CHECK(read_file(game / "THawk2.exe") == exe && !fs::exists(game / "ALL.PKR"));
     }
     std::string not_an_image;
@@ -996,7 +1011,7 @@ void test_folder_import(const fs::path& scratch) {
     CHECK(!missing.usable() && missing.summary() == "ALL.PKR is missing");
     const GameCheck wrong = check_game_folder(disc / "Setup" / "DATA", scratch / "unpacked");
     CHECK(!wrong.exe.empty() && !wrong.pkr.empty() && !wrong.exe_supported() && !wrong.usable() && wrong.music);
-    CHECK(wrong.build == GameBuild::Unknown && wrong.summary().find("neither") != std::string::npos);
+    CHECK(wrong.build == GameBuild::Unknown && wrong.summary().find("not a supported version") != std::string::npos);
 
     // the builds by their SHA-256: the Value re-release and the original 2000 release's unprotected executable run, the 2000 disc's own is named
     CHECK(build_of_sha256(kCanonicalSha256) == GameBuild::ValueRerelease && build_of_sha256(kOriginal2000Sha256) == GameBuild::Original2000);
@@ -1214,7 +1229,7 @@ void test_stats(const fs::path& scratch) {
         CHECK(v.id == 100 && v.date == "2026-11-26 21:04:33" && v.mode == "free" && v.level == 12 && v.level_name == "Warehouse" && v.skater == 0 &&
               v.skater_name == "Tony Hawk" && !v.cheat && v.millis == 312500);
         CHECK(v.counter("tricks") == 41 && v.counter("bails") == 7 && v.counter("future_thing") == 5 && v.counter("nothing") == 0);
-        CHECK(v.tricks.size() == 2 && v.tricks[0].name == "kickflip" && v.tricks[0].landed == 12 && v.tricks[0].switched == 3 && v.tricks[1].name == "BS Boardslide");
+        CHECK(v.tricks.size() == 2 && v.tricks[0].name == "Kickflip" && v.tricks[0].landed == 12 && v.tricks[0].switched == 3 && v.tricks[1].name == "BS Boardslide");
         CHECK(v.records.size() == 2 && v.records[0].key == "top_speed" && v.records[0].value == 2110 && v.records[0].text == "Warehouse" && v.records[1].text.empty());
     }
 
@@ -1284,7 +1299,7 @@ void test_stats(const fs::path& scratch) {
         odd.counters = {{"k=ey", 1}};
         odd.tricks = {{"two\twords", 1, 0}};
         const st::File g = st::parse_text(st::format_visit(odd));
-        CHECK(g.visits.size() == 1 && g.bad_lines == 0 && g.visits[0].level_name == "a b c" && g.visits[0].counter("k_ey") == 1 && g.visits[0].tricks[0].name == "two words");
+        CHECK(g.visits.size() == 1 && g.bad_lines == 0 && g.visits[0].level_name == "a b c" && g.visits[0].counter("k_ey") == 1 && g.visits[0].tricks[0].name == "Two Words");
     }
 
     // the totals
@@ -1292,7 +1307,7 @@ void test_stats(const fs::path& scratch) {
     c.counters = {{"tricks", 10}, {"bails", 1}, {"session", 150}};
     c.tricks = {{"KICKFLIP", 3, 1}, {"ollie", 9, 0}};
     c.records = {{"top_speed", 2300, ""}, {"longest_air", 640, "later"}};
-    st::Visit d = make(103, "2026-11-27 09:30:00", "free", 12, 0, 30000);   // no session counter
+    st::Visit d = make(103, "2026-11-27 09:40:00", "free", 12, 0, 30000);   // no session counter (38 minutes after c ended: a sitting of its own)
     d.records = {{"longest_air", 900, ""}};
     std::vector<st::Visit> all = {a2, b, c, d};
     const st::Totals life = st::lifetime(all);
@@ -1326,16 +1341,38 @@ void test_stats(const fs::path& scratch) {
     CHECK(sessions.size() == 3 && sessions[0].key == 99 && sessions[0].visits == std::vector<std::size_t>({0, 1}) && sessions[1].key == 150 && sessions[1].visits.size() == 1 &&
           sessions[2].key == 0 && sessions[2].visits == std::vector<std::size_t>({3}));
     CHECK(st::lifetime({}).visits == 0 && st::best_records({}).empty() && st::sessions({}).empty() && st::visits_per_day({}).empty() && st::trick_counts({}).empty());
+    // a sitting: game starts within 30 minutes of the one before's end (its start plus its skating) are one session; a start earlier than the one before is not joined
+    {
+        const auto start = [&make](std::int64_t id, const char* date, std::int64_t millis, std::int64_t session) {
+            st::Visit v = make(id, date, "single", 0, 0, millis);
+            v.counters = {{"session", session}};
+            return v;
+        };
+        const std::vector<st::Visit> evening = {start(1, "2026-12-01 20:00:00", 120000, 500), start(2, "2026-12-01 20:03:00", 120000, 600),
+                                                start(3, "2026-12-01 20:35:00", 60000, 700),    // 30 minutes after 20:05: still the sitting
+                                                start(4, "2026-12-01 21:06:01", 60000, 800),    // 30 min 1 s after 20:36: a new one
+                                                start(5, "2026-12-01 21:10:00", 60000, 800),    // the same game start as 4
+                                                start(6, "2026-12-01 20:50:00", 60000, 900),    // before the start before it: a new one
+                                                start(7, "bad date", 60000, 1000)};
+        const auto sit = st::sessions(evening);
+        CHECK(sit.size() == 4 && sit[0].key == 500 && sit[0].visits == std::vector<std::size_t>({0, 1, 2}) && sit[1].key == 800 &&
+              sit[1].visits == std::vector<std::size_t>({3, 4}) && sit[2].key == 900 && sit[3].key == 1000);
+        CHECK(st::last_session(evening).visits == 1 && st::last_session({evening[0], evening[1], evening[2]}).visits == 3 &&
+              st::last_session({evening[0], evening[1], evening[2]}).millis == 300000);
+        CHECK(st::date_seconds("2026-12-02 00:00:01").value() - st::date_seconds("2026-12-01 23:59:59").value() == 2 && !st::date_seconds("2026-12-01") &&
+              !st::date_seconds("2026-12-01 24:00:00"));
+    }
 
     // the Stats page: durations, distances, the lifetime rows and the newest session
     CHECK(st::duration_text(0) == "0 s" && st::duration_text(45999) == "45 s" && st::duration_text(60000) == "1 min" && st::duration_text(3599000) == "59 min" &&
-          st::duration_text(3600000) == "1 h 0 min" && st::duration_text(45240000) == "12 h 34 min" && st::duration_text(-5) == "0 s");
-    CHECK(st::distance_text(0) == "0 m" && st::distance_text(291 * 1234) == "1,234 m" && st::distance_text(291 * 12345) == "12.3 km");
+          st::duration_text(3600000) == "1 h 0 min" && st::duration_text(45240000) == "12 h 34 min" && st::duration_text(-5) == "0 s" &&
+          st::duration_text(86400000) == "1 d 0 h" && st::duration_text(183600000) == "2 d 3 h");
+    CHECK(st::distance_text(0) == "0 m" && st::distance_text(291 * 1234) == "1.2 km" && st::distance_text(291 * 999) == "999 m" && st::distance_text(291 * 12345) == "12.3 km");
     CHECK(st::distance_text(5) == "0 m" && st::distance_text(700) == "2.4 m" && st::distance_text(291 * 99) == "99.0 m" && st::distance_text(291 * 100) == "100 m");
     CHECK(st::speed_text(2110) == "26 km/h" && st::speed_text(0) == "0 km/h" && st::moment_text(3449) == "3.4 s" && st::moment_text(3450) == "3.5 s" && st::moment_text(61000) == "1 min");
     CHECK(st::counter_text("air_ms", 90000) == "1 min" && st::counter_text("longest_grind_ms", 3400) == "3.4 s" && st::counter_text("longest_clean_ms", 125000) == "2 min" &&
           st::counter_text("highest_air", 695) == "2.3 m" && st::counter_text("longest_grind_dist", 4571) == "15.7 m" && st::counter_text("top_speed", 2110) == "26 km/h" &&
-          st::counter_text("dist", 291 * 1234) == "1,234 m" && st::key_label("longest_grind_ms") == "Longest grind" && st::key_label("grind_ms") == "Time grinding");
+          st::counter_text("dist", 291 * 1234) == "1.2 km" && st::key_label("longest_grind_ms") == "Longest grind" && st::key_label("grind_ms") == "Time grinding");
     CHECK(st::key_label("tricks") == "Tricks landed" && st::key_label("future_thing") == "future_thing" && st::counter_text("air_s", 90) == "1 min" && st::counter_text("tricks", 12345) == "12,345");
     // imperial: 291 units a metre, 0.3048 m a foot, 5,280 ft a mile
     {
@@ -1345,7 +1382,7 @@ void test_stats(const fs::path& scratch) {
               st::distance_text(291 * 1610, imp) == "1.0 mi" && st::distance_text(291 * 16093, imp) == "9.9 mi" && st::distance_text(291 * 1609344, imp) == "1,000.0 mi");
         CHECK(st::speed_text(2110, imp) == "16 mph" && st::speed_text(0, imp) == "0 mph" && st::counter_text("top_speed", 2110, imp) == "16 mph" &&
               st::counter_text("highest_air", 695, imp) == "7.8 ft" && st::counter_text("tricks", 5, imp) == "5" && st::counter_text("air_ms", 90000, imp) == "1 min");
-        CHECK(st::distance_text(291 * 1234, st::Units::metric) == "1,234 m" && st::speed_text(2110, st::Units::metric) == "26 km/h");
+        CHECK(st::distance_text(291 * 1234, st::Units::metric) == "1.2 km" && st::speed_text(2110, st::Units::metric) == "26 km/h");
     }
     // S5's keys: labels and words
     CHECK(st::key_label("best_combo") == "Biggest combo" && st::key_label("longest_line") == "Longest trick line" && st::key_label("gaps") == "Gaps landed" &&
@@ -1364,7 +1401,7 @@ void test_stats(const fs::path& scratch) {
         g3.records = {{"gap", 4, "Over the Pipe"}};
         const std::vector<st::Visit> gv = {g1, g2, g3};
         const auto gaps = st::gaps_found(gv);
-        CHECK(gaps.size() == 3 && gaps[0].level == 0 && gaps[0].name == "Kicker Gap" && gaps[0].times == 1 && gaps[1].name == "Over the Pipe" && gaps[1].times == 3 &&
+        CHECK(gaps.size() == 3 && gaps[0].level == 0 && gaps[0].name == "Kicker gap" && gaps[0].times == 1 && gaps[1].name == "Over the pipe" && gaps[1].times == 3 &&
               gaps[2].level == 12 && gaps[2].times == 4);
         const auto best_g = st::best_records(gv);
         CHECK(best_g.size() == 1 && best_g.count("gap") == 0);
@@ -1377,15 +1414,38 @@ void test_stats(const fs::path& scratch) {
             }
             return std::string("<absent>");
         };
-        CHECK(row("Trick lines landed") == "8" && row("Trick lines that ended in a bail") == "20 %" && row("Gaps landed") == "4" && row("Different gaps found") == "3");
+        CHECK(row("Trick lines landed") == "8" && row("Lines bailed") == "20 %" && row("Gaps landed") == "4" && row("Unique gaps") == "3");
         CHECK(st::gaps_found({}).empty() && row("Bails") == "52");
+        st::Visit marked = g2;   // a gap landed with a cheat on is not found
+        marked.cheat = true;
+        marked.records = {{"gap", 1, "Secret Gap"}};
+        CHECK(st::gaps_found({marked}).empty() && st::gaps_found({g1, marked}).size() == 2);
+        // a gap in a trick line (an older file's "[TABLE TRANSFER]") counts in Gaps landed as on the Tricks page's list
+        st::Visit g4 = make(204, "2026-11-30 10:20:00", "free", 1, 0, 60000);
+        g4.counters = {{"gaps", 0}};
+        g4.tricks = {{"[TABLE TRANSFER]", 3, 0}};
+        const std::vector<st::Row> rows4 = st::lifetime_rows({g1, g2, g3, g4});
+        CHECK(std::any_of(rows4.begin(), rows4.end(), [](const st::Row& r) { return r.label == "Gaps landed" && r.value == "7"; }));   // 3 + 1 + the 3 of the trick line
     }
     {
         const std::vector<st::Row> rows = st::lifetime_rows(all);
-        CHECK(rows.size() == 7 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&
-              rows[3].label == "Days played" && rows[3].value == "2" && rows[4].label == "Tricks landed" && rows[4].value == "75" && rows[5].label == "Bails" && rows[6].label == "future_thing");
+        // every tile from the start: the four totals, the 19 counters (a dash for one nothing counted), Average speed, Lines bailed, Unique gaps; then any other counter
+        const auto value_of = [&rows](const char* label) {
+            for (const st::Row& r : rows) {
+                if (r.label == label) {
+                    return r.value;
+                }
+            }
+            return std::string("<absent>");
+        };
+        CHECK(rows.size() == 27 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&
+              rows[3].label == "Days played" && rows[3].value == "2" && value_of("Tricks landed") == "75" && value_of("Bails") != "-" && value_of("Distance") == "-" &&
+              value_of("Average speed") == "-" && value_of("Total points") == "-" && rows.back().label == "future_thing");
         const std::vector<st::Row> none = st::lifetime_rows({});
-        CHECK(none.size() == 4 && none[0].value == "0 s" && none[1].value == "0");
+        CHECK(none.size() == 26 && none[0].value == "0 s" && none[1].value == "0" && none[4].label == "Distance" && none[4].value == "-");
+        // the records: every one the pages know, unset ones empty
+        const auto slots = st::record_slots({});
+        CHECK(slots.size() == std::size(st::kRecordKeys) && slots.size() == 9 && !slots[3].second && slots[3].first == "longest_manual_dist");
         const st::SessionSummary last = st::last_session(all);   // d alone: no session counter, a session of its own
         CHECK(last.any && last.visits == 1 && last.millis == 30000 && last.levels == std::vector<std::string>({"Warehouse"}) && last.counters.empty() &&
               last.new_records.size() == 1 && last.new_records[0].first == "longest_air" && last.new_records[0].second.value == 900);
@@ -1394,6 +1454,413 @@ void test_stats(const fs::path& scratch) {
         const st::SessionSummary first = st::last_session({a2, b});   // two visits of one game start
         CHECK(first.visits == 2 && first.millis == 400000 + 90000 && first.counters.at("tricks") == 65);
         CHECK(!st::last_session({}).any);
+    }
+
+    // the Overview (S7): style mix and archetype, the four cards, the fun facts
+    {
+        const auto motion = [&make](std::int64_t id, int level, int skater, std::int64_t millis, std::int64_t air, std::int64_t grind, std::int64_t manual,
+                                    std::int64_t wall, std::int64_t bails = 0) {
+            st::Visit v = make(id, "2026-12-02 10:00:00", "single", level, skater, millis);
+            v.counters = {{"air_ms", air}, {"grind_ms", grind}, {"manual_ms", manual}, {"wall_ms", wall}, {"lip_ms", 0}, {"bails", bails}};
+            return v;
+        };
+        // a file with no _ms keys (before S4): no mix, the archetype needs time; an empty file: nothing anywhere
+        const st::Visit old = make(1, "2026-11-26 10:00:00", "free", 12, 0, 600000);
+        CHECK(!st::style_mix({old}).any() && !st::archetype(st::style_mix({old})).known);
+        CHECK(!st::style_mix({}).any() && !st::archetype(st::style_mix({})).known && st::archetype(st::style_mix({})).need.find("5 minutes") == 0);
+        CHECK(!st::home_turf({}).any && !st::nemesis({}).any && !st::signature_trick({}).any && !st::main_skater({}).any && st::fun_facts({}).empty());
+        CHECK(st::home_turf({}).need == "your first session" && st::nemesis({}).need == "10 minutes on one level" && st::signature_trick({}).need == "your first trick line");
+        // the mix: ground is the rest; the old visit is left out of the whole
+        const st::StyleMix mix = st::style_mix({old, motion(2, 1, 0, 400000, 100000, 28000, 16000, 4000)});
+        CHECK(mix.total == 400000 && mix.millis[static_cast<int>(st::Style::ground)] == 252000 && mix.permille(st::Style::air) == 250 &&
+              mix.permille(st::Style::grind) == 70);
+        // parts over the whole (a hand edit): the whole grows, ground is 0
+        const st::StyleMix over = st::style_mix({motion(3, 1, 0, 1000, 900, 900, 0, 0)});
+        CHECK(over.total == 1800 && over.millis[static_cast<int>(st::Style::ground)] == 0);
+        // the archetype: under 5 minutes needs time; the typical mix (the person's file) has no title (no line under it); a clear lean names the style
+        CHECK(!st::archetype(st::style_mix({motion(4, 1, 0, 299999, 200000, 0, 0, 0)})).known);
+        CHECK(st::archetype(mix).known && st::archetype(mix).title.empty() && st::archetype(mix).why.empty());
+        const st::Archetype air = st::archetype(st::style_mix({motion(5, 1, 0, 600000, 240000, 42000, 24000, 6000)}));   // air 40 %: 1.6 x typical
+        CHECK(air.known && air.title == "Air Junkie" && air.why == "40 % of your time in the air (average: 25 %)");
+        CHECK(st::archetype(st::style_mix({motion(6, 1, 0, 600000, 150000, 66000, 24000, 6000)})).title == "Rail Rat");          // grind 11 %
+        CHECK(st::archetype(st::style_mix({motion(7, 1, 0, 600000, 150000, 42000, 36000, 6000)})).title == "Manual Merchant");   // manual 6 %
+        CHECK(st::archetype(st::style_mix({motion(8, 1, 0, 600000, 150000, 42000, 24000, 15000)})).title == "Wall Crawler");     // wall 2.5 %
+        // two styles lean alike (grind 1.6 x, manual 1.5 x: under 1.25 x apart): no single one leads
+        CHECK(st::archetype(st::style_mix({motion(9, 1, 0, 600000, 150000, 67200, 36000, 6000)})).title.empty());
+        // a lean at 1.4 x is not enough
+        CHECK(st::archetype(st::style_mix({motion(10, 1, 0, 600000, 210000, 42000, 24000, 6000)})).title.empty());
+        CHECK(st::percent_text(37) == "3.7 %" && st::percent_text(30) == "3 %" && st::percent_text(264) == "26 %" && st::percent_text(1000) == "100 %");
+
+        // Home Turf: most time, a tie to the level visited first
+        const std::vector<st::Visit> tie = {motion(11, 5, 0, 60000, 0, 0, 0, 0), motion(12, 2, 1, 60000, 0, 0, 0, 0)};
+        CHECK(st::home_turf(tie).any && st::home_turf(tie).id == 5 && st::home_turf(tie).millis == 60000);
+        CHECK(st::home_turf({tie[0], tie[1], motion(13, 2, 1, 1, 0, 0, 0, 0)}).id == 2);
+        // Nemesis: only levels with 10 minutes; most bails a minute; ties to the first visited; no bails, no nemesis
+        const std::vector<st::Visit> levels = {motion(20, 1, 0, 9 * 60000, 0, 0, 0, 0, 90),     // 10 a minute, but 9 minutes: left out
+                                               motion(21, 2, 0, 10 * 60000, 0, 0, 0, 0, 10),    // 1 a minute
+                                               motion(22, 3, 0, 20 * 60000, 0, 0, 0, 0, 30)};   // 1.5 a minute
+        CHECK(st::nemesis(levels).any && st::nemesis(levels).id == 3 && st::nemesis(levels).value == 30 && st::per_minute_text(30, 20 * 60000) == "1.5");
+        CHECK(st::nemesis({levels[1], motion(23, 4, 0, 20 * 60000, 0, 0, 0, 0, 20)}).id == 2);   // 1 a minute both: the first
+        CHECK(!st::nemesis({levels[0]}).any && st::nemesis({levels[0]}).need == "10 minutes on one level");
+        CHECK(!st::nemesis({motion(24, 4, 0, 20 * 60000, 0, 0, 0, 0, 0)}).any && st::nemesis({motion(24, 4, 0, 20 * 60000, 0, 0, 0, 0, 0)}).need.find("a bail") == 0);
+        CHECK(st::nemesis({motion(25, 6, 0, 6 * 60000, 0, 0, 0, 0, 1), motion(26, 6, 0, 4 * 60000, 0, 0, 0, 0, 1)}).id == 6);   // two visits make the 10 minutes
+        // Signature Trick: most landed, merged without case, ties by name
+        st::Visit tv = make(30, "2026-12-02 10:00:00", "free", 1, 0, 1000);
+        tv.tricks = {{"kickflip", 3, 0}, {"Ollie", 4, 0}, {"KICKFLIP", 2, 0}};
+        CHECK(st::signature_trick({tv}).any && st::signature_trick({tv}).name == "kickflip" && st::signature_trick({tv}).value == 5);
+        tv.tricks = {{"ollie", 2, 0}, {"Heelflip", 2, 0}};
+        CHECK(st::signature_trick({tv}).name == "Heelflip");
+        // Main Skater: most time, the share of all, unknown skaters count in the whole and never win, ties to the first played
+        const std::vector<st::Visit> skaters = {motion(40, 1, 3, 30000, 0, 0, 0, 0), motion(41, 1, -1, 50000, 0, 0, 0, 0), motion(42, 1, 7, 20000, 0, 0, 0, 0)};
+        CHECK(st::main_skater(skaters).id == 3 && st::main_skater(skaters).value == 300);
+        CHECK(st::main_skater({skaters[0], motion(43, 1, 7, 30000, 0, 0, 0, 0)}).id == 3 && st::main_skater({skaters[0], motion(43, 1, 7, 30000, 0, 0, 0, 0)}).value == 500);
+        CHECK(!st::main_skater({skaters[1]}).any);
+
+        // the fun facts: worked out from the totals, only those whose numbers exist
+        st::Visit big = make(50, "2026-12-02 10:00:00", "free", 1, 0, 600000);
+        big.counters = {{"dist", 300000}, {"air_ms", 420000}, {"bails", 10}, {"tricks", 100}, {"grind_dist", 40000}, {"lines_landed", 20}, {"perfect", 5},
+                        {"switch", 10}};
+        const std::vector<std::string> facts = st::fun_facts({big});
+        const auto has = [&facts](const std::string& text) { return std::find(facts.begin(), facts.end(), text) != facts.end(); };
+        CHECK(has("You have skated the Hangar end to end 11 times."));            // 300,000 / (86 x 291)
+        CHECK(has("You have skated 1.0 km: 2 laps of a running track."));
+        CHECK(has("Your air time is 7 min: 2 songs spent off the ground."));
+        CHECK(has("You bail once every 60 s of skating.") && has("You land a trick every 6 s."));
+        CHECK(has("Your grinds laid end to end: 137 m, longer than a football pitch (105 m)."));
+        CHECK(has("25 % of your landings were Perfect.") && has("10 % of your tricks were done switch."));
+        CHECK(facts.size() == 8);   // no gap found: no gap fact
+        CHECK(st::fun_facts({old}).empty());   // time alone makes no fact
+        st::Visit small = make(51, "2026-12-02 10:00:00", "free", 1, 0, 600000);
+        small.counters = {{"bails", 1}};
+        CHECK(st::fun_facts({small}).size() == 1 && st::fun_facts({small}).front() == "You bail once every 10 min of skating.");
+        small.counters = {{"air_ms", 2 * 7200000 + 1}};
+        CHECK(st::fun_facts({small}).front() == "Your air time is 4 h 0 min: 2 feature films.");
+        CHECK(st::fun_facts({big}, st::Units::imperial)[1] == "You have skated 3,382 ft: 2 laps of a running track.");
+    }
+
+    // the Levels and Skaters pages (S8, S9)
+    {
+        const auto at = [&make](std::int64_t id, const char* date, int level, int skater, std::int64_t millis, std::int64_t bails, bool cheat = false) {
+            st::Visit v = make(id, date, "single", level, skater, millis, cheat);
+            v.counters = {{"bails", bails}, {"tricks", 10}, {"dist", 1000}, {"session", id / 10}};
+            return v;
+        };
+        st::Visit one = at(10, "2026-11-30 10:00:00", 1, 1, 120000, 2);   // School II, once
+        one.records = {{"top_speed", 2000, ""}, {"best_combo", 9000, "3 tricks"}, {"longest_line", 4, "a + b"}, {"goal", 41000, "3. Collect S-K-A-T-E"}};
+        one.tricks = {{"kickflip", 5, 0}, {"[TABLE TRANSFER]", 2, 0}};
+        st::Visit park = at(20, "2026-11-30 11:00:00", 13, 0, 60000, 9);  // the custom park
+        st::Visit cheat = at(30, "2026-12-01 09:00:00", 1, 2, 300000, 4, true);
+        cheat.records = {{"top_speed", 9999, ""}};
+        const std::vector<st::Visit> vs = {one, park, cheat};
+        // the cards: every level in order, the park only once visited; a level never visited has nothing
+        const std::vector<st::Place> levels = st::level_places(vs);
+        CHECK(levels.size() == 14 && levels[0].id == 0 && !levels[0].any() && levels[1].visits == 2 && levels[1].millis == 420000 && levels[1].bails == 6 &&
+              levels[13].id == 13 && levels[13].bails == 9 && levels[1].has_dist && levels[1].dist == 2000);
+        CHECK(st::level_places({one}).size() == 13 && st::visited_count(levels, true) == std::make_pair(1, 13));
+        const std::vector<st::Place> skaters = st::skater_places(vs);
+        CHECK(skaters.size() == 19 && skaters[1].visits == 1 && skaters[2].millis == 300000 && st::visited_count(skaters, false) == std::make_pair(3, 19));
+        // a level's page works on its visits; a marked visit counts in the time and sets no record
+        const std::vector<st::Visit> school = st::level_visits(vs, 1);
+        CHECK(school.size() == 2 && st::skater_visits(vs, 0).size() == 1 && st::level_visits(vs, 5).empty());
+        // a level card's biggest combo: its visits' best_combo in any mode; a marked visit sets none; none at all is -1
+        st::Visit cheat_combo = at(40, "2026-12-01 10:00:00", 1, 2, 1000, 0, true);
+        cheat_combo.records = {{"best_combo", 99999, ""}};
+        st::Visit free_combo = at(50, "2026-12-01 11:00:00", 1, 2, 1000, 0);
+        free_combo.records = {{"best_combo", 12000, ""}};
+        CHECK(st::level_best_combo(vs, 1) == 9000 && st::level_best_combo(vs, 0) == -1 && st::level_best_combo(vs, 13) == -1);
+        CHECK(st::level_best_combo({one, cheat_combo, free_combo}, 1) == 12000 && st::level_best_combo({cheat_combo}, 1) == -1);
+        const auto records = st::record_list(school);   // best_combo is the Levels card's (level_best_combo): not a record
+        CHECK(records.size() == 1 && records[0].first == "longest_line");   // top_speed is still in the file, no longer shown
+        std::vector<st::Visit> dropped = school;
+        dropped[0].records.push_back({"biggest_drop", 1455, ""});
+        const auto with_drop = st::record_list(dropped);
+        CHECK(with_drop.size() == 2 && with_drop[0].first == "biggest_drop" && st::counter_text("biggest_drop", 1455) == "5.0 m" &&
+              st::key_label("biggest_drop") == "Biggest drop");
+        // the average speed: the distance over the time skating of the visits that count distance (school's: 2,000 units over 420 s)
+        CHECK(st::average_speed(school) == 5 && st::average_speed({}) == -1 && st::average_speed({at(1, "d", 0, 0, 1000, 0)}) == 1000);
+        st::Visit no_dist = at(2, "d", 0, 0, 1000, 0);
+        no_dist.counters.erase("dist");
+        CHECK(st::average_speed({no_dist}) == -1);
+        const auto pace = st::lifetime_rows({at(1, "d", 0, 0, 1000, 0)});
+        CHECK(std::any_of(pace.begin(), pace.end(), [](const st::Row& r) { return r.label == "Average speed" && r.value == "12 km/h"; }));
+        CHECK(!st::shown_record("top_speed") && !st::shown_record("best_combo") && !st::shown_record("gap") && !st::shown_record("goal") && st::shown_record("future"));
+        CHECK(st::worst_day(school).any && st::worst_day(school).index == 1 && st::worst_day(school).value == 4 && st::marathon(school).index == 1);
+        CHECK(!st::worst_day({at(1, "d", 0, 0, 1000, 0)}).any && !st::marathon({}).any);
+        CHECK(st::worst_day({at(1, "d", 0, 0, 1000, 3), at(2, "d", 0, 0, 1000, 3)}).index == 0);   // a tie: the earlier
+        const auto used = st::skaters_used(school);
+        CHECK(used.size() == 2 && used[0].id == 2 && used[0].millis == 300000 && used[1].name == "Bob Burnquist");
+        CHECK(st::levels_skated(vs).size() == 2 && st::levels_skated(vs)[0].id == 1);
+        const auto grid = st::skater_level_grid(vs);
+        CHECK(grid.size() == 3 && grid.at({1, 1}).visits == 1 && grid.at({2, 1}).millis == 300000 && grid.count({0, 1}) == 0);
+        // gaps: a bracketed trick line is a gap, not a trick; with the S5 records
+        CHECK(st::trick_counts({one}).size() == 1 && st::gaps_found({one}).size() == 1 && st::gaps_found({one})[0].name == "Table transfer" &&
+              st::gaps_found({one})[0].times == 2 && st::gaps_found({one})[0].level == 1);
+        CHECK(st::level_places({}).size() == 13 && !st::level_places({})[1].any() && st::skater_places({}).size() == 19);
+    }
+    // what a trick's name says
+    {
+        CHECK(!st::is_pick_trick("Boneless") && !st::is_pick_trick("BONELESS") && !st::is_pick_trick("No Comply") && st::is_pick_trick("Kickflip") &&
+              !st::is_pick_trick("Nose Manual"));   // too core to the game to be a pick; manuals link the others
+        CHECK(st::trick_kind("[TABLE TRANSFER]") == st::TrickKind::gap && st::trick_kind("BIG DROP") == st::TrickKind::bonus &&
+              st::trick_kind("Kissed the Rail") == st::TrickKind::bonus && st::trick_kind("WALL RIDE") == st::TrickKind::wall && st::trick_kind("wallie") == st::TrickKind::wall);
+        CHECK(st::trick_kind("nose manual") == st::TrickKind::manual && st::trick_kind("manual") == st::TrickKind::manual && st::trick_kind("BS Boardslide") == st::TrickKind::grind &&
+              st::trick_kind("fs 50-50") == st::TrickKind::grind && st::trick_kind("bs smith") == st::TrickKind::grind && st::trick_kind("FS Overcrook") == st::TrickKind::grind &&
+              st::trick_kind("bs 5-0") == st::TrickKind::grind);
+        CHECK(st::trick_kind("kickflip") == st::TrickKind::air && st::trick_kind("fs shove it") == st::TrickKind::air && st::trick_kind("varial kickflip") == st::TrickKind::air &&
+              st::trick_kind("NO COMPLY") == st::TrickKind::air && st::trick_kind("melon") == st::TrickKind::air && st::trick_kind("rock n roll") == st::TrickKind::lip &&
+              st::trick_kind("{layback grind}") == st::TrickKind::grind && st::trick_kind("{the 900}") == st::TrickKind::air && st::trick_kind("fs 540") == st::TrickKind::air);
+        CHECK(st::is_special_name("{layback grind}") && !st::is_special_name("layback grind") && st::shown_name("{layback grind}") == "layback grind" &&
+              st::shown_name("[GYM RAIL 2 RAIL]") == "GYM RAIL 2 RAIL" && st::match_key("BS Boardslide") == "boardslide");
+        CHECK(st::trick_case("360 FLIP") == "360 Flip" && st::trick_case("360 flip") == "360 Flip" && st::trick_case("fs 50-50") == "FS 50-50" &&
+              st::trick_case("Kissed the Rail") == "Kissed the Rail" && st::trick_case("[TABLE TRANSFER]") == "[Table Transfer]" &&
+              st::trick_case("{layback grind}") == "{Layback Grind}" && st::trick_case("varial kickflip + nose manual") == "Varial Kickflip + Nose Manual");
+        // the catalog: words agree without case or marks; a word cut short with a full stop is the start of the landed one; a stance prefix either way
+        CHECK(st::catalog_matches("front foot impos.", "front foot impossible") && st::catalog_matches("kickflip", "KICKFLIP") && !st::catalog_matches("kickflip", "kickflip to indy") &&
+              st::catalog_matches("fs shove it", "FS SHOVE IT") && st::catalog_matches("layback grind", "{layback grind}") && st::catalog_matches("bluntslide", "BS Bluntslide") &&
+              !st::catalog_matches("impos.", "front foot impossible") && !st::catalog_matches("", "x"));
+        // (the second trick has no page: its group comes from its kind)
+        const std::vector<st::CatalogTrick> catalog = {{"kickflip", "Kickflip", st::TrickKind::air, false, "Flip"},
+                                                       {"front foot impos.", "Front Foot Impos.", st::TrickKind::air, false, ""},
+                                                       {"bluntslide", "Bluntslide", st::TrickKind::grind, false, "Grind"}, {"manual", "Manual", st::TrickKind::manual, false, "Manual"},
+                                                       {"layback grind", "Layback Grind", st::TrickKind::grind, true, "Grind"}, {"the 900", "The 900", st::TrickKind::air, true, "Grab"}};
+        st::Visit tv = make(40, "2026-12-01 10:00:00", "free", 0, 0, 60000);
+        tv.tricks = {{"KICKFLIP", 7, 2}, {"front foot impossible", 1, 0}, {"Kickflip", 3, 0}, {"{layback grind}", 2, 0}, {"BIG DROP", 9, 0}, {"pop shove it", 1, 0},
+                     {"[TABLE TRANSFER]", 4, 0}, {"Ollie", 0, 0, 3, 1}};
+        const std::vector<std::size_t> never = st::never_landed({tv}, catalog);
+        CHECK(never == std::vector<std::size_t>({3}));   // the manual; the grind is not listed (grinds cannot be told honestly), a trick not in the catalog is not either
+        CHECK(st::never_landed({tv}, catalog, true) == std::vector<std::size_t>({5}) && (st::catalog_reach({tv}, catalog) == std::pair<std::int64_t, std::int64_t>(2, 3)) &&
+              (st::catalog_reach({tv}, catalog, true) == std::pair<std::int64_t, std::int64_t>(1, 2)) && st::never_landed({}, catalog).size() == 3);
+        CHECK(st::vocabulary({tv}) == 4 && st::specials_landed({tv}).size() == 1 && st::specials_landed({tv})[0].landed == 2);   // kickflip, ffi, layback, pop shove it
+        // the checklist: the catalog's tricks by page (the catalog's grinds left out for the 26 named by stance, the manuals left out), the grinds by name, case ignored
+        st::Visit gv = tv;
+        gv.tricks.push_back({"bs noseGRIND", 2, 0});
+        gv.tricks.push_back({"BS Bluntslide", 1, 0});
+        const auto groups = st::trick_checklist({gv}, catalog);
+        CHECK(groups.size() == 3 && groups[0].title == "Flip" && groups[0].tricks.size() == 1 && groups[0].tricks[0].landed == 10 &&
+              groups[1].title == "Air" && groups[1].tricks[0].label == "Front Foot Impos." && groups[1].got() == 1 && groups[2].title == "Grind" &&
+              groups[2].tricks.size() == std::size(st::kGrindNames) && groups[2].got() == 2 && groups[2].tricks[4].label == "BS NoseGrind" && groups[2].tricks[4].landed == 2);
+        const auto specials = st::special_checklist({gv}, catalog);
+        CHECK(specials.size() == 2 && specials[0].label == "Layback Grind" && specials[0].landed == 2 && specials[1].landed == 0);
+        const auto own = st::own_specials({gv}, catalog, 0, {"the 900", "LAYBACK GRIND", "no such special"});
+        CHECK(own.size() == 2 && own[0].label == "The 900" && own[0].landed == 0 && own[1].landed == 2 && st::own_specials({gv}, catalog, 1, {"layback grind"})[0].landed == 0);
+        st::Visit cheated = gv;   // landed with a cheat on: no chip lit
+        cheated.cheat = true;
+        CHECK(st::special_checklist({cheated}, catalog)[0].landed == 0 && st::trick_checklist({cheated}, catalog)[0].got() == 0 &&
+              st::own_specials({cheated}, catalog, 0, {"layback grind"})[0].landed == 0 && st::special_checklist({gv, cheated}, catalog)[0].landed == 2);
+        const st::TrickSplit split = st::trick_split({tv});
+        CHECK(split.landed[static_cast<int>(st::TrickKind::air)] == 12 && split.landed[static_cast<int>(st::TrickKind::grind)] == 2 &&
+              split.landed[static_cast<int>(st::TrickKind::bonus)] == 9 && split.landed[static_cast<int>(st::TrickKind::gap)] == 4 && split.specials == 2 && split.total() == 27);
+        // the signature trick is never a bonus; the pony needs 20 landings and leaves bonuses out
+        CHECK(st::signature_trick({tv}).name == "KICKFLIP" && st::signature_trick({tv}).value == 10);
+        CHECK(!st::one_trick_pony({tv}).known && st::one_trick_pony({tv}).need == "20 tricks landed (14 so far)");
+        tv.tricks.push_back({"heelflip", 10, 0});   // ties kickflip: by name, heelflip leads
+        const st::Pony pony = st::one_trick_pony({tv});
+        CHECK(pony.known && pony.trick == "heelflip" && pony.permille == 417 && pony.title == "One-Trick Pony");
+        tv.tricks.push_back({"melon", 30, 0});   // 30 of 54: the top trick changes
+        CHECK(st::one_trick_pony({tv}).trick == "melon" && st::one_trick_pony({tv}).permille == 556);
+        tv.tricks = {{"a", 5, 0}, {"b", 5, 0}, {"c", 5, 0}, {"d", 5, 0}, {"e", 4, 0}, {"f", 4, 0}};
+        CHECK(st::one_trick_pony({tv}).title == "Creature of Habit");   // 5 of 28: 179
+        tv.tricks.push_back({"g", 10, 0});
+        tv.tricks[6].landed = 4;
+        tv.tricks.push_back({"h", 4, 0});
+        CHECK(st::one_trick_pony({tv}).title == "Mixed Bag");   // 5 of 36: 139
+        // a manual links the others: never the signature, the pony's trick, the kryptonite or the most attempted, and not in the pony's whole
+        tv.tricks = {{"NOSE MANUAL", 50, 0, 6, 6}, {"manual", 40, 0}, {"kickflip", 15, 0, 6, 5}, {"melon", 10, 0}};
+        CHECK(st::is_pick_trick("kickflip") && !st::is_pick_trick("nose manual") && !st::is_pick_trick("BIG DROP"));
+        CHECK(st::signature_trick({tv}).name == "kickflip" && st::one_trick_pony({tv}).trick == "kickflip" && st::one_trick_pony({tv}).permille == 600 &&
+              st::kryptonite({tv}).name == "kickflip" && st::most_attempted({tv}).name == "kickflip");
+    }
+    // records and history (S10): days across a month end and a year end, a visit just after midnight, timelines and ties
+    {
+        CHECK(st::days_from_civil(1970, 1, 1) == 0 && st::days_from_civil(2026, 12, 2) - st::days_from_civil(2026, 11, 30) == 2 &&
+              st::days_from_civil(2027, 1, 1) - st::days_from_civil(2026, 12, 31) == 1 && st::days_from_civil(2024, 3, 1) - st::days_from_civil(2024, 2, 28) == 2);
+        const std::int64_t d = st::days_from_civil(2026, 12, 2);
+        CHECK(st::civil_from_days(d).year == 2026 && st::civil_from_days(d).month == 12 && st::civil_from_days(d).day == 2 && st::weekday(d) == 2 && st::weekday(0) == 3);
+        CHECK(st::day_number("2026-12-02 00:00:05") == d && !st::day_number("nope") && !st::day_number("2026-13-01") && st::day_text(d) == "2 Dec 2026" &&
+              st::hour_of("2026-12-02 00:00:05") == 0 && st::hour_of("2026-12-02 23:59:59") == 23 && st::hour_of("2026-12-02") == -1);
+        const auto at = [&make](std::int64_t id, const char* date, std::int64_t millis, std::int64_t bails = 0) {
+            st::Visit v = make(id, date, "free", 0, 0, millis);
+            v.counters = {{"bails", bails}, {"session", id}};
+            return v;
+        };
+        // a streak across a month end and a year end; the current one ends today or yesterday
+        const std::vector<st::Visit> run = {at(1, "2026-12-30 20:00:00", 60000), at(2, "2026-12-31 23:59:00", 60000), at(3, "2027-01-01 00:01:00", 60000),
+                                            at(4, "2027-01-03 10:00:00", 60000), at(5, "2026-11-30 10:00:00", 60000), at(6, "2026-12-01 10:00:00", 60000)};
+        const std::int64_t jan3 = st::days_from_civil(2027, 1, 3);
+        CHECK(st::streaks(run, jan3).longest == 3 && st::streaks(run, jan3).longest_end == st::days_from_civil(2027, 1, 1) && st::streaks(run, jan3).current == 1 &&
+              st::streaks(run, jan3 + 1).current == 1 && st::streaks(run, jan3 + 2).current == 0 && st::streaks({}, jan3).longest == 0);
+        CHECK(st::millis_per_day(run).size() == 6 && st::millis_per_day(run).at(st::days_from_civil(2027, 1, 1)) == 60000);   // just after midnight: the new day
+        CHECK(st::streaks({at(1, "2026-12-02 10:00:00", 1000)}, d).current == 1 && st::streaks({at(1, "2026-12-02 10:00:00", 1000)}, d).longest == 1);
+        // a record's timeline: each move, a tie does not move it, a marked visit never does; how long it has stood
+        st::Visit r1 = at(10, "2026-11-01 10:00:00", 1000), r2 = at(11, "2026-11-05 10:00:00", 1000), r3 = at(12, "2026-11-09 10:00:00", 1000), r4 = at(13, "2026-11-10 10:00:00", 1000);
+        r1.records = {{"top_speed", 2000, ""}};
+        r2.records = {{"top_speed", 2000, ""}};   // a tie
+        r3.records = {{"top_speed", 2100, ""}};
+        r4.records = {{"top_speed", 2500, ""}};
+        r4.cheat = true;
+        const auto steps = st::record_timeline({r1, r2, r3, r4}, "top_speed");
+        CHECK(steps.size() == 2 && steps[0].visit_id == 10 && steps[1].visit_id == 12 && steps[1].value == 2100 && st::record_timeline({r1}, "x").empty());
+        CHECK(st::standing_days("2026-11-09 10:00:00", st::days_from_civil(2026, 11, 21)) == 12 && st::standing_text(12) == "held 12 days" &&
+              st::standing_text(0) == "set today" && st::standing_text(1) == "held 1 day" && st::standing_days("bad", d) == 0);
+        // when you play: the start's hour and weekday; the titles
+        const st::WhenProfile when = st::when_profile(run);
+        CHECK(when.by_hour[0] == 60000 && when.by_hour[23] == 60000 && when.total == 360000 && when.by_weekday[st::weekday(jan3)] == 60000);
+        CHECK(!st::when_title(run).known && st::when_title(run).need.find("10 minutes") == 0);
+        CHECK(st::when_title({at(1, "2026-12-02 23:00:00", 400000), at(2, "2026-12-02 01:00:00", 300000)}).title == "Night Owl");
+        CHECK(st::when_title({at(1, "2026-12-02 07:00:00", 700000)}).title == "Early Bird");
+        CHECK(st::when_title({at(1, "2026-12-02 12:00:00", 700000)}).title == "Lunch Break Legend" && st::when_title({at(1, "2026-12-02 19:00:00", 700000)}).title == "Prime Time");
+        // 2026-12-05 and 06 are a Saturday and a Sunday: two thirds and three days played
+        CHECK(st::when_title({at(1, "2026-12-05 19:00:00", 400000), at(2, "2026-12-06 19:00:00", 400000), at(3, "2026-12-02 19:00:00", 100000)}).title == "Weekend Warrior");
+        CHECK(st::when_title({at(1, "2026-12-05 19:00:00", 400000), at(2, "2026-12-06 19:00:00", 400000)}).title == "Prime Time");   // two days: not yet
+        // bails a minute by week, the trend over three weeks or more of five minutes
+        const std::vector<st::Visit> weeks = {at(1, "2026-11-02 10:00:00", 600000, 30), at(2, "2026-11-09 10:00:00", 600000, 20), at(3, "2026-11-16 10:00:00", 300000, 5),
+                                              at(4, "2026-11-22 23:00:00", 300000, 5)};   // a Sunday: the same week
+        const auto rates = st::weekly_bails(weeks);
+        CHECK(rates.size() == 3 && rates[2].bails == 10 && rates[2].millis == 600000 && rates[0].start == st::days_from_civil(2026, 11, 2) && st::weekday(rates[1].start) == 0);
+        CHECK(st::bail_trend(rates).known && st::bail_trend(rates).title == "Improving" && st::bail_trend(rates).why == "from 3.0 to 1.0 bails per minute over 3 weeks");
+        CHECK(!st::bail_trend(st::weekly_bails({weeks[0], weeks[1]})).known && !st::bail_trend({}).known);
+        const std::vector<st::Visit> worse = {at(1, "2026-11-02 10:00:00", 600000, 10), at(2, "2026-11-09 10:00:00", 600000, 10), at(3, "2026-11-16 10:00:00", 600000, 30)};
+        CHECK(st::bail_trend(st::weekly_bails(worse)).title == "Bailing more");
+        // the sessions, newest first
+        const auto rows = st::session_rows(run);
+        CHECK(rows.size() == 5 && rows[0].key == 6 && rows[0].millis == 60000 && rows.back().key == 1 && st::session_rows({}).empty());
+        CHECK(rows[3].key == 2 && rows[3].visits == std::vector<std::size_t>({1, 2}) && rows[3].millis == 120000);   // 23:59 and 00:01: one sitting across midnight
+    }
+    // bailed lines' tricks (S11): the trick lines' 6th and 7th columns; an S5 line of 5 columns still reads
+    {
+        st::Visit v = make(60, "2026-12-02 10:00:00", "free", 0, 0, 60000);
+        v.tricks = {{"kickflip", 3, 1, 4, 2}, {"BS Boardslide", 0, 0, 6, 6}};
+        const std::string text = st::header_text() + st::format_visit(v);
+        CHECK(text.find("trick\t60\tkickflip\t3\t1\t4\t2\n") != std::string::npos && text.find("trick\t60\tBS Boardslide\t0\t0\t6\t6\n") != std::string::npos);
+        st::File f = st::parse_text(text);
+        CHECK(f.bad_lines == 0 && f.visits[0].tricks.size() == 2 && f.visits[0].tricks[0].bailed == 4 && f.visits[0].tricks[0].bailed_on == 2 && f.visits[0].tricks[1].bailed_on == 6);
+        f = st::parse_text(st::header_text() + "visit\t1\td\tfree\t0\tHangar\t0\tTony Hawk\t0\t60\ntrick\t1\tollie\t5\t1\ntrick\t1\tnollie\t2\ntrick\t1\tx\t1\t0\t-1\t0\n");
+        CHECK(f.visits[0].tricks.size() == 2 && f.visits[0].tricks[0].bailed == 0 && f.visits[0].tricks[1].switched == 0 && f.bad_lines == 1);
+        const auto counts = st::trick_counts({v});
+        CHECK(counts.size() == 2 && counts[0].name == "kickflip" && counts[0].attempts() == 7 && st::landing_rate(counts[0]) == 429 && st::landing_rate(counts[1]) == 0);
+        CHECK(st::kryptonite({v}).any && st::kryptonite({v}).name == "BS Boardslide" && st::kryptonite({v}).value == 6 && st::most_attempted({v}).name == "kickflip");
+        CHECK(!st::kryptonite({make(1, "d", "free", 0, 0, 1)}).any && st::kryptonite({make(1, "d", "free", 0, 0, 1)}).need == "5 bails on one trick");
+        CHECK(st::has_bailed_tricks({v}) && !st::has_bailed_tricks({make(1, "d", "free", 0, 0, 1)}));
+        // the signature trick still counts landings only: a trick with bails and no landing never wins
+        CHECK(st::signature_trick({v}).name == "kickflip");
+    }
+    // career goals (S12): the fastest time to each, the times got and the different skaters, by level and number; a marked visit counts for nothing
+    {
+        st::Visit g1 = make(70, "2026-12-02 10:00:00", "career", 0, 0, 120000), g2 = make(71, "2026-12-02 10:05:00", "career", 0, 1, 120000),
+                  g3 = make(72, "2026-12-02 10:10:00", "career", 0, 0, 120000, true), g4 = make(73, "2026-12-02 10:15:00", "career", 1, 0, 120000);
+        g1.records = {{"goal", 41000, "3. Collect S-K-A-T-E"}, {"goal", 90000, "0. High Score - 10,000"}};
+        g2.records = {{"goal", 35500, "3. Collect S-K-A-T-E"}};
+        g3.records = {{"goal", 1000, "3. Collect S-K-A-T-E"}, {"goal", 2000, "5. Collect 5 Pilot Wings"}};
+        g4.records = {{"goal", 60000, "Barrel Hunt"}};   // no number: kept, after the numbered ones
+        const auto goals = st::goal_times({g1, g2, g3, g4});
+        CHECK(goals.size() == 3 && goals[0].number == 0 && goals[0].words == "High Score - 10,000" && goals[0].skaters.size() == 1 && goals[1].number == 3 &&
+              goals[1].best == 35500 && goals[1].times == 2 && goals[1].skater_name == "Bob Burnquist" && goals[1].skaters.size() == 2 &&
+              goals[1].skaters[1] == "Bob Burnquist" && goals[2].level == 1 && goals[2].number == -1);
+        st::Visit g5 = make(74, "2026-12-02 10:20:00", "career", 0, 1, 120000);   // the same skater again (a speed run): one more time, no more skaters
+        g5.records = {{"goal", 50000, "3. Collect S-K-A-T-E"}};
+        CHECK(st::goal_times({g1, g2, g5})[1].times == 3 && st::goal_times({g1, g2, g5})[1].skaters.size() == 2);
+        CHECK(st::best_records({g1}).empty() && st::goal_times({}).empty());   // goals are not records
+        // the level's whole list: ten rows, got by number (or by words when the record has none), the rest not got; a level with no goals has no list
+        const auto hangar = st::goal_checklist({g1, g2, g3, g4}, 0);
+        CHECK(hangar.size() == 10 && hangar[0].got && hangar[0].time.best == 90000 && hangar[3].got && hangar[3].time.best == 35500 && !hangar[4].got &&
+              !hangar[5].got && !hangar[9].got && hangar[9].words == "100% Goals and Cash");
+        const auto school = st::goal_checklist({g4}, 1);
+        CHECK(school.size() == 10 && std::none_of(school.begin(), school.end(), [](const st::GoalRow& r) { return r.got; }));   // "Barrel Hunt" is the Hangar's
+        g4.records = {{"goal", 60000, "wallride 5 bells"}};
+        CHECK(st::goal_checklist({g4}, 1)[4].got && st::goal_checklist({g1}, 2).empty() && st::goal_checklist({g1}, 10).empty() && st::level_goals(6) != nullptr);
+        // a skater's career: the goals got with that skater on the five goal levels and a gold at each of the three contests, 53 in all
+        opentony::scores::Record silver, gold, other;
+        silver.mode = gold.mode = other.mode = opentony::scores::Mode::Competition;
+        silver.level = 2, silver.skater = 0, silver.medal = "silver";
+        gold.level = 5, gold.skater = 0, gold.medal = "gold";
+        other.level = 7, other.skater = 1, other.medal = "gold";   // another skater's
+        const st::Career tony = st::skater_career({g1, g2, g3, g4}, 0, {silver, gold, other});
+        CHECK(tony.total == 53 && tony.rows.size() == 8 && tony.rows[0].level == 0 && tony.rows[0].got == 2 && tony.rows[0].missing.size() == 8 &&
+              tony.rows[1].level == 1 && tony.rows[1].got == 1 && tony.rows[2].contest && tony.rows[2].medal == "silver" && tony.rows[2].got == 0 &&
+              tony.rows[5].level == 5 && tony.rows[5].got == 1 && tony.rows[7].level == 7 && tony.rows[7].medal.empty() && tony.got == 4);
+        CHECK(st::skater_career({g1, g2}, 1, {other}).got == 2 && st::skater_career({}, 3, {}).got == 0);
+        // a contest level's golds: every gold run there, and the different skaters with one; silver, another level and another mode count for nothing
+        opentony::scores::Record again = gold, third = gold, single = gold;
+        third.skater = 4;
+        single.mode = opentony::scores::Mode::Single;
+        const st::ContestGolds skate_street = st::contest_golds({silver, gold, other, again, third, single}, 5);
+        CHECK((skate_street.golds == 3 && skate_street.skaters == std::vector<int>{0, 4}));
+        CHECK(st::contest_golds({silver}, 2).golds == 0 && st::contest_golds({silver}, 2).skaters.empty() && st::contest_golds({other}, 7).golds == 1);
+        CHECK(st::is_contest_level(2) && st::is_contest_level(5) && st::is_contest_level(7) && !st::is_contest_level(0) && !st::is_contest_level(8));
+        // the roster: every character but the fourth created skater (16), which the game never offers: "5 / 19 skaters"
+        CHECK(st::is_listed_skater(0) && st::is_listed_skater(13) && st::is_listed_skater(15) && !st::is_listed_skater(16) && st::is_listed_skater(19) &&
+              !st::is_listed_skater(20) && !st::is_listed_skater(-1) && st::kSkaterCount == 19);
+        CHECK(st::skater_count({0, 4, 4, 12, 16, 17, 19}) == 5 && st::skater_count_text(5) == "5 / 19 skaters" && st::skater_count_text(st::skater_count({})) == "0 / 19 skaters");
+        CHECK(st::skater_places({}).size() == 19);
+        CHECK(goals[1].skater_ids == std::vector<int>({0, 1}));
+        // a level's completion: its gaps (any skater), each goal with each of the 19 skaters, a contest's gold with each; one item each
+        st::Visit spidey = make(75, "2026-12-02 10:25:00", "career", 0, 19, 120000);   // a secret skater's goal counts as any other
+        spidey.records = {{"goal", 1000, "4. Barrel Hunt"}, {"gap", 2, "[SOME GAP]"}};
+        const st::Completion hangar_done = st::level_completion({g1, g2, g3, g4, spidey}, {}, 0);
+        CHECK(hangar_done.goals_total == 190 && hangar_done.goals == 4 && hangar_done.gaps == 1 && hangar_done.gaps_total == st::level_gap_total(0) &&
+              hangar_done.golds_total == 0 && hangar_done.total() == 190 + st::level_gap_total(0) && hangar_done.got() == 5);
+        const st::Completion street = st::level_completion({}, {silver, gold, other, again, third, single}, 5);
+        CHECK(street.golds == 2 && street.golds_total == 19 && street.goals_total == 0 && street.total() == 19 + st::level_gap_total(5));
+        CHECK(st::level_completion({}, {}, 10).total() == 0);   // Downhill Jam: no goals, no gaps, no contest
+        CHECK(st::percent_of(0, 10) == "0%" && st::percent_of(199, 200) == "99%" && st::percent_of(3, 3) == "100%" && st::percent_of(1, 0) == "-");
+    }
+    // a skater's points: the `points` counter of the visits with no cheat mark, in short past a million
+    {
+        st::Visit a = make(90, "d", "free", 0, 0, 1000), b = make(91, "d", "free", 1, 0, 1000), c = make(92, "d", "free", 1, 0, 1000, true);
+        a.counters["points"] = 1500000;
+        b.counters["points"] = 250;
+        c.counters["points"] = 999999;   // a cheat's
+        CHECK(st::total_points({a, b, c}) == 1500250 && st::total_points({}) == 0);
+        CHECK(st::has_points({a}) && !st::has_points({make(93, "d", "free", 0, 0, 1000)}));
+        CHECK(st::points_text(0) == "0" && st::points_text(999999) == "999,999" && st::points_text(1000000) == "1.0m" && st::points_text(1999999) == "1.9m" &&
+              st::points_text(12345678) == "12.3m" && st::points_text(1200000000) == "1.2b" && st::points_text(25000000000LL) == "25.0b");
+    }
+    // a gap's name in sentence case: acronyms and the game's places and people kept, a new sentence after "!", not after "Co."
+    CHECK(st::gap_case("[TC'S ROOF GAP]") == "TC's roof gap" && st::gap_case("[Table Transfer]") == "Table transfer" &&
+          st::gap_case("[VB! HUGE TRANSFER!!!]") == "VB! Huge transfer!!!" && st::gap_case("[BUUURP!  NOW GO SKATE.]") == "Buuurp! Now go skate." &&
+          st::gap_case("[TELEPHONE CO. GAP]") == "Telephone Co. gap" && st::gap_case("[SURFIN U.S.A.]") == "Surfin U.S.A." &&
+          st::gap_case("[GUTTER 2 SAN DIEGUITO ROOF]") == "Gutter 2 San Dieguito roof" && st::gap_case("['ROUND THE HORN!!!]") == "'Round the horn!!!" &&
+          st::gap_case("[JOEY'S SCULPTURE]") == "Joey's sculpture" && st::gap_case("[HP TO BOWL]") == "HP to bowl" && st::gap_case("[]").empty());
+    // where you skate and bail (S13): the lines, checkpoints, the heat map and the hotspot
+    {
+        st::Visit v = make(80, "2026-12-02 10:00:00", "free", 0, 0, 60000);
+        v.cell_size = 582;
+        v.cells = {{0, 0, 1500}, {-1, 3, 200}};
+        v.bail_spots = {{100, 200, 'r'}, {-700, 1800, 'a'}};
+        const std::string text = st::header_text() + st::format_visit(v);
+        CHECK(text.find("cells\t80\t582\t0,0,1500\t-1,3,200\n") != std::string::npos && text.find("bails\t80\t100,200,r\t-700,1800,a\n") != std::string::npos);
+        st::File f = st::parse_text(text);
+        CHECK(f.bad_lines == 0 && f.visits[0].cell_size == 582 && f.visits[0].cells.size() == 2 && f.visits[0].cells[1].cz == 3 && f.visits[0].bail_spots.size() == 2 &&
+              f.visits[0].bail_spots[1].doing == 'a');
+        // a later checkpoint without places keeps them; a later places line replaces them; a column that cannot be read is left out
+        st::Visit later = v;
+        later.millis = 90000;
+        later.cells.clear();
+        later.bail_spots.clear();
+        f = st::parse_text(text + st::format_visit(later));
+        CHECK(f.visits.size() == 1 && f.visits[0].millis == 90000 && f.visits[0].cells.size() == 2 && f.visits[0].bail_spots.size() == 2);
+        f = st::parse_text(text + st::format_visit(later) + "cells\t80\t582\t5,5,100\tjunk\t1,2\nbails\t80\t1,2,g\n");
+        CHECK(f.visits[0].cells.size() == 1 && f.visits[0].cells[0].cx == 5 && f.visits[0].bail_spots.size() == 1 && f.bad_lines == 0);
+        CHECK(st::parse_text(st::header_text() + "cells\t99\t582\t1,1,1\n").bad_lines == 1 && st::parse_text(text + "cells\t80\t0\t1,1,1\n").bad_lines == 1);
+        // the heat map sums the cells of the level's visits; the hotspot needs three bails in a cell
+        st::Visit w = v;
+        w.id = 81;
+        w.cells = {{0, 0, 500}};
+        w.bail_spots = {{10, 20, 'r'}, {300, 300, 'g'}, {-700, 1800, 'a'}};
+        const st::Heat heat = st::heat_map({v, w});
+        CHECK(heat.cell_size == 582 && heat.cells.size() == 2 && heat.cells.at({0, 0}) == 2000 && heat.max_millis == 2000 && heat.bails.size() == 5 && heat.min_cx == -2 &&
+              heat.max_cz == 3 && heat.min_cz == 0);
+        const st::Hotspot hot = st::bail_hotspot(heat);
+        CHECK(hot.any && hot.cx == 0 && hot.cz == 0 && hot.bails == 3 && hot.doing == 'r' && !st::bail_hotspot(st::heat_map({v})).any && !st::heat_map({}).any());
+        // the hotspot is a patch of three by three cells: bails in neighbouring cells count together, the busiest patch wins
+        st::Visit p = v;
+        p.id = 82;
+        p.bail_spots = {{10, 10, 'a'}, {600, 10, 'a'}, {10, 600, 'g'}, {5000, 5000, 'r'}, {5010, 5010, 'r'}};
+        const st::Hotspot patch = st::bail_hotspot(st::heat_map({p}));
+        CHECK(patch.any && patch.bails == 3 && patch.doing == 'a' && (patch.cx == 0 || patch.cx == 1) && (patch.cz == 0 || patch.cz == 1));
+        p.bail_spots = {{10, 10, 'a'}, {1800, 10, 'a'}, {10, 1800, 'g'}};   // three cells apart: no patch holds three
+        CHECK(!st::bail_hotspot(st::heat_map({p})).any);
+        CHECK(st::cell_of(581, 582) == 0 && st::cell_of(582, 582) == 1 && st::cell_of(-1, 582) == -1 && st::cell_of(-582, 582) == -1 && st::cell_of(-583, 582) == -2);
     }
 
     // the variable: always the file (not a setting), no file given leaves it empty
@@ -1910,6 +2377,9 @@ void test_trick_sets(const char* tricks_bin) {
     CHECK(kickflip >= 0 && the_900 >= 0 && handplant >= 0 && bluntslide >= 0 && casper >= 0 && overturn >= 0);
     CHECK(catalog->tricks()[static_cast<std::size_t>(the_900)].special && catalog->tricks()[static_cast<std::size_t>(the_900)].kind == TrickKind::Grab);
     CHECK(catalog->tricks()[static_cast<std::size_t>(casper)].kind == TrickKind::Manual);
+    // each trick's base score, from its script (the editor's "Kickflip (100)")
+    CHECK(catalog->tricks()[static_cast<std::size_t>(kickflip)].points == 100 && catalog->tricks()[static_cast<std::size_t>(the_900)].points == 8000);
+    CHECK(catalog->tricks()[static_cast<std::size_t>(handplant)].points == 750 && catalog->tricks()[static_cast<std::size_t>(casper)].points == 500);
     CHECK(catalog->fits(6, kickflip) && catalog->fits(14, kickflip) && !catalog->fits(0, kickflip) && !catalog->fits(6, the_900));
     CHECK(catalog->fits(0, handplant) && !catalog->fits(4, handplant) && catalog->fits(4, bluntslide) && !catalog->fits(6, bluntslide));
     const int grab_special = find_special_combo("Right,Down+Grab");
@@ -1943,6 +2413,75 @@ void test_trick_sets(const char* tricks_bin) {
     const auto left_out = catalog->block(wrong, &problems);
     CHECK(problems.size() == 6 && left_out[0] == 0xff && left_out[1] == 0xff);
     CHECK(left_out[0x2b] == the_900 && left_out[0x2c] == 0xff && left_out[0x30] == grab_special && left_out[0x31] == 0xff);
+    // Shuffle: a page's tricks change to others of the page's kind, none twice, none left None, the rest of the set untouched; the specials keep their buttons and their
+    // kind, and an empty slot gets buttons and a special
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        for (std::size_t page = 0; page < kTrickPageCount; ++page) {
+            TrickSet mixed = hawk;
+            catalog->shuffle(mixed, static_cast<TrickPage>(page), seed);
+            problems.clear();
+            (void)catalog->block(mixed, &problems);
+            CHECK(problems.empty());   // still a set the game takes whole
+            std::vector<std::string> seen;
+            int changed = 0;
+            for (std::size_t k = 0; k < kTrickCombos; ++k) {
+                if (trick_combos()[k].page != static_cast<TrickPage>(page)) {
+                    CHECK(mixed.combos[k] == hawk.combos[k]);
+                    continue;
+                }
+                CHECK(!mixed.combos[k].empty());
+                const TrickInfo& info = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(mixed.combos[k]))];
+                CHECK(static_cast<std::size_t>(info.kind) == page && !info.special);   // TrickPage and TrickKind share the first four
+                CHECK(std::find(seen.begin(), seen.end(), mixed.combos[k]) == seen.end());
+                seen.push_back(mixed.combos[k]);
+                changed += mixed.combos[k] != hawk.combos[k] ? 1 : 0;
+            }
+            if (static_cast<TrickPage>(page) == TrickPage::Flip || static_cast<TrickPage>(page) == TrickPage::Grab) {
+                int had = 0;
+                for (std::size_t k = 0; k < kTrickCombos; ++k) {
+                    had += trick_combos()[k].page == static_cast<TrickPage>(page) && !hawk.combos[k].empty() ? 1 : 0;
+                }
+                CHECK(changed >= had);   // plenty of flips and grabs: every row gets another
+            }
+            const auto air = [](TrickKind k) { return k == TrickKind::Flip || k == TrickKind::Grab; };
+            for (std::size_t slot = 0; slot < kSpecialSlots; ++slot) {
+                if (static_cast<TrickPage>(page) != TrickPage::Special) {
+                    CHECK(mixed.specials[slot] == hawk.specials[slot]);
+                    continue;
+                }
+                CHECK(!mixed.specials[slot].combo.empty() && !mixed.specials[slot].trick.empty());
+                if (!hawk.specials[slot].combo.empty()) {
+                    CHECK(mixed.specials[slot].combo == hawk.specials[slot].combo);
+                }
+                if (!hawk.specials[slot].trick.empty()) {
+                    const TrickKind was = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(hawk.specials[slot].trick))].kind;
+                    const TrickKind now = catalog->tricks()[static_cast<std::size_t>(catalog->find_trick(mixed.specials[slot].trick))].kind;
+                    CHECK(air(was) ? air(now) : now == was);
+                }
+            }
+        }
+    }
+    {   // an empty set: every page's Shuffle fills it whole, a set the game takes
+        TrickSet empty;
+        for (std::size_t page = 0; page < kTrickPageCount; ++page) {
+            catalog->shuffle(empty, static_cast<TrickPage>(page), 11);
+        }
+        problems.clear();
+        (void)catalog->block(empty, &problems);
+        CHECK(problems.empty());
+        for (std::size_t k = 0; k < kTrickCombos; ++k) {
+            CHECK(!empty.combos[k].empty());
+        }
+        for (const TrickSet::Special& special : empty.specials) {
+            CHECK(!special.combo.empty() && !special.trick.empty());
+        }
+    }
+    {   // the same seed, the same set
+        TrickSet a = hawk, b = hawk;
+        catalog->shuffle(a, TrickPage::Flip, 7);
+        catalog->shuffle(b, TrickPage::Flip, 7);
+        CHECK(a == b && a != hawk);
+    }
 }
 
 // The update notice's rules (core/update_check.hpp): what is a version, which is newer, and which redirect is believed
@@ -2022,12 +2561,187 @@ void test_update_release() {
 
 }  // namespace
 
+// The Split Screen (docs/LAUNCHER.md "Split Screen"): its settings round-trip, the defaults (Free Skate, top / bottom, Two Minutes, HORSE, player two on Controller 2
+// with the right-hand keys), the environment of a Split Screen launch and of every other launch (all three variables empty), the device clash and the key set's text
+void test_split_screen() {
+    const auto env_of = [](const Settings& s, const char* name) {
+        for (const auto& [key, text] : launch_environment(s, "")) {
+            if (key == name) {
+                return text;
+            }
+        }
+        return std::string("<absent>");
+    };
+    const Settings d = default_settings();
+    CHECK(d.split_mode == 0 && d.split_time_of_day == 0 && d.split_weather == 0 && d.split_time == 1 && d.split_word == "HORSE" && d.player_one_device == 0 && d.player_two_device == 0);
+    CHECK(d.split_players[0].skater == 0 && d.split_players[1].skater == 1 && d.split_players[0].handicap == 0);
+    CHECK(kSplitModeValues[0] == 4 && kSplitModeValues[1] == 5 && kSplitModeValues[2] == 8 && kSplitModeValues[3] == 9 && kSplitModeValues[kSplitHorse] == 7);
+    CHECK(!split_mode_timed(0) && split_mode_timed(1) && split_mode_timed(2) && split_mode_timed(3) && !split_mode_timed(kSplitHorse));
+    // every launch that is not a Split Screen sets the three empty, so nothing leaks into the next run
+    for (const char* name : {"OT_SPLIT_SCREEN", "OT_P1_INPUT", "OT_P2_INPUT"}) {
+        CHECK(env_of(d, name).empty());
+        Settings quick = d;
+        quick.quick_start = true;
+        CHECK(env_of(quick, name).empty());
+    }
+    // a Split Screen launch: Free Skate by default, side by side, the level and player one through the quick start's variables, no Quick Start mode, stats or weather
+    Settings s = d;
+    s.split_start = true;
+    s.split_level = 6;
+    s.split_players[0] = SplitPlayer{3, 1, "", -2};
+    s.split_players[1] = SplitPlayer{5, 0, "", -5};
+    s.quick_mode = 1;   // a Quick Start's own choices do not reach it
+    s.time_of_day = 2;
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=4,layout=side,p2=5:0,hcap=-2:-5");
+    CHECK(env_of(s, "OT_QUICK_START") == "6,3" && env_of(s, "OT_QUICK_LOOK") == "1" && env_of(s, "OT_QUICK_MODE").empty() && env_of(s, "OT_MAX_STATS").empty());
+    CHECK(env_of(s, "OT_ATMOSPHERE").empty());   // the home page's time of day is not the page's
+    // the page's own time of day and weather (the Advanced tab's rows shared)
+    s.split_time_of_day = 4;
+    s.split_weather = 2;
+    CHECK(env_of(s, "OT_ATMOSPHERE").rfind("hour=", 0) == 0 && env_of(s, "OT_ATMOSPHERE").find(",weather=rain,") != std::string::npos);
+    s.split_time_of_day = 0;
+    s.split_weather = 0;
+    CHECK(env_of(s, "OT_ATMOSPHERE").empty());
+    {
+        Settings shuffled = s;
+        shuffled.split_shuffle_time_of_day = true;
+        shuffled.split_shuffle_weather = true;
+        bool varied = false;
+        for (std::uint32_t seed = 1; seed < 40; ++seed) {
+            Settings one = shuffled;
+            shuffle_split_screen(one, seed);
+            CHECK(one.split_time_of_day >= 0 && one.split_time_of_day < static_cast<int>(kTimeOfDayNames.size()));
+            CHECK(one.split_weather >= 1 && one.split_weather < static_cast<int>(kWeatherNames.size()));   // never Default (off)
+            CHECK(one.time_of_day == shuffled.time_of_day && one.weather == shuffled.weather);   // the home page's pair is not touched
+            varied = varied || one.split_time_of_day != 0 || one.split_weather != 0;
+        }
+        CHECK(varied);
+        Settings kept = s;
+        shuffle_split_screen(kept, 7);   // no box ticked: nothing changes
+        CHECK(kept.split_time_of_day == 0 && kept.split_weather == 0);
+    }
+    CHECK(env_of(s, "OT_P1_INPUT") == "keyboard+pad1" && env_of(s, "OT_P2_INPUT") == "pad2");
+    // the rules: a time for Trick Attack, Graffiti and Tag; the word for Horse; side by side; player two's trick set
+    s.split_mode = 2;
+    s.split_time = 3;
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=8,layout=side,p2=5:0,hcap=-2:-5,time=10");
+    s.split_mode = kSplitHorse;
+    s.split_word = "Skate";
+    s.split_tricks = std::string(106, 'f');
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=7,layout=side,p2=5:0,hcap=-2:-5,word=SKATE,tricks=" + std::string(106, 'f'));
+    // the new modes (SS5, SS6): their own word, with a time limit
+    s.split_tricks.clear();
+    s.split_mode = kSplitFirstNew;
+    s.split_time = 0;
+    CHECK(kSplitModeNames[kSplitFirstNew] == std::string("Combo Duel") && split_mode_timed(kSplitFirstNew) && split_mode_timed(kSplitFirstNew + 1));
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=combo,layout=side,p2=5:0,hcap=-2:-5,time=1");
+    s.split_mode = kSplitFirstNew + 1;
+    CHECK(env_of(s, "OT_SPLIT_SCREEN") == "mode=gaps,layout=side,p2=5:0,hcap=-2:-5,time=1");
+    // the devices: player one on the keyboard only, player two on the second key set
+    s.player_one_device = 1;
+    s.player_two_device = kPlayerTwoKeyboard;
+    CHECK(env_of(s, "OT_P1_INPUT") == "keyboard");
+    CHECK(env_of(s, "OT_P2_INPUT") == "keys:50,48,4b,4d,47,4f,49,51,4a,4e,c8,d0,cb,cd");
+    CHECK(split_device_clash(s).empty());
+    s.player_one_device = 3;   // Controller 2
+    s.player_two_device = 0;   // Controller 2
+    CHECK(!split_device_clash(s).empty());
+    s.player_two_device = 1;
+    CHECK(split_device_clash(s).empty() && env_of(s, "OT_P1_INPUT") == "pad2" && env_of(s, "OT_P2_INPUT") == "pad1");
+    s.player_one_device = 0;   // Keyboard and Controller 1
+    CHECK(!split_device_clash(s).empty());
+    // the key set's text and its reverse; a broken text keeps the fallback
+    KeySet keys = default_player_two_keys();
+    keys[0] = {0x39, 0x1c, 0};
+    CHECK(key_set_from_text(key_set_text(keys), KeySet{}) == keys);
+    CHECK(key_set_text(keys).rfind("39+1c,48,", 0) == 0);
+    CHECK(key_set_from_text("50,48", keys) == keys && key_set_from_text("zz,48,4b,4d,47,4f,49,51,4a,4e,c8,d0,cb,cd", keys) == keys);
+    CHECK(normalize_horse_word("sk8") == "HORSE" && normalize_horse_word("pig") == "PIG" && normalize_horse_word("") == "HORSE" && normalize_horse_word("abcdefghijk") == "HORSE");
+    // round trip through the file
+    Settings r = d;
+    r.split_mode = 3;
+    r.split_level = 9;
+    r.split_shuffle_level = true;
+    r.split_time_of_day = 5;
+    r.split_weather = 3;
+    r.split_shuffle_time_of_day = true;
+    r.split_shuffle_weather = true;
+    r.split_time = 2;
+    r.split_word = "PIG";
+    r.split_players[0] = SplitPlayer{2, 1, "Mine", -3};
+    r.split_players[1] = SplitPlayer{19, 3, "", -7};
+    r.player_one_device = 2;
+    r.player_two_device = 2;
+    r.player_two_keys = keys;
+    r.split_start = true;   // never stored
+    IniFile ini;
+    write_settings(ini, r);
+    const Settings back = read_settings(ini);
+    CHECK(back.split_mode == 3 && back.split_level == 9 && back.split_shuffle_level && back.split_time == 2 && back.split_word == "PIG");
+    CHECK(back.split_players[0].skater == 2 && back.split_players[0].look == 1 && back.split_players[0].trick_set == "Mine" && back.split_players[0].handicap == -3);
+    CHECK(back.split_players[1].skater == 19 && back.split_players[1].look == 3 && back.split_players[1].handicap == -7);
+    CHECK(back.player_one_device == 2 && back.player_two_device == 2 && back.player_two_keys == keys && !back.split_start);
+    CHECK(back.split_time_of_day == 5 && back.split_weather == 3 && back.split_shuffle_time_of_day && back.split_shuffle_weather && back.time_of_day == r.time_of_day);
+    // out of range values fall back: a custom skater, a handicap past either end (stats start at max: never above 0), a mode past the list
+    ini.set_int("SplitScreen", "P2Skater", 14);
+    ini.set_int("SplitScreen", "P1Handicap", 9);
+    ini.set_int("SplitScreen", "P2Handicap", -9);
+    ini.set_int("SplitScreen", "Mode", 9);
+    const Settings clamped = read_settings(ini);
+    CHECK(clamped.split_players[1].skater == 1 && clamped.split_players[0].handicap == 0 && clamped.split_players[1].handicap == kHandicapMin && clamped.split_mode == 6);
+}
+
+// The Split Screen's rounds (src/launcher/split_rounds.hpp): the line the game writes and the card's words, and the Gap Hunt's counter on made-up trick stacks
+void test_split_rounds() {
+    namespace sr = opentony::splitrounds;
+    sr::Round r{"combo", 3, 12345, 9800, 1};
+    CHECK(sr::line_of(r) == "round combo 3 12345 9800 1");
+    sr::Round back;
+    CHECK(sr::parse_line(sr::line_of(r), back) && back.mode == "combo" && back.level == 3 && back.p1 == 12345 && back.p2 == 9800 && back.winner == 1);
+    CHECK(!sr::parse_line("round 5 0 1 2 3", back) && !sr::parse_line("visit 5 0 1 2 1", back) && !sr::parse_line("round 5 0 1", back));
+    CHECK(sr::round_text(r) == "Player 1 wins, 12,345 to 9,800" && sr::mode_name("combo") == "Combo Duel" && sr::mode_name("8") == "Graffiti");
+    CHECK(sr::round_text(sr::Round{"9", 0, -1, -1, 2}) == "Player 2 wins" && sr::round_text(sr::Round{"gaps", 0, 3, 3, 0}) == "A draw, 3 gaps to 3");
+    CHECK(sr::grouped(0) == "0" && sr::grouped(999) == "999" && sr::grouped(1000) == "1,000" && sr::grouped(1234567) == "1,234,567");
+    const std::vector<sr::Round> rounds = sr::parse_text("round 5 0 10 20 2\r\nround 5 0 30 20 1\r\ngarbage\r\nround 5 0 30 30 0\r\nround 5 0 1");
+    CHECK(rounds.size() == 3 && sr::tally_text(rounds) == "3 rounds: Player 1 won 1, Player 2 won 1" && sr::tally_text({r}).empty());
+    // the Gap Hunt: a line with two gaps lands whole (the stack still in memory), one is landed again, a bailed line's gap is lost, a landing read from the
+    // copy of the poll before (the stack already begun again), a new round (the counts start over)
+    using Entry = sr::GapCounter::Entry;
+    std::vector<Entry> stack;
+    const auto read = [&stack](std::uint32_t k) { return k < stack.size() ? stack[k] : Entry{}; };
+    sr::GapCounter gaps;
+    gaps.poll(0, 0, 0, read);
+    stack = {{false, "Kickflip"}, {true, "[Big Ollie]"}, {true, "[Rail Hop]"}};
+    gaps.poll(0, 0, 3, read);
+    CHECK(gaps.found() == 0);
+    gaps.poll(3, 0, 0, read);   // landed: the stack's count is 0 but its entries still read
+    CHECK(gaps.found() == 2);
+    stack = {{true, "[Big Ollie]"}};
+    gaps.poll(3, 0, 1, read);
+    gaps.poll(4, 0, 0, read);
+    CHECK(gaps.found() == 2);   // the same gap again
+    stack = {{true, "[Long Grind]"}};
+    gaps.poll(4, 0, 1, read);
+    stack.clear();
+    gaps.poll(4, 1, 0, read);   // bailed
+    CHECK(gaps.found() == 2);
+    stack = {{true, "[Transfer]"}, {false, "Grind"}};
+    gaps.poll(4, 1, 2, read);
+    stack = {{false, "Ollie"}};
+    gaps.poll(6, 1, 1, read);   // landed, and a new line already begun over entry 0: the copy of the poll before is the line
+    CHECK(gaps.found() == 3);
+    gaps.poll(0, 0, 0, read);   // a Retry: the skaters made again
+    CHECK(gaps.found() == 0);
+}
+
 int main(int argc, char** argv) {
     const fs::path scratch = fs::temp_directory_path() / ("thpsource2_core_test_" + std::to_string(std::rand()));
     fs::remove_all(scratch);
     fs::create_directories(scratch);
     test_ini();
     test_settings();
+    test_split_screen();
+    test_split_rounds();
     test_update_check();
     test_update_release();
     test_sha256();

@@ -11,6 +11,7 @@
 #include "launcher/music_library.hpp"
 #include "launcher/scores.hpp"
 #include "launcher/stats.hpp"
+#include "launcher/split_rounds.hpp"
 
 #include "bindings.hpp"
 #include "game_files.hpp"
@@ -41,12 +42,15 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -63,12 +67,12 @@ constexpr const char* kTitle = "THPSource2";
 // the newest release. The update notice opens the second and never an address that came over the network (core/update_check.hpp)
 #ifndef _WIN32
 // the Linux build: the Linux fork's releases ("<upstream version>-linux.<build>", core/update_check.hpp) and its issues
-constexpr const char* kVersion = "v0.8.0-linux.2";
+constexpr const char* kVersion = "v0.9.0-linux.1";
 constexpr const char* kRepoUrl = "https://github.com/ellisgl/THPSource2";
 constexpr const char* kIssueUrl = "https://github.com/ellisgl/THPSource2/issues/new?template=bug.md";
 constexpr const char* kLatestReleaseUrl = "https://github.com/ellisgl/THPSource2/releases/latest";
 #else
-constexpr const char* kVersion = "v0.8.0";
+constexpr const char* kVersion = "v0.9.0";
 constexpr const char* kRepoUrl = "https://github.com/afcurtis/THPSource2";
 constexpr const char* kIssueUrl = "https://github.com/afcurtis/THPSource2/issues/new?template=bug.md";
 constexpr const char* kLatestReleaseUrl = "https://github.com/afcurtis/THPSource2/releases/latest";
@@ -85,6 +89,9 @@ const ImVec4 kAccentActive = ImVec4(0.78f, 0.33f, 0.06f, 1.0f);
 const ImVec4 kGo = ImVec4(0.18f, 0.52f, 0.25f, 1.0f);   // the Quick Start button and its page's start buttons
 const ImVec4 kGoHover = ImVec4(0.23f, 0.62f, 0.31f, 1.0f);
 const ImVec4 kGoActive = ImVec4(0.14f, 0.43f, 0.20f, 1.0f);
+const ImVec4 kSplit = ImVec4(0.84f, 0.45f, 0.13f, 1.0f);   // the home page's Together section: Split Screen in a warm orange, set apart from the quick starts' green
+const ImVec4 kSplitHover = ImVec4(0.92f, 0.53f, 0.19f, 1.0f);
+const ImVec4 kSplitActive = ImVec4(0.72f, 0.37f, 0.10f, 1.0f);
 const ImVec4 kCareer = ImVec4(0.18f, 0.42f, 0.62f, 1.0f);   // the home page's Career button: steel blue, beside the quick starts' green
 const ImVec4 kCareerHover = ImVec4(0.23f, 0.50f, 0.72f, 1.0f);
 const ImVec4 kCareerActive = ImVec4(0.14f, 0.34f, 0.52f, 1.0f);
@@ -171,6 +178,7 @@ struct Capture {
     std::size_t slot = 0;
     std::string message;
     int hotkey = -1;                // >= 0: the capture is for that hotkey of the Hotkeys tab (a key with its modifiers, or a combination of controller buttons)
+    bool player_two = false;        // the key is for player two's second key set (Controls > Player 2), not the game's [KEYBOARD]
     std::uint32_t pad_mask = 0;     // a combination being pressed: every button seen
     std::uint32_t pad_held = 0;     // and those still down; the combination is taken when the last one comes up
 };
@@ -207,6 +215,9 @@ public:
         where = opentony::layout::Layout{install_dir};
         config = IniFile::load(where.ini());
         settings = read_settings(config);
+        if (!config.get("Launcher", "StatsUnits").has_value()) {
+            settings.stats_imperial = region_uses_imperial();   // never picked: the region's units (written once the player changes any setting)
+        }
         if (config.get_int("Launcher", "SettingsVersion", 0) < 2 && upscaled_set_usable()) {
             settings.upscaled_textures = true;   // a new settings file is Enhanced, which uses the upscaled textures when they have been made
         }
@@ -337,7 +348,7 @@ public:
                 } else if (!is_modifier_scancode(event.key.scancode)) {
                     const std::uint8_t code = key_code_from_scancode(event.key.scancode);
                     if (code == 0) {
-                        capture.message = std::string(SDL_GetScancodeName(event.key.scancode)) + " can't be used. Try another key.";
+                        capture.message = std::string(SDL_GetScancodeName(event.key.scancode)) + " can't be bound. Choose another key.";
                     } else {
                         binding.key = code;
                         binding.mods = ((event.key.mod & SDL_KMOD_CTRL) != 0 ? kHotkeyCtrl : 0u) | ((event.key.mod & SDL_KMOD_ALT) != 0 ? kHotkeyAlt : 0u) |
@@ -396,10 +407,20 @@ public:
         if (capture.hotkey >= 0) {
             return hotkey_capture_event(event);
         }
+        if (!capture.pad && capture.player_two && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+            const std::uint8_t code = key_code_from_scancode(event.key.scancode);
+            if (code == 0) {
+                capture.message = std::string(SDL_GetScancodeName(event.key.scancode)) + " can't be bound. Choose another key.";
+                return true;
+            }
+            assign_player_two_key(capture.action, capture.slot, code);
+            capture.active = false;
+            return true;
+        }
         if (!capture.pad && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
             const std::uint8_t code = key_code_from_scancode(event.key.scancode);
             if (code == 0 || !tables || !key_bindable(*tables, code)) {
-                capture.message = std::string(SDL_GetScancodeName(event.key.scancode)) + " can't be used. Try another key.";
+                capture.message = std::string(SDL_GetScancodeName(event.key.scancode)) + " can't be bound. Choose another key.";
                 return true;
             }
             assign_key(bindings, capture.action, capture.slot, code);
@@ -414,7 +435,7 @@ public:
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 button = pad_button_from_sdl(event.gbutton.button);
                 if (button == -1) {
-                    capture.message = "The d-pad is for movement. Try another button.";
+                    capture.message = "The d-pad is reserved for movement. Choose another button.";
                     return true;
                 }
             } else if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.value > 20000) {
@@ -576,7 +597,7 @@ private:
     // what the main screen shows under the header. Home is the Quick Start page, the launcher's main menu: the player and the level on the left, the ways to
     // start (Career first) on the right. The others are pages with a way back to it: the settings' tabs (the header's cog), the High Scores and the Stats (the
     // header's buttons) and the trick sets' editor (the Tricks row's Edit Tricks)
-    enum class View { Home, Settings, Scores, Stats, Tricks };
+    enum class View { Home, Settings, Scores, Stats, Tricks, Split };
     View view = View::Home;
     bool styled = false;          // rescale has made the style once
     bool pad_input = false;       // the last input was the controller's (not a key or the mouse): the hint bar shows its buttons, Console mode hides the pointer
@@ -584,7 +605,8 @@ private:
     SDL_GamepadType pad_type = SDL_GAMEPAD_TYPE_STANDARD;   // the last controller used: its buttons' labels (Xbox letters, PlayStation shapes, Nintendo letters)
     int initials_edit = -1;       // Console mode's initials: the letter being changed (0..2), -1 none
     int initials_edit_frame = -1; // the frame the change began (its own press does not end it)
-    int last_mode = -1;           // the way to start last used: -1 Career, 0..3 the quick starts (Console mode focuses it on the home page)
+    int last_mode = -1;           // the way to start last used: -1 Career, 0..3 the quick starts, kLastModeSplit the Split Screen (Console mode focuses it on the home page)
+    static constexpr int kLastModeSplit = 4;
     bool focus_home = false;      // focus last_mode's button at the next home page
     static constexpr int kSettingsTabs = 7;   // Display, Graphics, Audio, Controls, Gameplay, System, Advanced
     int settings_tab = 0;         // the settings' tab shown, and one to show (the bumpers), once
@@ -592,8 +614,8 @@ private:
     bool quit_request = false;
     // the home page's two columns for the controller and the arrow keys: where each row's control and each way to start sit, which has the focus, and a jump
     // across when the menu's own move finds nothing that way (home_nav_fallback). Side 0 is the left column's rows (0 initials, 1 skater, 2 style, 3 tricks,
-    // 4 level, 5 time, 6 weather), side 1 the right's (0 Career, 1..4 the quick starts, 5 and 6 the speed run's pair, 7 the Last run card)
-    static constexpr int kNavSpots = 8;
+    // 4 level, 5 time, 6 weather, 7 the Last run card), side 1 the right's (0 Career, 1..4 the quick starts, 5 and 6 the speed run's pair)
+    static constexpr int kNavSpots = 9;   // side 1's 8: the Together section's Split Screen tile
     struct HomeNav {
         int side = -1;
         int index = -1;
@@ -613,6 +635,7 @@ private:
     std::vector<opentony::scores::Record> last_card_runs;
     std::vector<opentony::scores::Record> last_card_bests;   // which of them are now the best on their level
     std::string last_card_played;                            // "played 3 min 12 s", from the run's sessions.txt line
+    std::vector<opentony::splitrounds::Round> last_card_rounds;   // a Split Screen's rounds (Saves\\splitscreen.txt, split_rounds.hpp), the card's lines then
     // the form helpers' widths, narrowed for the home page's left column (0: the settings pages' own)
     float form_label = 0.0f;
     float form_control = 0.0f;
@@ -689,9 +712,12 @@ private:
     // the Stats page (docs/LAUNCHER.md, "Stats"): Saves\stats.tsv as last read (when the page opens and when the game returns)
     opentony::stats::File stat_file;
     bool stat_loaded = false;
+    int stats_sub = 0;              // its sub-page (kStatsPages, the Levels first): back to the Levels grid each time the page is opened (open_stats)
+    int stats_level = -1;           // the Levels sub-page's open level (-1 the grid of every level), the Skaters' open skater
+    int stats_skater = -1;
     bool board_loaded = false;
     static constexpr int kAllLevels = -1;   // board_level: the best run of each level, best first
-    static constexpr std::size_t kBoardRows = 20;
+    static constexpr std::size_t kBoardRows = 10;   // a level's table: its top 10 (the file keeps every run); All levels shows each level's best
     int board_kind = 0;   // 0 Scores, 1 Speed Runs, 2 Competitions, 3 Combos (board_index)
     bool board_cash = false;   // the speed runs shown: false every goal, true 100%
     int board_level = kAllLevels;
@@ -793,7 +819,7 @@ private:
         return true;
     }
 
-    static constexpr const char* kBindingsWait = "Bindings not saved until the conflicts are fixed.";
+    static constexpr const char* kBindingsWait = "Resolve the conflicts to save your bindings.";
 
     // Writes what changed: the settings, the trick sets, and the bindings unless two of them conflict (those wait until the conflict is fixed). There is no Save
     // button: autosave() calls this as soon as a change is made, and PLAY and the upscaler call it first with `always` (the settings file is written even unchanged)
@@ -986,7 +1012,7 @@ private:
             task.error = "opentony.exe is missing from " + utf8_of(exe.parent_path());
             return false;
         }
-        task.add("Unpacking the game data (first run only, about 200 MB)...");
+        task.add("Preparing game data (first launch only, about 200 MB)...");
         std::vector<std::string> arguments = {"--root", utf8_of(root), "--game-dir", utf8_of(game), "--prepare"};
         if (force) {
             arguments.push_back("--force");
@@ -1039,7 +1065,8 @@ private:
     }
 
     // quick: -1 the game as usual (the PLAY button), 0 straight into a free skate, 1 a single session, 2 a goals speed run, 3 a competition (the Quick Start page's buttons)
-    void start_play(int quick = -1) {
+    // quick: -1 Career, 0..3 a Quick Start button; split: the Split Screen page's Start (a quick play of its own: quick is -1)
+    void start_play(int quick = -1, bool split = false) {
         if (!save(true) || !begin_task(Task::Kind::Play)) {
             return;
         }
@@ -1053,9 +1080,27 @@ private:
         score_dot = false;
         speed_run_open = false;
         last_card = false;
-        last_mode = quick;
+        last_mode = split ? kLastModeSplit : quick;
         Settings launch = settings;   // the quick start is for this launch only: it is neither saved nor set by PLAY
         launch.quick_start = quick >= 0;
+        launch.split_start = split;
+        if (split) {   // the page's Shuffle boxes: picked again at every Start (Retry in the game keeps them)
+            std::string picked;
+            if (launch.split_shuffle_level) {
+                launch.split_level = static_cast<int>((std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS())) % kLevelNames.size());
+                picked = kLevelNames[static_cast<std::size_t>(launch.split_level)];
+            }
+            shuffle_split_screen(launch, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS() >> 7));
+            if (launch.split_shuffle_time_of_day) {
+                picked += (picked.empty() ? "" : ", ") + std::string(kTimeOfDayNames[static_cast<std::size_t>(launch.split_time_of_day)]);
+            }
+            if (launch.split_shuffle_weather) {
+                picked += (picked.empty() ? "" : ", ") + std::string(kWeatherNames[static_cast<std::size_t>(launch.split_weather)]);
+            }
+            if (!picked.empty()) {
+                shuffled_last = "Split Screen: " + picked;
+            }
+        }
         if (quick >= 0) {   // the Shuffle boxes pick again for every Quick Start button (a restart in the game keeps the run's picks: the launcher is not asked)
             shuffle_quick_start(launch, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS()));
             shuffled_last = shuffle_summary(launch);
@@ -1067,8 +1112,17 @@ private:
             launch.resolution_y = 0;
         }
         launch.quick_tricks.clear();   // the trick set's block, for a quick start only (OT_QUICK_TRICKS)
+        launch.split_tricks.clear();
         if (const TrickSet* set = trick_set_named(settings.quick_trick_set); quick >= 0 && set != nullptr && tricks_catalog() != nullptr) {
             launch.quick_tricks = trick_block_hex(trick_catalog->block(*set));
+        }
+        if (split && tricks_catalog() != nullptr) {   // a Split Screen: player one's set through the quick start's variable, player two's in OT_SPLIT_SCREEN
+            if (const TrickSet* one = trick_set_named(settings.split_players[0].trick_set); one != nullptr) {
+                launch.quick_tricks = trick_block_hex(trick_catalog->block(*one));
+            }
+            if (const TrickSet* two = trick_set_named(settings.split_players[1].trick_set); two != nullptr) {
+                launch.split_tricks = trick_block_hex(trick_catalog->block(*two));
+            }
         }
         const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
         std::error_code pack_ec;
@@ -1079,6 +1133,13 @@ private:
                                               utf8_of(where.scores()), pack ? utf8_of(where.upscaled()) : std::string(),
                                               colour ? utf8_of(where.true_colour()) : std::string(), utf8_of(where.config() / "Atmosphere" / "lit_textures.txt"),
                                               utf8_of(where.stats()));
+        {   // a Split Screen's rounds go to a file of their own, emptied now (every other launch sets the variable empty, so nothing leaks into the next run)
+            std::error_code rounds_ec;
+            if (split) {
+                fs::remove(where.split_rounds(), rounds_ec);
+            }
+            environment.emplace_back("OT_SPLIT_RESULT", split ? utf8_of(where.split_rounds()) : std::string());
+        }
         const fs::path colour_source = colour ? where.package_data() : fs::path();
         const fs::path colour_out = where.true_colour();
         if (const char* given = std::getenv("OT_TEXTURE_PACK"); given != nullptr && *given != '\0') {
@@ -1097,7 +1158,7 @@ private:
                 task.add("True-colour textures: " + std::to_string(made.written) + " written, " + std::to_string(made.failed) + " failed.");
             }
             if (!fs::is_regular_file(exe, ec)) {
-                task.error = "The game program (opentony.exe) is missing from " + utf8_of(exe.parent_path()) + ". Reinstall THPSource2 to restore it.";
+                task.error = "The game program (opentony.exe) is missing from " + utf8_of(exe.parent_path()) + ". Reinstall THPSource2.";
                 task.exit_code = -1;   // not a crash: the game never started
             } else {
                 std::string error;
@@ -1161,7 +1222,7 @@ private:
             } else {
                 char hex[16];
                 std::snprintf(hex, sizeof hex, "%08lX", static_cast<unsigned long>(task.exit_code));
-                set_status(std::string("The game stopped unexpectedly (0x") + hex + "). See System > Open logs.", true);
+                set_status(std::string("The game stopped unexpectedly (0x") + hex + "). See Settings > System > Logs.", true);
             }
             task.kind = Task::Kind::None;
             break;
@@ -1366,18 +1427,16 @@ private:
         draw->AddLine(ImVec2(c.x - w * 0.55f, c.y + t + h * 0.08f), ImVec2(c.x + w * 0.55f, c.y + t + h * 0.08f), ink, line);
     }
 
-    // The header's buttons at the right, laid out from the right edge: Trophies (coming soon), Stats, High Scores, and the cog that opens the settings. A
-    // page's own button is hidden on it (the back arrow at the left leaves it).
+    // The header's buttons at the right, laid out from the right edge: Trophies (coming soon), Stats, High Scores, and the cog that opens the settings. Trophies,
+    // Stats and High Scores are always there, the page's own one lit (pressing it does nothing); the cog is hidden on the settings (the back arrow leaves them).
     void header_buttons(float top, float size) {
         const float height = ImGui::GetFrameHeight() * 1.4f;
         const float gap = px(12.0f);
-        const float trophies_w = px(112.0f), stats_w = px(140.0f), scores_w = stats_w, cog_w = height, tv_w = height;   // Stats and High Scores alike
-        const bool show_stats = view != View::Stats, show_scores = view != View::Scores, show_cog = view != View::Settings;
+        const float stats_w = px(140.0f), trophies_w = stats_w, scores_w = stats_w, cog_w = height, tv_w = height;   // Trophies, Stats and High Scores alike
+        const bool on_stats = view == View::Stats, on_scores = view == View::Scores, show_cog = view != View::Settings;
         ImGui::SameLine();
         const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-        float total = trophies_w;
-        total += show_stats ? gap + stats_w : 0.0f;
-        total += show_scores ? gap + scores_w : 0.0f;
+        float total = trophies_w + gap + stats_w + gap + scores_w;
         total += show_cog ? gap + cog_w : 0.0f;
         total += gap + tv_w;
         char clock[16] = "";
@@ -1403,27 +1462,40 @@ private:
         ImGui::EndDisabled();
         tooltip("Coming soon.");
         x += trophies_w + gap;
-        if (show_stats) {
+        const auto lit = [](bool on) {   // the page's own button: in the pressed colour
+            if (on) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            }
+        };
+        {
             ImGui::SetCursorPos(ImVec2(x, y));
-            const bool stats_pressed = ImGui::Button("Stats", ImVec2(stats_w, height));
-            tooltip("What you have done in the game: time skating, tricks, bails, and your last session.");
-            if (stats_pressed) {
+            lit(on_stats);
+            const bool stats_pressed = ImGui::Button("Progress", ImVec2(stats_w, height));
+            if (on_stats) {
+                ImGui::PopStyleColor();
+            }
+            tooltip("Your career totals, records and trick history.");
+            if (stats_pressed && !on_stats) {
                 open_stats();
             }
             x += stats_w + gap;
         }
-        if (show_scores) {   // as Stats; a gold dot at its corner after a run that set a new best, until the page is opened
+        {   // as Stats; a gold dot at its corner after a run that set a new best, until the page is opened
             ImGui::SetCursorPos(ImVec2(x, y));
-            const bool pressed = ImGui::Button("High Scores", ImVec2(scores_w, height));
-            tooltip(score_dot ? "A new best! Your best runs on each level: scores, speed runs, competitions and combos."
-                              : "Your best runs on each level: scores, speed runs, competitions and combos.");
+            lit(on_scores);
+            const bool pressed = ImGui::Button("Leaderboard", ImVec2(scores_w, height));
+            if (on_scores) {
+                ImGui::PopStyleColor();
+            }
+            tooltip(score_dot ? "New personal best! Top scores, speed runs, competitions and combos."
+                              : "Top scores, speed runs, competitions and combos.");
             if (score_dot) {
                 const ImVec2 corner(ImGui::GetItemRectMax().x - px(9.0f), ImGui::GetItemRectMin().y + px(9.0f));
                 ImDrawList* draw = ImGui::GetWindowDrawList();
                 draw->AddCircleFilled(corner, px(5.5f), ImGui::GetColorU32(kGold), 16);
                 draw->AddCircle(corner, px(5.5f), ImGui::GetColorU32(ImGuiCol_WindowBg), 16, px(1.5f));
             }
-            if (pressed) {
+            if (pressed && !on_scores) {
                 if (score_dot) {   // the board the new best is on
                     board_kind = banner_kind;
                     board_cash = banner_cash;
@@ -1440,23 +1512,23 @@ private:
             const ImVec2 c((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
             if (console) {
                 draw_power(ImGui::GetWindowDrawList(), c, height, ImGui::GetColorU32(ImGuiCol_Text), px(2.2f));
-                tooltip("Desktop window, or quit.");
+                tooltip("Return to Desktop Launcher, or quit to desktop.");
                 if (pressed) {
                     ImGui::OpenPopup("##power");
                 }
                 ImGui::SetNextWindowPos(ImVec2(hi.x, hi.y + px(4.0f)), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
                 if (ImGui::BeginPopup("##power")) {
-                    if (ImGui::Selectable("Desktop window", false, ImGuiSelectableFlags_None, ImVec2(px(220.0f), 0))) {
+                    if (ImGui::Selectable("Return to Desktop Launcher", false, ImGuiSelectableFlags_None, ImVec2(px(220.0f), 0))) {
                         set_console(false);
                     }
-                    if (ImGui::Selectable("Quit THPSource2")) {
+                    if (ImGui::Selectable("Quit to Desktop")) {
                         quit = true;
                     }
                     ImGui::EndPopup();
                 }
             } else {
                 draw_tv(ImGui::GetWindowDrawList(), c, height, ImGui::GetColorU32(ImGuiCol_Text), px(2.0f));
-                tooltip("Console mode: full screen, sized for a TV and led by a controller (F11, Alt+Enter, or hold the controller's View button).");
+                tooltip("Console mode: full screen, built for a TV and controller. F11, Alt+Enter or hold View.");
                 if (pressed) {
                     set_console(true);
                 }
@@ -1468,7 +1540,7 @@ private:
             const bool pressed = ImGui::Button("##settings", ImVec2(cog_w, height));
             const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
             draw_gear(ImGui::GetWindowDrawList(), ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f), height, ImGui::GetColorU32(ImGuiCol_Text));
-            tooltip("Settings: display, graphics, audio, controls, gameplay and system.");
+            tooltip("Settings");
             if (pressed) {
                 view = View::Settings;
             }
@@ -1557,17 +1629,16 @@ private:
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
         ImGui::TextUnformatted("Find your game files");
         ImGui::PopFont();
-        dim_wrapped("THPSource2 runs your copy of Tony Hawk's Pro Skater 2 for PC: the Activision Value re-release, or the original 2000 release with its "
-                    "unprotected THawk2.exe (the disc's own is copy-protected and cannot be read).");
+        dim_wrapped("THPSource2 needs your copy of Tony Hawk's Pro Skater 2 for PC: the Activision Value release, or the 2000 release with an unprotected THawk2.exe.");
         ImGui::Spacing();
         const bool busy = task.running;
         const float width = px(300.0f);
         ImGui::BeginDisabled(busy);
-        if (button("Game or disc folder...", "An installed game (THawk2.exe and ALL.PKR) is used where it is. A disc, or a copy of one, is imported.", width)) {
+        if (button("Game or disc folder...", "Select an installed game or a disc. Discs are imported.", width)) {
             open_dialog(Pick::GameFolder);
         }
         ImGui::SameLine();
-        if (button("Disc image...", "An .iso, .bin or .img file. It is read directly: there is nothing to mount.", width)) {
+        if (button("Disc image...", "Select an .iso, .bin or .img file. No mounting needed.", width)) {
             open_dialog(Pick::DiscImage);
         }
         ImGui::EndDisabled();
@@ -1591,7 +1662,7 @@ private:
             row("Contents", nullptr);
             ImGui::Text("Game, %zu music tracks, %zu movies (%.0f MB)", music, movies, static_cast<double>(plan->total_bytes()) / 1048576.0);
             ImGui::BeginDisabled(busy);
-            row("To", "The default, Data\\Game in the launcher's folder, is where the game looks first.");
+            row("To", "Default: Data\\Game in the launcher folder.");
             ImGui::SetNextItemWidth(control_width() * 1.4f);
             char buffer[1024];
             std::snprintf(buffer, sizeof buffer, "%s", destination.c_str());
@@ -1654,7 +1725,7 @@ private:
             crash.reason += (k == 5 ? "" : " | ") + fields[k];
         }
         if (crash.reason.empty() || crash.reason == "no error") {
-            crash.reason = "No error was recorded. The run's log has the details.";
+            crash.reason = "No error code was recorded. See the log for details.";
         }
         const std::string prefix = "folder runs\\";
         if (fields[3].rfind(prefix, 0) == 0) {
@@ -1670,7 +1741,7 @@ private:
     bool make_report(bool show) {
         std::error_code ec;
         if (crash.folder.empty() || !fs::is_directory(crash.folder, ec)) {
-            crash.message = "The run's log folder is gone.";
+            crash.message = "The log folder for this session no longer exists.";
             crash.message_bad = true;
             return false;
         }
@@ -1706,7 +1777,7 @@ private:
             reveal_in_explorer(crash.zip);
         }
         if (!SDL_OpenURL(kIssueUrl)) {
-            crash.message = std::string("The browser could not be opened. Report it at ") + kIssueUrl + (zipped ? " and attach the zip." : "");
+            crash.message = std::string("Couldn't open your browser. Report it at ") + kIssueUrl + (zipped ? " and attach the zip." : "");
             crash.message_bad = true;
         } else if (zipped) {
             crash.message = "Drag the selected zip into the issue.";
@@ -1722,32 +1793,31 @@ private:
         ImGui::TextUnformatted(crash.reason.c_str());
         tooltip(crash.reason.c_str());
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##what_happened", "What were you doing? (optional, saved with the report when you click away, press Enter or Dismiss)", crash.description,
+        ImGui::InputTextWithHint("##what_happened", "What were you doing when it crashed? (optional)", crash.description,
                                  sizeof crash.description);
         std::error_code ec;
         const bool have_folder = !crash.folder.empty() && fs::is_directory(crash.folder, ec);
         if (ImGui::IsItemDeactivatedAfterEdit() && have_folder) {
             make_report(false);   // the note goes into the report as soon as the player leaves the box: no button to find
         }
-        dim_wrapped("Click Report on GitHub, then drag the .zip crash logs onto the issue.");
+        dim_wrapped("Click Report on GitHub, then attach the crash zip to the issue.");
         ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHover);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, kAccentActive);
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        const bool report = button("Report on GitHub", "Makes the report zip (the run's logs and your note), shows it in Explorer and opens the bug report form on GitHub. "
-                                                       "You attach the zip yourself.");
+        const bool report = button("Report on GitHub", "Packages the logs and your note into a zip and opens a bug report on GitHub.");
         ImGui::PopStyleColor(4);
         if (report) {
             report_on_github();
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(!have_folder);
-        if (button("Show Crash Zip", "Zips the run's logs, with your note, into Logs\\reports and shows the zip in Explorer.")) {
+        if (button("Show Crash Zip", "Packages the logs and your note into a zip and shows it in Explorer.")) {
             make_report(true);
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (button("Dismiss", "Closes this panel. A note in the box is saved with the report first.")) {
+        if (button("Dismiss", "Close this panel. Your note is kept with the report.")) {
             if (crash.description[0] != '\0' && have_folder) {
                 make_report(false);
             }
@@ -1840,7 +1910,7 @@ private:
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(kBad, "The last update did not finish.");
             ImGui::SameLine();
-            ImGui::TextColored(kDim, "Logs\\update.txt says why. Your settings, saves and game files were not touched.");
+            ImGui::TextColored(kDim, "Details are in Logs\\update.txt. Your settings, saves and game files are unchanged.");
             ImGui::SameLine(0.0f, ImGui::GetFontSize());
             if (button("OK##updatefailed", "Hides this message.")) {
                 std::error_code ec;
@@ -1869,16 +1939,16 @@ private:
         if (!install || phase == UpdateInstall::State::Failed) {
             ImGui::SameLine(0.0f, ImGui::GetFontSize());
             if (can_self_update()) {
-                if (button(install ? "Try again" : "Update now", "Downloads this release and checks it. Nothing changes until you choose Restart and install.")) {
+                if (button(install ? "Try again" : "Update now", "Download and verify this release. Nothing is installed until you restart.")) {
                     start_update_install();
                 }
                 ImGui::SameLine();
             }
-            if (button("Release page", "Opens the release page on GitHub in your browser.")) {
+            if (button("Release page", "View the release notes on GitHub.")) {
                 SDL_OpenURL(kLatestReleaseUrl);
             }
             ImGui::SameLine();
-            if (button(install ? "Close##update" : "Dismiss", install ? nullptr : "Hides this notice until a newer release comes out.")) {
+            if (button(install ? "Close##update" : "Dismiss", install ? nullptr : "Hide until the next release.")) {
                 if (install) {
                     install.reset();
                     UpdateInstall::discard(where.root);
@@ -1889,9 +1959,9 @@ private:
                 ImGui::TextColored(kBad, "%s", install->error().c_str());
             } else if (!can_self_update()) {
 #ifdef _WIN32
-                dim_wrapped("This launcher is not in an install folder, so it cannot update itself: download the release and extract it over the folder.");
+                dim_wrapped("This copy can't update itself. Download the release and extract it over this folder.");
 #else
-                dim_wrapped("On Linux the launcher cannot update itself yet: build the new release from its source (docs/LINUX.md).");
+                dim_wrapped("On Linux, the launcher can't update itself. Download the new Linux release, or build it from source (docs/LINUX.md).");
 #endif
             }
         } else if (phase == UpdateInstall::State::Downloading) {
@@ -1906,16 +1976,16 @@ private:
             ImGui::ProgressBar(all != 0 ? static_cast<float>(std::min(1.0, static_cast<double>(done) / static_cast<double>(all))) : -1.0f * static_cast<float>(ImGui::GetTime()),
                                ImVec2(px(360.0f), 0), overlay);
             ImGui::SameLine();
-            if (button("Cancel##update", "Stops the download and deletes it.")) {
+            if (button("Cancel##update", "Cancel the download.")) {
                 install->cancel();
             }
         } else if (phase == UpdateInstall::State::Unpacking) {
             ImGui::TextColored(kDim, "Checked. Unpacking...");
         } else {
-            ImGui::TextColored(kGood, "%s is downloaded and checked.", latest.c_str());
+            ImGui::TextColored(kGood, "%s is ready to install.", latest.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kDim, "Restart and install closes the launcher, installs it and opens it again. Settings, saves and game files are kept.");
-            if (button("Restart and install", "Closes the launcher, replaces the program files and opens it again.")) {
+            ImGui::TextColored(kDim, "The launcher will restart to finish. Settings, saves and game files are kept.");
+            if (button("Restart and install", "Restart the launcher and install the update.")) {
                 apply_update();
             }
             ImGui::SameLine();
@@ -1946,10 +2016,10 @@ private:
             ImGui::TextColored(kDim, "Checking...");
             break;
         case State::Newer:
-            ImGui::TextColored(kAccent, "%s is available (you have %s)", update->latest().c_str(), running_version.c_str());
+            ImGui::TextColored(kAccent, "%s is available (current: %s)", update->latest().c_str(), running_version.c_str());
             break;
         case State::Current:
-            ImGui::TextColored(kGood, "You have the latest version (%s)", running_version.c_str());
+            ImGui::TextColored(kGood, "Up to date (%s)", running_version.c_str());
             break;
         case State::NoRelease:
             ImGui::TextColored(kDim, "No published release found");
@@ -1978,9 +2048,28 @@ private:
             page.clear();
             board_kind = 3;
             open_scores();
-        } else if (page == "stats") {   // --page stats: the Stats page
+        } else if (page == "stats" || page.rfind("stats-", 0) == 0) {   // --page stats: the Stats page (its Levels); stats-you and the like its sub-pages
+            for (int k = 0; k < kStatsPageCount; ++k) {
+                std::string name = kStatsPages[k];
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (page == "stats-" + name) {
+                    stats_sub = k;
+                }
+            }
+            if (page == "stats") {   // the Levels
+                stats_sub = 0;
+            }
+            if (page == "stats-overview") {   // the You page's old name
+                stats_sub = 3;
+            }
+            for (const auto& [prefix, sub, target] : {std::tuple<const char*, int, int*>{"stats-level-", 0, &stats_level}, {"stats-skater-", 1, &stats_skater}}) {
+                if (page.rfind(prefix, 0) == 0) {
+                    stats_sub = sub;
+                    *target = std::atoi(page.c_str() + std::strlen(prefix));
+                }
+            }
             page.clear();
-            open_stats();
+            open_stats(true);
         } else if (page == "quickstart" || page == "home") {   // --page quickstart: the home page (the launcher opens on it anyway)
             page.clear();
             go_home();
@@ -2004,6 +2093,12 @@ private:
             trick_page_request = page == "specials" ? static_cast<int>(TrickPage::Special) : 0;
             page.clear();
             open_trick_editor();
+        } else if (page == "split") {   // --page split: the Split Screen page (the home page's Together tile)
+            page.clear();
+            view = View::Split;
+        } else if (page == "player2") {   // --page player2: Controls > Player 2
+            page = "controls";
+            controls_page = "player2";
         } else if (page == "reset") {   // --page reset: the System tab with the "Reset all settings?" question open
             page = "system";
             reset_dialog_request = true;
@@ -2032,6 +2127,12 @@ private:
             note_last_card("2026-01-01 12:00:00 | OK | played 3 min 12 s | folder runs\\x");
             page.clear();
         }
+        if (page == "lastsplit") {   // --page lastsplit: the Last run card after a Split Screen, from Saves\\splitscreen.txt as it is (the screenshot mode of the tests)
+            board_before_play = opentony::scores::load(where.scores()).records.size();
+            last_mode = kLastModeSplit;
+            note_last_card("2026-01-01 12:00:00 | OK | played 4 min 5 s | folder runs\\x");
+            page.clear();
+        }
         for (const auto& [old_name, name] : kAliases) {
             if (page == old_name) {
                 if (std::string(name) == "controls") {
@@ -2056,8 +2157,7 @@ private:
             ImGui::EndChild();
         };
         if (view == View::Scores) {   // the header's gold button opens the board: a page of its own, the footer is the settings' (Quick Start and PLAY stay)
-            page_title("High Scores", "Your best runs on each level: scores (career levels and single sessions), speed runs by time, competitions by the judges' total, "
-                                      "and the biggest combo of any visit, free skate too.");
+            page_title("Leaderboard", "");
             ImGui::BeginChild("##scorespage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
             scores_page();
             ImGui::EndChild();
@@ -2069,19 +2169,28 @@ private:
             return;
         }
         if (view == View::Stats) {   // the header's Stats button: a page of its own, like the High Scores
-            page_title("Stats", "What you have done in the game, added up from every visit to a level (free skate included). Nothing here is typed in.");
+            page_title("Progress", "");
             ImGui::BeginChild("##statspage", ImVec2(0, -below), ImGuiChildFlags_AlwaysUseWindowPadding);
             stats_page();
             ImGui::EndChild();
-            if (back_pressed()) {
+            if (back_pressed() && !stats_back()) {
                 go_home();
             }
             footer_bar();
             return;
         }
         if (view == View::Tricks) {   // the Tricks row's Edit Tricks: the trick sets' editor, a page of its own
-            page_title("Edit Tricks", "One set of tricks for every skater in a Quick Start, chosen on the Quick Start page. Career keeps each skater's own tricks.");
+            page_title("Edit Tricks", "Custom trick sets for Quick Start. Career uses each skater's own tricks.");
             page_area("##trickspage", &App::tricks_page);
+            if (back_pressed()) {
+                go_home();
+            }
+            footer_bar();
+            return;
+        }
+        if (view == View::Split) {   // the Together section's Split Screen: a page of its own, like Edit Tricks
+            page_title("Split Screen", "");
+            page_area("##splitpage", &App::split_page);
             if (back_pressed()) {
                 go_home();
             }
@@ -2138,9 +2247,9 @@ private:
         } else if (settings.resolution_x != 0) {
             current = std::to_string(settings.resolution_x) + " x " + std::to_string(settings.resolution_y);
         }
-        const char* tip = mode == WindowMode::Windowed     ? "Auto opens the largest window that fits the desktop."
-                          : mode == WindowMode::Fullscreen ? "A set resolution switches the display to it (exclusive fullscreen). Desktop keeps the desktop's."
-                                                           : "Borderless covers the screen at the desktop's resolution.";
+        const char* tip = mode == WindowMode::Windowed     ? "Auto picks the largest window that fits your desktop."
+                          : mode == WindowMode::Fullscreen ? "Exclusive fullscreen. Desktop uses your current resolution."
+                                                           : "A borderless window at desktop resolution.";
         row("Resolution", tip);
         if (ImGui::BeginCombo("##resolution", current.c_str())) {
             if (ImGui::Selectable(automatic, !custom_resolution && settings.resolution_x == 0)) {
@@ -2191,17 +2300,17 @@ private:
             settings.set_window_mode(static_cast<WindowMode>(mode));
         }
         resolution_row();
-        combo_row("Aspect ratio", "Auto matches the window, or the screen in borderless and fullscreen.",
+        combo_row("Aspect ratio", "Auto matches the window or screen.",
                   settings.aspect, kAspectOptions.data(), kAspectOptions.size());
         ImGui::BeginDisabled(settings.aspect == 1);
-        check_row("Widescreen FOV", "Field of view. On, a wider picture shows more of the level at the sides. Off, it keeps the 4:3 view and crops the top and bottom.",
+        check_row("Widescreen FOV", "Widens the view on wide screens. Off keeps the original 4:3 framing.",
                   settings.fov_adjust);
         ImGui::EndDisabled();
         note_if(settings.aspect == 1, "Not used at 4:3");
 
         static const char* const kRates[] = {"30 (original)", "60", "120"};
         int rate = settings.frame_rate == 120 ? 2 : settings.frame_rate == 60 ? 1 : 0;
-        const char* rate_tip = "Game speed is the same at every rate. Menus run at 30.";
+        const char* rate_tip = "Gameplay speed is unaffected. Menus run at 30 fps.";
         if (combo_row("Frame rate", rate_tip, rate, kRates, 3)) {
             settings.frame_rate = rate == 2 ? 120 : rate == 1 ? 60 : 30;
         }
@@ -2211,13 +2320,12 @@ private:
             ImGui::SameLine();
             ImGui::TextColored(kNote, "Uneven at %.0f Hz", refresh);
             char tip[256];
-            std::snprintf(tip, sizeof tip, "Your display runs at %.0f Hz, which is not a multiple of %d, so some frames show longer than others. Turn V-Sync off, set the display to "
-                          "a multiple of %d Hz, or ignore this on a G-Sync or FreeSync display.", refresh, settings.frame_rate, settings.frame_rate);
+            std::snprintf(tip, sizeof tip, "%.0f Hz is not a multiple of %d fps and may cause stutter. Turn off V-Sync, set your display to a multiple of %d Hz, or use G-Sync/FreeSync.", refresh, settings.frame_rate, settings.frame_rate);
             tooltip(tip);
         }
         static const char* const kVsync[] = {"Driver default", "Off", "On"};
         int vsync = settings.vsync + 1;
-        if (combo_row("V-Sync", "On caps the frame rate at the display's refresh rate.", vsync, kVsync, 3)) {
+        if (combo_row("V-Sync", "Syncs frames to your display to prevent tearing.", vsync, kVsync, 3)) {
             settings.vsync = vsync - 1;
         }
 
@@ -2226,15 +2334,15 @@ private:
         ImGui::BeginDisabled(!wide_hud);
         static const char* const kLayouts[] = {"Centered 4:3", "Anchored to edges"};
         int layout = settings.hud_anchor ? 1 : 0;
-        if (combo_row("HUD layout", "How the HUD sits on a wide picture. Anchored moves each element to the nearest edge at its original size.", layout, kLayouts, 2)) {
+        if (combo_row("HUD layout", "Anchored moves HUD elements to the screen edges on wide displays.", layout, kLayouts, 2)) {
             settings.hud_anchor = layout == 1;
         }
         ImGui::EndDisabled();
-        note_if(!wide_hud, "Needs a wide picture");
+        note_if(!wide_hud, "Requires a widescreen aspect ratio");
         {
             const SDL_DisplayMode* display = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
             const int height = settings.resolution_y > 0 ? settings.resolution_y : display != nullptr ? display->h : 0;
-            const char* tip = "Auto is the original size up to 1080p and smaller on larger displays.";
+            const char* tip = "Auto uses the original size up to 1080p and scales down above.";
             row("HUD scale", tip);
             bool automatic = settings.hud_size == 0;
             if (ImGui::Checkbox("Auto##hud", &automatic)) {
@@ -2252,18 +2360,18 @@ private:
             tooltip(tip);
         }
         bool show_hud = !settings.hide_hud;
-        if (check_row("Show HUD", "Off hides the score, trick names, timer and tips, for screenshots and video.", show_hud)) {
+        if (check_row("Show HUD", "Hide the HUD for screenshots and video.", show_hud)) {
             settings.hide_hud = !show_hud;
         }
-        check_row("Grind balance meter", "The balance bar from the PlayStation version, shown while grinding.", settings.grind_meter);
-        check_row("Show song title", "Shows the band and title at the bottom left when a song starts in a level, for the game's own songs and your custom ones.",
+        check_row("Grind balance meter", "Shows the PlayStation grind balance bar.", settings.grind_meter);
+        check_row("Show song title", "Shows the artist and title when a new song starts.",
                   settings.music_now_playing);
         check_row("FPS counter", nullptr, settings.show_fps);
     }
 
     void graphics_tab() {
         section("Resolution and output");
-        combo_row("Render resolution", "The resolution the game draws at. Native matches the window.", settings.internal_resolution, kInternalResolutionOptions.data(),
+        combo_row("Render resolution", "The resolution the game renders at. Native matches the window.", settings.internal_resolution, kInternalResolutionOptions.data(),
                   kInternalResolutionOptions.size());
         // the output looks scale a picture smaller than the window, so they exist at the two original sizes only: at Native the target is the window's own (or a
         // supersampled one that comes down through its own filter) and the look is always Clean. The stored choice is kept for the PlayStation and PC sizes
@@ -2271,80 +2379,75 @@ private:
         int look = native ? 0 : settings.scaling;
         ImGui::BeginDisabled(native);
         if (combo_row("Output",
-                      "How the picture is scaled to the window. Clean: smooth. Sharp pixels: whole-number steps with soft edges. Nearest pixels: hard edges. CRT: scanlines and "
-                      "a phosphor mask. Not used at Native.",
+                      "How the image is scaled to the window. CRT adds scanlines and a phosphor mask.",
                       look, kScalingOptions.data(), kScalingOptions.size())) {
             settings.scaling = look;
         }
         ImGui::EndDisabled();
-        note_if(native, "Needs Render resolution: PlayStation or PC");
+        note_if(native, "Requires PlayStation or PC render resolution");
         check_row("Curved screen",
-                  "Bends the picture like the glass of a CRT tube, with rounded corners. It works with any output and any render resolution.", settings.crt_curve);
+                  "Curves the image like a CRT screen.", settings.crt_curve);
         ImGui::BeginDisabled(settings.internal_resolution != 0);
         check_row("PlayStation dither",
-                  "Adds the PlayStation's 4 x 4 dither pattern and 15-bit colour, like the console's own picture. It is applied to the finished picture, not to each polygon as the "
-                  "console did, so it is an approximation. Only at Render resolution PlayStation (512 x 240).",
+                  "Recreates the PlayStation's dithered 15-bit colour. Requires PlayStation render resolution.",
                   settings.psx_dither);
         ImGui::EndDisabled();
-        note_if(settings.internal_resolution != 0, "Needs Render resolution: PlayStation");
+        note_if(settings.internal_resolution != 0, "Requires PlayStation render resolution");
 
         section("Quality");
         ImGui::BeginDisabled(!native);
         int supersample = supersample_option_index(settings.supersample);
-        if (combo_row("Supersampling", "Draws larger and scales down for the cleanest picture, at a high GPU cost: 2x is four times the pixels. Lowered automatically "
-                                       "when the GPU cannot hold it. Needs Render resolution: Native.",
+        if (combo_row("Supersampling", "Renders above native resolution for the cleanest image. High GPU cost; lowered automatically if needed. Requires Native render resolution.",
                       supersample, kSupersampleOptions.data(), kSupersampleOptions.size())) {
             settings.supersample = kSupersampleValues[static_cast<std::size_t>(supersample)];
         }
         ImGui::EndDisabled();
-        note_if(!native, "Needs Render resolution: Native");
+        note_if(!native, "Requires Native render resolution");
         static const char* const kMsaa[] = {"Off", "2x MSAA", "4x MSAA", "8x MSAA"};
         int msaa = settings.msaa == 0 ? 0 : settings.msaa == 2 ? 1 : settings.msaa == 4 ? 2 : 3;
-        if (combo_row("Anti-aliasing", "Smooths the edges of polygons.", msaa, kMsaa, 4)) {
+        if (combo_row("Anti-aliasing", "Smooths jagged edges.", msaa, kMsaa, 4)) {
             settings.msaa = msaa == 0 ? 0 : 2 << (msaa - 1);
         }
         ImGui::BeginDisabled(settings.msaa == 0);
-        check_row("Transparency anti-aliasing", "Also smooths fences, grass and other cut-out textures. Needs anti-aliasing.", settings.smooth_cutouts);
+        check_row("Transparency anti-aliasing", "Also smooths fences, foliage and other cut-out textures. Requires anti-aliasing.", settings.smooth_cutouts);
         ImGui::EndDisabled();
-        note_if(settings.msaa == 0, "Needs anti-aliasing");
+        note_if(settings.msaa == 0, "Requires anti-aliasing");
         combo_row("Ambient occlusion",
-                  "Darkens creases and contact areas where surfaces meet, such as under ramps, along walls and around the skater's feet, to add depth to the scene. "
-                  "High uses more samples than Low, at a small GPU cost.",
+                  "Adds soft shadowing where surfaces meet, for extra depth.",
                   settings.ambient_occlusion, kAmbientOcclusionOptions.data(), kAmbientOcclusionOptions.size());
 
         section("Textures");
         static const char* const kTextureSets[] = {"PC (higher quality)", "PlayStation (lower quality)"};
         int texture_set = settings.use_psx_textures ? 1 : 0;
-        if (combo_row("Texture set", "PC uses the PC version's higher-resolution textures. PlayStation uses the console's originals, which are lower resolution.",
+        if (combo_row("Texture set", "PC textures are higher resolution. PlayStation uses the console originals.",
                       texture_set, kTextureSets, 2)) {
             settings.use_psx_textures = texture_set == 1;
         }
         static const char* const kColours[] = {"PC (lighter)", "PlayStation (richer colour)"};
         int colour = settings.psx_colour ? 1 : 0;
-        if (combo_row("Colour balance", "PC is the PC version's lighter gamma. PlayStation is the console's richer colour.", colour, kColours, 2)) {
+        if (combo_row("Colour balance", "PC is brighter. PlayStation is richer and darker.", colour, kColours, 2)) {
             settings.psx_colour = colour == 1;
         }
         ImGui::BeginDisabled(settings.use_psx_textures);
         check_row("True-colour textures",
-                  "Draws the PC textures in all 24 bits of colour instead of 15, which removes the banding in skies and soft shading. The first Play after a change takes a few "
-                  "seconds to prepare them. Upscaled textures, when on, take priority.",
+                  "Full 24-bit colour for PC textures, removing banding. The first launch after a change takes a few seconds longer.",
                   settings.true_colour);
         ImGui::EndDisabled();
-        note_if(settings.use_psx_textures, "Not used with the PlayStation textures");
-        combo_row("Texture filtering", "Smooth blends textures. Sharp keeps the original blocky look.", settings.texture_filter, kTextureFilterOptions.data(),
+        note_if(settings.use_psx_textures, "Not available with PlayStation textures");
+        combo_row("Texture filtering", "Sharp keeps the original pixelated look.", settings.texture_filter, kTextureFilterOptions.data(),
                   kTextureFilterOptions.size());
         ImGui::BeginDisabled(settings.texture_filter == 0);
         int anisotropy = anisotropy_option_index(settings.anisotropy);
-        if (combo_row("Anisotropic filtering", "Keeps ground and walls sharp in the distance and at steep angles. Needs smooth filtering.", anisotropy,
+        if (combo_row("Anisotropic filtering", "Keeps distant surfaces sharp. Requires Smooth filtering.", anisotropy,
                       kAnisotropyOptions.data(), kAnisotropyOptions.size())) {
             settings.anisotropy = kAnisotropyValues[static_cast<std::size_t>(anisotropy)];
         }
         ImGui::EndDisabled();
-        note_if(settings.texture_filter == 0, "Needs smooth filtering");
+        note_if(settings.texture_filter == 0, "Requires Smooth filtering");
         ImGui::BeginDisabled(settings.texture_filter == 0);
-        check_row("Crisp HUD and menus", "Keeps 2D art and text sharp when scaled up. Needs smooth filtering.", settings.sharp_hud);
+        check_row("Crisp HUD and menus", "Keeps HUD and menu art sharp when scaled. Requires Smooth filtering.", settings.sharp_hud);
         ImGui::EndDisabled();
-        note_if(settings.texture_filter == 0, "Needs smooth filtering");
+        note_if(settings.texture_filter == 0, "Requires Smooth filtering");
         upscaled_rows();
 
         section("Distance and detail");
@@ -2356,11 +2459,11 @@ private:
             return names;
         }();
         int fog = fog_option_index(settings.fog_distance);
-        if (combo_row("Fog", "How far you see before the level fades into fog, as a multiple of each level's own fog distance (the PlayStation's).", fog, fog_names.data(), fog_names.size())) {
+        if (combo_row("Fog", "How far you can see before the fog.", fog, fog_names.data(), fog_names.size())) {
             settings.fog_distance = kFogOptions[static_cast<std::size_t>(fog)].distance;
         }
         int detail = detail_option_index(settings.detail_distance);
-        if (combo_row("Object detail", "How far away objects keep their full model and stay drawn.", detail, kDetailOptions.data(), kDetailOptions.size())) {
+        if (combo_row("Object detail", "How far away objects stay visible and fully detailed.", detail, kDetailOptions.data(), kDetailOptions.size())) {
             settings.detail_distance = kDetailValues[static_cast<std::size_t>(detail)];
         }
     }
@@ -2383,7 +2486,7 @@ private:
             return true;
         }
         ImGui::PushStyleColor(ImGuiCol_Text, kBad);
-        ImGui::TextWrapped("The controls need THawk2.exe's key table, which could not be read: %s", tables_error.c_str());
+        ImGui::TextWrapped("Couldn't read the controls from THawk2.exe: %s", tables_error.c_str());
         ImGui::PopStyleColor();
         return false;
     }
@@ -2400,6 +2503,7 @@ private:
             };
             sub("Controller", "gamepad", &App::gamepad_tab);
             sub("Keyboard", "keyboard", &App::keyboard_tab);
+            sub("Player 2", "player2", &App::player_two_tab);
             sub("Hotkeys", "hotkeys", &App::hotkeys_tab);
             controls_page.clear();
         });
@@ -2430,38 +2534,39 @@ private:
         SDL_JoystickID* pads = SDL_GetGamepads(&count);
         const char* name = count > 0 ? SDL_GetGamepadNameForID(pads[0]) : nullptr;
         section("Controller");
-        row("Connected", "Xbox, PlayStation, Switch Pro and other SDL controllers work.");
+        row("Connected", "Xbox, PlayStation, Switch Pro and most other controllers are supported.");
         if (count == 0) {
             ImGui::TextColored(kDim, "No controller connected");
         } else {
             ImGui::TextColored(kGood, "%s", name != nullptr ? name : "Controller connected");
         }
-        tooltip("Xbox, PlayStation, Switch Pro and other SDL controllers work.");
+        tooltip("Xbox, PlayStation, Switch Pro and most other controllers are supported.");
         SDL_free(pads);
         int stick = static_cast<int>(settings.movement_stick) + 1;
         static const char* const kSticks[] = {"D-pad only", "Left stick", "Right stick"};
-        if (combo_row("Movement", "The stick that moves the skater and the menus, besides the d-pad. The other stick swings the camera (Camera stick, below).", stick, kSticks,
+        if (combo_row("Movement", "The stick used for skating and menus.", stick, kSticks,
                       3)) {
             settings.movement_stick = static_cast<MovementStick>(stick - 1);
         }
-        note_if(settings.movement_stick == MovementStick::Right, "The left stick looks around");
-        combo_row("Vibration", "Game setting leaves it to the in-game options.", settings.vibration, kSwitchOptions.data(), kSwitchOptions.size());
-        check_row("DirectInput support (slow)", "For an older controller that does not show up otherwise. On some PCs it makes the launcher and the game take about "
-                                       "20 seconds longer to start. Takes effect the next time the launcher starts.", settings.directinput_pads);
+        note_if(settings.movement_stick == MovementStick::Right, "The left stick controls the camera");
+        combo_row("Vibration", "Game setting uses the in-game option.", settings.vibration, kSwitchOptions.data(), kSwitchOptions.size());
+        combo_row("Player 1 in Split Screen", "Player 1's input device in Split Screen.",
+                  settings.player_one_device, kPlayerOneDevices.data(), kPlayerOneDevices.size());
+        check_row("DirectInput support (slow)", "For older controllers that aren't detected otherwise. May slow startup by up to 20 seconds. Takes effect on restart.", settings.directinput_pads);
 
         section("Camera stick");
-        check_row("Look around", "The stick that does not move the skater swings the camera round the skater and back when let go.", settings.camera_stick);
+        check_row("Look around", "Use the other stick to look around the skater.", settings.camera_stick);
         ImGui::BeginDisabled(!settings.camera_stick);
-        slider_row("Sensitivity", "How far the camera swings at full push.", settings.camera_sensitivity, 1, 9);
+        slider_row("Sensitivity", "How far the camera turns.", settings.camera_sensitivity, 1, 9);
         ImGui::EndDisabled();
-        note_if(!settings.camera_stick, "Needs Look around");
+        note_if(!settings.camera_stick, "Requires Look around");
         ImGui::BeginDisabled(!settings.camera_stick);
         check_row("Invert left-right", "Push right to look left.", settings.camera_invert_x);
         check_row("Invert up-down", "Push up to look down.", settings.camera_invert_y);
         ImGui::EndDisabled();
 
         section("Buttons");
-        dim_wrapped("Choose a button from a list, or click Bind and press the button on the controller.");
+        dim_wrapped("Choose a button, or click Bind and press one.");
         const auto problems = conflicts();
         if (ImGui::BeginTable("##pad", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV, ImVec2(label_width() + control_width() + px(130.0f), 0))) {
             ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, label_width() - px(10.0f));
@@ -2485,7 +2590,7 @@ private:
                     ImGui::EndCombo();
                 }
                 ImGui::TableNextColumn();
-                if (button("Bind", "Press a button on the controller to bind it.", -FLT_MIN)) {
+                if (button("Bind", "Press a controller button.", -FLT_MIN)) {
                     capture = Capture{true, true, a, 0, ""};
                 }
                 ImGui::PopID();
@@ -2493,7 +2598,7 @@ private:
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        if (button("Reset buttons", "Puts every button above back to its default. Movement and the camera stick are not changed.")) {
+        if (button("Reset buttons", "Restore default buttons.")) {
             bindings.pad = tables->default_pad;
         }
         binding_problems_box();
@@ -2503,8 +2608,8 @@ private:
         if (!tables_ready()) {
             return;
         }
-        const char* tip = "Click to change, right-click to clear. An action can have up to three keys.";
-        dim_wrapped("Click a key to change it, right-click to clear it. An action can have up to three keys.");
+        const char* tip = "Click to change, right-click to clear. Up to three keys per action.";
+        dim_wrapped("Click to change, right-click to clear. Up to three keys per action.");
         ImGui::Spacing();
         const auto problems = conflicts();
         if (ImGui::BeginTable("##keys", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
@@ -2538,7 +2643,7 @@ private:
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        if (button("Reset keys", "Puts every key back to its default. The hotkeys are not changed.")) {
+        if (button("Reset keys", "Restore default keys.")) {
             bindings.keys = tables->default_keys;
         }
         binding_problems_box();
@@ -2584,7 +2689,7 @@ private:
     static constexpr const char* kHoldNames[] = {"Tap", "0.25 s", "0.5 s", "1 s", "2 s", "3 s"};
 
     void hotkeys_tab() {
-        dim_wrapped("Click a field, then press the key, or the controller buttons together. Right-click clears it. Hold is how long it must stay down.");
+        dim_wrapped("Click a field and press a key or button combination. Right-click to clear.");
         ImGui::Spacing();
         if (ImGui::BeginTable("##hotkeys", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
             ImGui::TableSetupColumn("Hotkey", ImGuiTableColumnFlags_WidthFixed, label_width() - px(10.0f));
@@ -2602,8 +2707,8 @@ private:
                 tooltip(kHotkeys[h].note);
                 ImGui::TableNextColumn();
                 const std::string overlap = hotkey_overlap(binding);
-                const std::string key_tip = overlap.empty() ? std::string("Click, then press a key. Hold Ctrl, Alt or Shift for a combination. Right-click to clear.")
-                                                            : "The game also uses this key for " + overlap + ": both happen.";
+                const std::string key_tip = overlap.empty() ? std::string("Click and press a key. Ctrl, Alt and Shift combinations work. Right-click to clear.")
+                                                            : "Also bound in-game to " + overlap + ". Both will trigger.";
                 if (!overlap.empty()) {
                     ImGui::PushStyleColor(ImGuiCol_Text, kNote);
                 }
@@ -2620,7 +2725,7 @@ private:
                     binding.mods = 0;
                 }
                 ImGui::TableNextColumn();
-                if (button((hotkey_pad_name(binding.pad) + "##pad").c_str(), "Click, then press the buttons together and release. Right-click to clear.", -FLT_MIN)) {
+                if (button((hotkey_pad_name(binding.pad) + "##pad").c_str(), "Click, press the buttons together, then release. Right-click to clear.", -FLT_MIN)) {
                     capture = Capture{};
                     capture.active = true;
                     capture.pad = true;
@@ -2653,7 +2758,7 @@ private:
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        if (button("Reset hotkeys", "F8 screenshot, F5 retry, Alt+Enter fullscreen, L3 + R3 held for a second to quit, [ and ] the hour. The keyboard and controller bindings are not changed.")) {
+        if (button("Reset hotkeys", "Restore default hotkeys.")) {
             for (std::size_t h = 0; h < kHotkeyCount; ++h) {
                 settings.hotkeys[h] = default_hotkey(static_cast<Hotkey>(h));
             }
@@ -2662,11 +2767,11 @@ private:
 
     void audio_tab() {
         section("Volume");
-        slider_row("Music", "The game's music level at every launch. It can still be changed in the game.", settings.music_level, 0, 10);
-        slider_row("Sound effects", "The game's sound effects level at every launch. It can still be changed in the game.", settings.sfx_level, 0, 10);
+        slider_row("Music", "Music volume at launch. Can also be changed in-game.", settings.music_level, 0, 10);
+        slider_row("Sound effects", "Sound effects volume at launch. Can also be changed in-game.", settings.sfx_level, 0, 10);
 
         section("Custom soundtrack");
-        check_row("Enabled", "Plays your own Bink (.bik) songs from Mods\\Music in levels, in place of the game's. Music packs can be dropped in as folders.",
+        check_row("Enabled", "Play your own .bik songs and music packs from Mods\\Music.",
                   settings.custom_music);
         ImGui::BeginDisabled(!settings.custom_music);
         check_row("Shuffle", nullptr, settings.music_shuffle);
@@ -2676,7 +2781,7 @@ private:
         }
         std::vector<std::string> off = opentony::music::split_list(settings.music_folders_off);
         std::size_t songs = 0;
-        row("Folders", "Untick a folder to leave its songs out.");
+        row("Folders", "Uncheck a folder to exclude it.");
         ImGui::BeginGroup();
         for (const opentony::music::Folder& folder : music_folders) {
             bool on = !opentony::music::is_off(off, folder.name);
@@ -2698,9 +2803,9 @@ private:
         if (music_folders.empty()) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(kDim, "No songs in Mods\\Music");
-            tooltip("Put .bik songs or music pack folders in Mods\\Music, then Rescan. Until then the game plays its own music.");
+            tooltip("Add .bik songs or music packs to Mods\\Music, then Rescan.");
         } else if (songs == 0) {
-            ImGui::TextColored(kNote, "No songs selected: the game plays its own music");
+            ImGui::TextColored(kNote, "No songs selected. The soundtrack will play.");
         }
         if (button("Open folder")) {
             std::error_code ec;
@@ -2726,18 +2831,18 @@ private:
 
     void gameplay_tab() {
         section("Skating");
-        combo_row("Autokick", "Pushes the skater along without kicking. Game setting leaves it to the in-game options.", settings.autokick, kSwitchOptions.data(),
+        combo_row("Autokick", "Keeps the skater rolling without pushing. Game setting uses the in-game option.", settings.autokick, kSwitchOptions.data(),
                   kSwitchOptions.size());
         static const char* const kCameras[] = {"Default (close)", "Alternate (far)"};
-        combo_row("Starting camera", "The camera each level starts with. The camera button still switches between the two.", settings.default_camera, kCameras, 2);
+        combo_row("Starting camera", "The camera used at the start of each level.", settings.default_camera, kCameras, 2);
 
         section("Game");
-        check_row("Pause when unfocused", "Opens the pause menu when you switch to another window during a level.", settings.pause_on_focus_loss);
-        check_row("Intro movies", "Plays the intro movies when the game starts.", settings.play_movies);
+        check_row("Pause when unfocused", "Pause when the game window loses focus.", settings.pause_on_focus_loss);
+        check_row("Intro movies", "Play the intro movies at startup.", settings.play_movies);
 
         section("Unlocks");
-        check_row("All cheats", "Every cheat can be switched on in Options > Cheats. Your career save is not changed.", settings.unlock_cheats);
-        check_row("All movies", "Every movie can be played from Options > Movies. Your career save is not changed.", settings.unlock_movies);
+        check_row("All cheats", "Unlock every cheat in Options > Cheats. Does not affect your save.", settings.unlock_cheats);
+        check_row("All movies", "Unlock every movie in Options > Movies. Does not affect your save.", settings.unlock_movies);
     }
 
     // ------------------------------------------------------------ upscaled textures (docs/LAUNCHER.md, "Upscaled textures")
@@ -2765,21 +2870,20 @@ private:
         const upscale_setup::State& st = upscale_state();
         const bool have = upscale_setup::set_exists(st);
         const bool detail = settings.texture_filter == 1 && settings.anisotropy != 0;
-        const char* tip = !have    ? "Create the high-resolution textures first with Upscale textures..."
-                          : !detail ? "Requires smooth texture filtering with anisotropic filtering, which keeps high-resolution textures from shimmering in the distance."
-                                    : "Replaces the game's textures with the high-resolution set. At 4x, uses up to about 190 MB of extra video memory and adds about "
-                                      "a second of loading, spread over the first moments of a level.";
+        const char* tip = !have    ? "Generate textures first with Upscale textures..."
+                          : !detail ? "Requires Smooth texture filtering and anisotropic filtering."
+                                    : "Use the high-resolution texture set. At 4x, uses about 190 MB of extra video memory.";
         ImGui::BeginDisabled(!have || !detail);
         check_row("Upscaled textures", tip, settings.upscaled_textures);
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (button("Upscale textures...", "Create, update or delete the high-resolution textures.")) {
+        if (button("Upscale textures...", "Generate, update or delete high-resolution textures.")) {
             open_upscale();
         }
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         if (!have || !detail) {
-            ImGui::TextColored(kNote, "%s", !have ? "Not created yet" : "Requires smooth filtering with anisotropic filtering");
+            ImGui::TextColored(kNote, "%s", !have ? "Not generated" : "Requires Smooth and anisotropic filtering");
         } else {
             ImGui::TextDisabled("%d textures, %.0f MB", st.upscaled, static_cast<double>(st.upscaled_bytes) / 1048576.0);
         }
@@ -2818,11 +2922,9 @@ private:
         const std::vector<us::Fetch> plan = us::download_plan(where.upscaler(), options);
         const bool have = us::set_exists(st);
         ImGui::PushTextWrapPos(width - ImGui::GetStyle().WindowPadding.x);
-        ImGui::TextWrapped("Creates high-resolution versions of the game's textures on this PC. World textures are upscaled with an AI model; the HUD, fonts "
-                           "and menus are enlarged pixel for pixel so they stay crisp.");
+        ImGui::TextWrapped("Generates high-resolution textures on this PC. World textures are upscaled with an AI model; HUD and menu art are scaled pixel for pixel.");
         ImGui::Spacing();
-        ImGui::TextColored(kDim, "%s", "Requires a graphics card with Vulkan support. The first run takes about 10 to 15 minutes. You can cancel at any time "
-                                       "and continue later.");
+        ImGui::TextColored(kDim, "%s", "Requires a Vulkan-capable GPU. Takes about 10 to 15 minutes. You can cancel and resume later.");
 
         section("Status");
         const auto status_row = [this](const char* label, const std::string& value) {
@@ -2832,8 +2934,8 @@ private:
         };
         status_row("Upscaler", st.tool && st.models ? "Installed" : st.tool ? "Model not installed" : "Not installed");
         status_row("Game textures", st.census      ? opentony::scores::thousands(st.dumped) + " found"
-                                    : st.dumped > 0 ? opentony::scores::thousands(st.dumped) + " found (scan not finished)"
-                                                    : "Not scanned yet");
+                                    : st.dumped > 0 ? opentony::scores::thousands(st.dumped) + " found (scan incomplete)"
+                                                    : "Not scanned");
         status_row("Upscaled textures", have ? opentony::scores::thousands(st.upscaled) + " (" + std::to_string(static_cast<long long>(st.upscaled_bytes >> 20)) + " MB)"
                                              : "None");
 
@@ -2862,14 +2964,14 @@ private:
             ImGui::SameLine();
             ImGui::TextColored(kDim, "%s", detail.c_str());
         };
-        component(std::string(t.name), std::string("runs the AI model on your graphics card. ") + t.licence + ".");
+        component(std::string(t.name), std::string("runs the AI model on your GPU. ") + t.licence + ".");
         if (m != nullptr) {
             component(m->author, std::string("AI model for world textures. ") + m->licence + ", for personal use.");
         }
         if (plan.empty()) {
             ImGui::TextColored(kDim, "%s", "Both are installed.");
         } else {
-            ImGui::TextColored(kDim, "Downloaded from GitHub when you start (%.0f MB) and verified by SHA-256. Neither is distributed with THPSource2.",
+            ImGui::TextColored(kDim, "Downloaded from GitHub on start (%.0f MB) and verified. Not included with THPSource2.",
                                static_cast<double>(us::download_bytes(plan)) / 1048576.0);
         }
         ImGui::PopTextWrapPos();
@@ -2878,14 +2980,13 @@ private:
         ImGui::Separator();
         ImGui::Spacing();
         ImGui::BeginDisabled(task.running || !check.usable());
-        if (button(have ? "Update" : "Start", "Downloads anything missing, scans the game for its textures, then upscales them. Work already done is kept.",
+        if (button(have ? "Update" : "Start", "Download what's needed, scan the game's textures and upscale them. Progress is kept.",
                    px(120.0f))) {
             start_upscale();
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(st.upscaled == 0);
-        if (button("Delete", "Deletes the upscaled textures (Data\\Upscaled). The upscaler and the scanned textures are kept, so they can be recreated "
-                             "without downloading again.")) {
+        if (button("Delete", "Delete the upscaled textures. The upscaler is kept, so they can be regenerated without downloading again.")) {
             std::error_code ec;
             fs::remove_all(where.upscaled(), ec);
             settings.upscaled_textures = false;
@@ -2925,8 +3026,7 @@ private:
     // the launcher's score initials (OT_INITIALS): on the Gameplay tab, its one place
     void initials_row() {
         {
-            const char* tip = "Every high score entry starts with these three letters; a letter changed on the entry screen applies to that score only. Leave empty to "
-                              "use the game's.";
+            const char* tip = "Default initials for new high scores. Leave empty to use the game's.";
             if (console) {
                 arcade_initials(tip);
                 return;
@@ -2955,7 +3055,7 @@ private:
             tooltip(tip);
             if (!settings.initials.empty() && settings.initials.size() != 3) {
                 ImGui::SameLine();
-                ImGui::TextColored(kNote, "Needs three letters");
+                ImGui::TextColored(kNote, "Enter three letters");
             }
         }
     }
@@ -2974,116 +3074,1204 @@ private:
         stat_loaded = true;
     }
 
-    void open_stats() {
+    // `keep`: a --page deep link has chosen the sub-page and the open level or skater; otherwise the page opens on the Levels grid, wherever it was left
+    void open_stats(bool keep = false) {
         load_stats();   // read each time the page opens, and when the game returns
+        if (!keep) {
+            stats_sub = 0;
+            stats_level = -1;
+            stats_skater = -1;
+        }
         view = View::Stats;
     }
 
     // One of the top row's big numbers: its value large, its name small under it
+    // one group, so a tooltip after it shows over the number as well as over its label
     void big_number(const char* label, const std::string& value) {
+        ImGui::BeginGroup();
         ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 2.0f);
         ImGui::TextUnformatted(value.c_str());
         ImGui::PopFont();
         ImGui::TextColored(kDim, "%s", label);
+        ImGui::EndGroup();
     }
+
+    // The Stats page's sub-pages (remembered while the launcher runs; --page stats-<name>)
+    static constexpr const char* kStatsPages[] = {"Levels", "Skaters", "Tricks", "You"};
+    static constexpr int kStatsPageCount = static_cast<int>(std::size(kStatsPages));
 
     void stats_page() {
         namespace st = opentony::stats;
-        namespace sc = opentony::scores;
         ImGui::Spacing();
         const st::Units units = settings.stats_imperial ? st::Units::imperial : st::Units::metric;
-        {   // the units at the left of the row (remembered: [Launcher] StatsUnits, saved as every change is), the file's folder at the right (recording is always on: not a setting)
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-            static const char* const kUnits[] = {"Metric", "Imperial"};
-            int imperial = settings.stats_imperial ? 1 : 0;
+        {   // the sub-pages at the left of the row (the units are on Settings > System: [Launcher] StatsUnits)
+            const float row_left = ImGui::GetCursorPosX();
+            const float row_right = row_left + ImGui::GetContentRegionAvail().x;
             ImGui::BeginGroup();
-            if (segmented("##statsunits", imperial, kUnits, 2)) {
-                settings.stats_imperial = imperial == 1;
+            if (segmented("##statssub", stats_sub, kStatsPages, kStatsPageCount)) {   // another tab: each opens on its grid, never on a level or skater left open
+                stats_level = -1;
+                stats_skater = -1;
             }
             ImGui::EndGroup();
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", "Distances and speeds in metres and km/h, or in feet, miles and mph.");
-            }
-            const std::string skipped = stat_file.bad_lines > 0 ? std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
-            if (!skipped.empty()) {
-                ImGui::SameLine();
-                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - ImGui::CalcTextSize(skipped.c_str()).x));
-                ImGui::AlignTextToFramePadding();
+            if (stat_file.bad_lines > 0) {
+                const std::string skipped = std::to_string(stat_file.bad_lines) + " unreadable line" + (stat_file.bad_lines == 1 ? "" : "s") + " skipped";
+                ImGui::SetCursorPosX(std::max(row_left, row_right - ImGui::CalcTextSize(skipped.c_str()).x));
                 ImGui::TextColored(kNote, "%s", skipped.c_str());
             }
         }
         ImGui::Spacing();
-        const std::vector<st::Visit>& visits = stat_file.visits;
-        if (visits.empty()) {
-            ImGui::TextColored(kDim, "%s", "No stats yet: go skate.");
-            return;
+        ImGui::Spacing();
+        if (stat_file.visits.empty()) {   // the tabs still draw every card and tile, empty, so it is plain what fills in
+            ImGui::TextColored(kDim, "%s", "No stats yet. Go skate.");
+            ImGui::Spacing();
         }
-        const st::Totals life = st::lifetime(visits);
-        // the top row: four big numbers
-        if (ImGui::BeginTable("##topnumbers", 4, ImGuiTableFlags_SizingStretchSame)) {
-            const auto cell = [this](const char* label, const std::string& value) {
+        switch (stats_sub) {
+            case 0:
+                if (stats_level >= 0) {
+                    stats_place_page(true, stats_level, units);
+                } else {
+                    stats_levels(units);
+                }
+                break;
+            case 1:
+                if (stats_skater >= 0) {
+                    stats_place_page(false, stats_skater, units);
+                } else {
+                    stats_skaters(units);
+                }
+                break;
+            case 2: stats_tricks(); break;
+            default: stats_overview(units); break;   // You
+        }
+    }
+
+    // A level's or a skater's page is open: Back and Esc return to the grid of all of them first
+    bool stats_back() {
+        if (view != View::Stats) {
+            return false;
+        }
+        if (stats_sub == 0 && stats_level >= 0) {
+            stats_level = -1;
+            return true;
+        }
+        if (stats_sub == 1 && stats_skater >= 0) {
+            stats_skater = -1;
+            return true;
+        }
+        return false;
+    }
+
+    // A heading inside the Stats page
+    static void stats_heading(const char* text) {
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopFont();
+    }
+
+    // A card: a framed box with a small dim title; `body` draws what is in it. Height 0 grows to fit.
+    void stats_card(const char* id, const char* title, float height, const std::function<void()>& body) {
+        const ImVec4 frame = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(frame.x, frame.y, frame.z, 0.55f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(12.0f), px(10.0f)));
+        const ImGuiChildFlags flags = ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | (height <= 0.0f ? ImGuiChildFlags_AutoResizeY : 0);
+        if (ImGui::BeginChild(id, ImVec2(-FLT_MIN, height), flags, ImGuiWindowFlags_NoScrollbar)) {
+            if (title != nullptr) {   // a level's or a skater's card has none: its name is its heading
+                ImGui::TextColored(kDim, "%s", title);
+            }
+            body();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+    }
+
+    // The colours of the style mix: air, grind, manual, wall, lip, ground
+    static ImVec4 style_colour(int k) {
+        static const ImVec4 kColours[opentony::stats::kStyleCount] = {ImVec4(0.30f, 0.62f, 0.95f, 1.0f), kAccent, ImVec4(0.36f, 0.74f, 0.40f, 1.0f),
+                                                                      ImVec4(0.66f, 0.46f, 0.90f, 1.0f), kGold, ImVec4(0.45f, 0.47f, 0.52f, 1.0f)};
+        return kColours[k];
+    }
+
+    void stats_overview(opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        const std::vector<st::Visit>& visits = stat_file.visits;
+        // the style mix: the bar alone (no archetype title, taken off 2026-12-03)
+        const st::StyleMix mix = st::style_mix(visits);
+        style_bar(mix);
+        ImGui::Spacing();
+        ImGui::Spacing();
+        stats_overview_cards(units);
+    }
+
+    // The style mix as one stacked bar with its legend (the Overview, a level's and a skater's page)
+    void style_bar(const opentony::stats::StyleMix& mix) {
+        namespace st = opentony::stats;
+        if (mix.any()) {
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float width = ImGui::GetContentRegionAvail().x, height = px(18.0f);
+            float x = at.x;
+            int hovered = -1;
+            for (int k = 0; k < st::kStyleCount; ++k) {
+                const float w = width * static_cast<float>(mix.millis[k]) / static_cast<float>(mix.total);
+                if (w <= 0.0f) {
+                    continue;
+                }
+                draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + w, at.y + height), ImGui::GetColorU32(style_colour(k)));
+                if (ImGui::IsMouseHoveringRect(ImVec2(x, at.y), ImVec2(x + w, at.y + height))) {
+                    hovered = k;
+                }
+                x += w;
+            }
+            ImGui::Dummy(ImVec2(width, height));
+            if (hovered >= 0) {
+                ImGui::SetTooltip("%s: %s (%s)", st::kStyleNames[hovered], st::duration_text(mix.millis[hovered]).c_str(),
+                                  st::percent_text(mix.permille(static_cast<st::Style>(hovered))).c_str());
+            }
+            // the legend: each part that has time, its share and its time
+            bool first = true;
+            for (int k = 0; k < st::kStyleCount; ++k) {
+                if (mix.millis[k] <= 0) {
+                    continue;
+                }
+                const std::string text = std::string(st::kStyleNames[k]) + " " + st::percent_text(mix.permille(static_cast<st::Style>(k))) + "  " +
+                                         st::moment_text(mix.millis[k]);
+                const float need = ImGui::GetFontSize() * 0.8f + px(6.0f) + ImGui::CalcTextSize(text.c_str()).x;
+                if (!first) {
+                    ImGui::SameLine(0.0f, px(18.0f));
+                    if (ImGui::GetContentRegionAvail().x < need) {
+                        ImGui::NewLine();
+                    }
+                }
+                first = false;
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float box = ImGui::GetFontSize() * 0.8f, dy = (ImGui::GetTextLineHeight() - box) * 0.5f;
+                draw->AddRectFilled(ImVec2(p.x, p.y + dy), ImVec2(p.x + box, p.y + dy + box), ImGui::GetColorU32(style_colour(k)), px(2.0f));
+                ImGui::Dummy(ImVec2(box, ImGui::GetTextLineHeight()));
+                ImGui::SameLine(0.0f, px(6.0f));
+                ImGui::TextUnformatted(text.c_str());
+            }
+        }
+    }
+
+    void stats_overview_cards(opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        const std::vector<st::Visit>& visits = stat_file.visits;
+        // the four cards
+        const float card_h = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFontSize() * 1.3f + px(26.0f);
+        if (ImGui::BeginTable("##cards", 4, ImGuiTableFlags_SizingStretchSame)) {
+            const auto card = [&](const char* id, const char* title, const st::Pick& pick, const std::string& detail, const char* tip) {
                 ImGui::TableNextColumn();
-                big_number(label, value);
+                stats_card(id, title, card_h, [&]() {
+                    if (pick.any) {
+                        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.3f);
+                        ImGui::TextUnformatted(pick.name.c_str());
+                        ImGui::PopFont();
+                        ImGui::TextUnformatted(detail.c_str());
+                    } else {
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextColored(kDim, "Unlocks after %s.", pick.need.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                });
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", tip);
+                }
             };
-            cell("Time skating", st::duration_text(life.millis));
-            cell("Distance", life.counters.count("dist") != 0 ? st::distance_text(life.counter("dist"), units) : std::string("-"));
-            cell("Tricks landed", sc::thousands(life.counter("tricks")));
-            cell("Bails", sc::thousands(life.counter("bails")));
+            const st::Pick home = st::home_turf(visits), foe = st::nemesis(visits), trick = st::signature_trick(visits), skater = st::main_skater(visits);
+            card("##home", "Home Turf", home, st::duration_text(home.millis) + " skated", "Your most-skated level.");
+            card("##nemesis", "Nemesis", foe, st::per_minute_text(foe.value, foe.millis) + " bails a minute (" + sc::thousands(foe.value) + ")",
+                 "Highest bail rate (levels with 10+ minutes).");
+            card("##trick", "Signature Trick", trick, "landed " + sc::thousands(trick.value) + (trick.value == 1 ? " time" : " times"),
+                 "Your most-landed trick.");
+            card("##skater", "Main Skater", skater, "Loyalty " + st::percent_text(skater.value) + ", " + st::duration_text(skater.millis),
+                 "Your most-played skater.");
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        ImGui::Separator();
         ImGui::Spacing();
-        // the last session: what the newest game start added, and any record it holds
-        const st::SessionSummary last = st::last_session(visits);
-        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
-        ImGui::TextUnformatted("Last session");
-        ImGui::PopFont();
-        if (last.any) {
-            std::string line = st::duration_text(last.millis) + " skating, " + std::to_string(last.visits) + (last.visits == 1 ? " visit" : " visits");
-            for (const char* key : {"tricks", "bails"}) {
-                const auto found = last.counters.find(key);
-                line += ", " + sc::thousands(found == last.counters.end() ? 0 : found->second) + (std::string(key) == "tricks" ? " tricks landed" : " bails");
-            }
-            ImGui::TextUnformatted(line.c_str());
-            std::string levels;
-            for (std::size_t k = 0; k < last.levels.size(); ++k) {
-                levels += (k == 0 ? "" : ", ") + last.levels[k];
-            }
-            ImGui::TextColored(kDim, "%s", ("Played: " + levels).c_str());
-            for (const auto& [key, best] : last.new_records) {
-                std::string text = st::key_label(key) + ": " + st::counter_text(key, best.value, units);
-                if (!best.text.empty()) {
-                    text += " (" + best.text + ")";
-                }
-                ImGui::TextColored(kAccent, "New record  %s", text.c_str());
-            }
-        }
+        stats_heading("Records");
+        stats_records(units);
         ImGui::Spacing();
-        ImGui::Separator();
         ImGui::Spacing();
-        // lifetime: every total the file has
-        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
-        ImGui::TextUnformatted("Lifetime");
-        ImGui::PopFont();
-        if (ImGui::BeginTable("##lifetime", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp, ImVec2(px(520.0f), 0))) {
-            ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-            ImGui::TableSetupColumn("##total", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            for (const st::Row& row : st::lifetime_rows(visits, units)) {
-                ImGui::TableNextRow();
+        // lifetime: every total the file has, as tiles like the records'
+        stats_heading("Lifetime");
+        ImGui::Spacing();
+        const std::vector<st::Row> rows = st::lifetime_rows(visits, units);
+        const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
+        const float tile_h = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFontSize() * 1.5f + px(24.0f);
+        if (!rows.empty() && ImGui::BeginTable("##lifetime", columns, ImGuiTableFlags_SizingStretchSame)) {
+            for (std::size_t k = 0; k < rows.size(); ++k) {
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(row.label.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(row.value.c_str());
+                ImGui::PushID(static_cast<int>(k));
+                stats_card("##total", rows[k].label.c_str(), tile_h, [&]() {
+                    ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
+                    ImGui::TextColored(rows[k].value == "-" ? kDim : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", rows[k].value.c_str());   // "-": nothing counted yet
+                    ImGui::PopFont();
+                });
+                ImGui::PopID();
             }
             ImGui::EndTable();
         }
     }
 
-    // The Quick Start page on one of its tabs
-    // The High Scores page (the header's button; docs/LAUNCHER.md, "Scores"): the top runs of every level or of one, on the board last
-    // shown (scores, speed runs, competitions). It always opens on All.
+    // ------------------------------------------------------------ the Stats sub-pages S8 to S13 (docs/LAUNCHER.md, "Stats")
+
+    // Today as a day number (the local date), for "standing for N days" and the streaks
+    static std::int64_t today_number() {
+        const std::time_t now = std::time(nullptr);
+        std::tm parts{};
+#ifdef _WIN32
+        localtime_s(&parts, &now);
+#else
+        localtime_r(&now, &parts);
+#endif
+        return opentony::stats::days_from_civil(parts.tm_year + 1900, static_cast<unsigned>(parts.tm_mon + 1), static_cast<unsigned>(parts.tm_mday));
+    }
+
+    // "26 Nov 2026" of a visit's date ("2026-11-26 21:04:33"), or the text as it is
+    static std::string date_short(const std::string& date) {
+        const auto day = opentony::stats::day_number(date);
+        return day ? opentony::stats::day_text(*day) : date;
+    }
+
+    // "1 bail", "3 bails"
+    static std::string count_text(std::int64_t n, const char* one, const char* many) {
+        return opentony::scores::thousands(n) + " " + (n == 1 ? one : many);
+    }
+
+    // A small tag beside a name: "Main Skater". Drawn centred on the item before it (a heading is taller than the tag), and it takes that item's height,
+    // so a second tag beside it lines up the same way
+    void stats_tag(const char* text, ImVec4 colour) {
+        const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+        ImGui::SameLine(0.0f, px(8.0f));
+        const ImVec2 size = ImGui::CalcTextSize(text);
+        const float pad = px(5.0f), x = ImGui::GetCursorScreenPos().x, y = std::floor((lo.y + hi.y - size.y) * 0.5f);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(ImVec2(x, y - px(1.0f)), ImVec2(x + size.x + pad * 2.0f, y + size.y + px(1.0f)), ImGui::GetColorU32(ImVec4(colour.x, colour.y, colour.z, 0.25f)),
+                            px(4.0f));
+        draw->AddText(ImVec2(x + pad, y), ImGui::GetColorU32(colour), text);
+        ImGui::SetCursorScreenPos(ImVec2(x, lo.y));
+        ImGui::Dummy(ImVec2(size.x + pad * 2.0f, hi.y - lo.y));
+    }
+
+    // A horizontal bar of `share` (0..1) of the width, with text over it
+    // A checklist's mark, a text line square: a green tick for one got, a dim ring for one not got yet
+    // A career goal's mark: 0 an empty circle (nobody got it), 1 a filled dot (got by a skater), 2 a tick (got by every pro)
+    void stats_mark(int state) {
+        if (state != 1) {
+            stats_tick(state == 2);
+            return;
+        }
+        const float box = ImGui::GetTextLineHeight();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + box * 0.5f, at.y + box * 0.5f), box * 0.28f, ImGui::GetColorU32(kGood));
+        ImGui::Dummy(ImVec2(box, box));
+    }
+
+    void stats_tick(bool got) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float box = ImGui::GetTextLineHeight();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (got) {
+            const float t = std::max(px(1.6f), 1.0f);
+            const ImVec2 a(at.x + box * 0.18f, at.y + box * 0.52f), b(at.x + box * 0.42f, at.y + box * 0.76f), c(at.x + box * 0.84f, at.y + box * 0.26f);
+            draw->AddLine(a, b, ImGui::GetColorU32(kGood), t);
+            draw->AddLine(b, c, ImGui::GetColorU32(kGood), t);
+        } else {
+            draw->AddCircle(ImVec2(at.x + box * 0.5f, at.y + box * 0.5f), box * 0.28f, ImGui::GetColorU32(kDim), 0, std::max(px(1.0f), 1.0f));
+        }
+        ImGui::Dummy(ImVec2(box, box));
+    }
+
+    // `right`: a second, dim text at the bar's right end (the Top ten's "77 times · 94% landed")
+    void share_bar(float share, const std::string& text, ImVec4 colour, float width, const std::string& right = std::string()) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetTextLineHeight();
+        draw->AddRectFilled(at, ImVec2(at.x + width, at.y + h), ImGui::GetColorU32(ImGuiCol_FrameBg), px(3.0f));
+        if (share > 0.0f) {
+            draw->AddRectFilled(at, ImVec2(at.x + std::max(width * std::min(share, 1.0f), px(2.0f)), at.y + h), ImGui::GetColorU32(colour), px(3.0f));
+        }
+        draw->AddText(ImVec2(at.x + px(6.0f), at.y), ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+        if (!right.empty()) {
+            const float w = ImGui::CalcTextSize(right.c_str()).x;
+            const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            draw->AddText(ImVec2(at.x + width - w - px(6.0f), at.y), ImGui::GetColorU32(ImVec4(dim.x, dim.y, dim.z, 0.72f)), right.c_str());
+        }
+        ImGui::Dummy(ImVec2(width, h));
+    }
+
+    // A checklist as chips that wrap to `width`: a landed trick lit, the rest dim; the tip says how often
+    void stats_chips(const std::vector<opentony::stats::ChecklistTrick>& tricks, float width) {
+        namespace sc = opentony::scores;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float pad_x = px(7.0f), pad_y = px(2.0f), gap = px(4.0f);
+        const float h = ImGui::GetTextLineHeight() + pad_y * 2.0f;
+        float x = at.x, y = at.y;
+        const bool hover_window = ImGui::IsWindowHovered();
+        for (const opentony::stats::ChecklistTrick& t : tricks) {
+            const float w = ImGui::CalcTextSize(t.label.c_str()).x + pad_x * 2.0f;
+            if (x > at.x && x + w > at.x + width) {
+                x = at.x;
+                y += h + gap;
+            }
+            const ImVec2 lo(x, y), hi(x + w, y + h);
+            const bool lit = t.landed > 0;
+            if (lit) {
+                draw->AddRectFilled(lo, hi, ImGui::GetColorU32(ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.30f)), px(4.0f));
+                draw->AddRect(lo, hi, ImGui::GetColorU32(ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.75f)), px(4.0f));
+            } else {
+                const ImVec4 frame = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
+                draw->AddRectFilled(lo, hi, ImGui::GetColorU32(ImVec4(frame.x, frame.y, frame.z, frame.w * 0.6f)), px(4.0f));
+            }
+            draw->AddText(ImVec2(x + pad_x, y + pad_y), ImGui::GetColorU32(lit ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kDim), t.label.c_str());
+            if (hover_window && ImGui::IsMouseHoveringRect(lo, hi)) {
+                if (lit) {
+                    ImGui::SetTooltip("Landed %s %s", sc::thousands(t.landed).c_str(), t.landed == 1 ? "time" : "times");
+                } else {
+                    ImGui::SetTooltip("%s", "Not landed yet");
+                }
+            }
+            x += w + gap;
+        }
+        ImGui::Dummy(ImVec2(width, tricks.empty() ? 0.0f : y + h - at.y));
+    }
+
+    // A row of small tiles inside a card, as wide as the card: each a dim label in capitals over its value in gold (a dash, dim, when there is none).
+    // With tips, each tile is a button (the hand cursor, a brighter edge, the tip): the tile clicked is returned, else -1.
+    int stats_mini_tiles(std::initializer_list<std::pair<const char*, std::string>> tiles, std::initializer_list<const char*> tips = {}) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;   // the light theme's gold, dark enough to read on its cream
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float gap = px(6.0f), pad = px(6.0f), small = ImGui::GetFontSize() * 0.8f, big = ImGui::GetFontSize() * 1.1f;
+        const float h = pad * 2.0f + small + big + px(2.0f);
+        const float w = (ImGui::GetContentRegionAvail().x - gap * static_cast<float>(tiles.size() - 1)) / static_cast<float>(tiles.size());
+        float x = at.x;
+        int clicked = -1, index = 0;
+        const char* const* tip = tips.size() == tiles.size() ? tips.begin() : nullptr;
+        for (const auto& [label, value] : tiles) {
+            if (label == nullptr) {   // a blank tile: its space kept, so the row lines up with the other levels'
+                x += w + gap;
+                ++index;
+                continue;
+            }
+            bool hovered = false;
+            if (tip != nullptr) {
+                ImGui::SetCursorScreenPos(ImVec2(x, at.y));
+                ImGui::PushID(index);
+                if (ImGui::InvisibleButton("##tile", ImVec2(w, h))) {
+                    clicked = index;
+                }
+                hovered = ImGui::IsItemHovered();
+                if (hovered) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::SetTooltip("%s", tip[index]);
+                }
+                ImGui::PopID();
+            }
+            draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hovered ? 0.16f : 0.08f)), px(4.0f));
+            draw->AddRect(ImVec2(x, at.y), ImVec2(x + w, at.y + h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hovered ? 0.55f : 0.22f)), px(4.0f));
+            draw->AddText(ImGui::GetFont(), small, ImVec2(x + pad, at.y + pad), ImGui::GetColorU32(kDim), label);
+            const bool none = value == "-";
+            // the value shrinks to fit a narrow tile
+            float size = big;
+            const float room = w - pad * 2.0f;
+            const float width = heading->CalcTextSizeA(size, FLT_MAX, 0.0f, value.c_str()).x;
+            if (width > room && width > 0.0f) {
+                size *= room / width;
+            }
+            draw->AddText(heading, size, ImVec2(x + pad, at.y + pad + small + px(2.0f) + (big - size)), ImGui::GetColorU32(none ? kDim : gold), value.c_str());
+            x += w + gap;
+            ++index;
+        }
+        ImGui::SetCursorScreenPos(at);
+        ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
+        return clicked;
+    }
+
+    // A card's top right: COMPLETION over the share as a whole percent (rounded down, so 100% is all of it) and a thin bar of it; at 100% the number and the
+    // bar turn gold (the card puts completion_seal after its name). A level's is level_completion (no badge on a level with nothing to complete), a skater's their Career
+    // (skater_career). Drawn over the card's corner, the cursor left where it was.
+    void stats_badge(int found, int total) {
+        if (total <= 0) {
+            return;
+        }
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        const ImVec2 pad = ImGui::GetStyle().WindowPadding;
+        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - pad.x;
+        const float top = ImGui::GetWindowPos().y + pad.y;
+        const float small = ImGui::GetFontSize() * 0.8f, big = ImGui::GetFontSize() * 1.15f;
+        const char* label = "COMPLETION";
+        const bool all = found >= total;
+        const std::string value = opentony::stats::percent_of(found, total);
+        const float label_w = ImGui::GetFont()->CalcTextSizeA(small, FLT_MAX, 0.0f, label).x;
+        const float value_w = heading->CalcTextSizeA(big, FLT_MAX, 0.0f, value.c_str()).x;
+        const float width = std::max(label_w, value_w);
+        draw->AddText(ImGui::GetFont(), small, ImVec2(right - label_w, top), ImGui::GetColorU32(kDim), label);
+        const float y = top + small + px(1.0f);
+        draw->AddText(heading, big, ImVec2(right - value_w, y), ImGui::GetColorU32(all ? gold : found > 0 ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kDim), value.c_str());
+        const float bar_y = y + big + px(3.0f), bar_h = px(3.0f);
+        draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right, bar_y + bar_h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.18f)), bar_h);
+        const float share = std::min(1.0f, static_cast<float>(found) / static_cast<float>(total));
+        if (share > 0.0f) {
+            draw->AddRectFilled(ImVec2(right - width, bar_y), ImVec2(right - width + std::max(width * share, bar_h), bar_y + bar_h),
+                                ImGui::GetColorU32(all ? gold : ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.85f)), bar_h);
+        }
+    }
+
+    // The completion seal: a gold rosette (twelve points), a darker disc with a fine ring and a white tick, centred on `c`
+    void completion_seal(ImVec2 c, float r) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        ImVec2 ring[24];
+        for (int k = 0; k < 24; ++k) {
+            const float a = -1.5707963f + static_cast<float>(k) * 0.2617994f;
+            const float rr = (k % 2 == 0 ? 1.0f : 0.84f) * r;
+            ring[k] = ImVec2(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr);
+        }
+        for (int k = 0; k < 24; ++k) {   // triangles from the centre (a star is concave)
+            draw->AddTriangleFilled(c, ring[k], ring[(k + 1) % 24], ImGui::GetColorU32(gold));
+        }
+        draw->AddCircleFilled(c, r * 0.70f, ImGui::GetColorU32(ImVec4(gold.x * 0.82f, gold.y * 0.82f, gold.z * 0.82f, 1.0f)), 32);
+        draw->AddCircle(c, r * 0.70f, ImGui::GetColorU32(ImVec4(1.0f, 0.95f, 0.72f, 0.65f)), 32, std::max(px(1.0f), 1.0f));
+        const ImVec2 tick[] = {ImVec2(c.x - r * 0.34f, c.y + r * 0.02f), ImVec2(c.x - r * 0.08f, c.y + r * 0.28f), ImVec2(c.x + r * 0.36f, c.y - r * 0.26f)};
+        draw->AddPolyline(tick, 3, IM_COL32(255, 255, 255, 255), std::max(px(2.2f), 1.5f));
+    }
+
+    // The grid of cards of the Levels and Skaters sub-pages: a click opens the one's page
+    void stats_place_cards(const std::vector<opentony::stats::Place>& places, bool levels, opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        const std::vector<st::Visit>& visits = stat_file.visits;
+        if (!board_loaded) {   // a level card's best score and speed run, a skater card's contest medals
+            load_scores();
+        }
+        const int columns = std::max(2, static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)));
+        // a level's card has the tiles of its bests, a skater's the signature (no title line: the name is the heading)
+        const float tiles_h = px(12.0f) + ImGui::GetFontSize() * 1.9f + px(2.0f) + ImGui::GetStyle().ItemSpacing.y;
+        const float card_h = ImGui::GetTextLineHeightWithSpacing() * (levels ? 2.0f : 3.0f) + ImGui::GetFontSize() * 1.15f + px(22.0f) + (levels ? tiles_h : 0.0f);
+        if (!ImGui::BeginTable(levels ? "##levelcards" : "##skatercards", columns, ImGuiTableFlags_SizingStretchSame)) {
+            return;
+        }
+        for (const st::Place& p : places) {
+            ImGui::TableNextColumn();
+            ImGui::PushID(p.id);
+            const bool dim = !p.any();
+            if (dim) {
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.45f);
+            }
+            stats_card("##card", nullptr, card_h, [&]() {
+                ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.15f);
+                ImGui::TextUnformatted(p.name.c_str());
+                ImGui::PopFont();
+                const ImVec2 name_max = ImGui::GetItemRectMax(), name_min = ImGui::GetItemRectMin();
+                // the completion, as on the page: a level's gaps, goals and golds (Downhill Jam, the Skate Park, the Warehouse and a park have none: no badge);
+                // a skater's career (goals got and contests won with them). The gaps found are on the level's page
+                int got = 0, total = 0;
+                if (levels) {
+                    const st::Completion c = st::level_completion(visits, board.records, p.id);
+                    got = c.got();
+                    total = c.total();
+                } else {
+                    const st::Career career = st::skater_career(visits, p.id, board.records);
+                    got = career.got;
+                    total = career.total;
+                }
+                stats_badge(got, total);
+                if (total > 0 && got >= total) {   // complete: the seal after the name
+                    const float r = (name_max.y - name_min.y) * 0.62f;
+                    completion_seal(ImVec2(std::floor(name_max.x + px(8.0f) + r) + 0.5f, std::floor((name_min.y + name_max.y) * 0.5f) + 0.5f), r);
+                    if (ImGui::IsMouseHoveringRect(ImVec2(name_max.x, name_min.y), ImVec2(name_max.x + px(8.0f) + r * 2.0f, name_max.y))) {
+                        ImGui::SetTooltip("%s", levels ? "Level complete: every gap, goal and gold." : "Career complete: every goal and gold.");
+                    }
+                }
+                if (dim) {
+                    ImGui::TextColored(kDim, "%s", levels ? "Never skated" : "Never played");
+                    return;
+                }
+                if (levels) {
+                    ImGui::TextUnformatted(st::duration_text(p.millis).c_str());
+                } else {   // a skater's time and every point scored with them
+                    const std::vector<st::Visit> theirs = st::skater_visits(visits, p.id);
+                    if (st::has_points(theirs)) {
+                        ImGui::Text("%s points", st::points_text(st::total_points(theirs)).c_str());
+                    }
+                }
+                if (levels) {
+                    ImGui::TextColored(kDim, "%s bails a minute", st::per_minute_text(p.bails, p.millis).c_str());
+                    const std::vector<sc::Record> score = sc::best(board.records, p.id, sc::Board::Scores, 1);
+                    const std::vector<sc::Record> speed = sc::best(board.records, p.id, sc::Board::SpeedRuns, 1);
+                    const std::int64_t combo = st::level_best_combo(visits, p.id);
+                    stats_mini_tiles({{"SCORE", score.empty() ? std::string("-") : sc::thousands(score.front().score)},
+                                      {"COMBO", combo < 0 ? std::string("-") : sc::thousands(combo)},
+                                      {speed_run_level(p.id) ? "SPEED RUN" : nullptr, speed.empty() ? std::string("-") : sc::run_time(speed.front().time_ms)}});
+                } else {
+                    const std::vector<st::Visit> mine = st::skater_visits(visits, p.id);
+                    const st::Pick trick = st::signature_trick(mine);
+                    std::string line = st::duration_text(p.millis) + " skating";   // time first, then distance
+                    if (p.has_dist) {
+                        line += " \xC2\xB7 " + st::distance_text(p.dist, units);
+                    }
+                    ImGui::TextColored(kDim, "%s", line.c_str());
+                    if (trick.any) {
+                        ImGui::TextColored(kDim, "Signature: %s", trick.name.c_str());
+                    }
+                }
+            });
+            const bool clicked = p.any() && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+            if (p.any() && ImGui::IsItemHovered()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("%s", levels ? "Open the level's page." : "Open the skater's page.");
+            }
+            if (dim) {
+                ImGui::PopStyleVar();
+            }
+            if (clicked) {
+                (levels ? stats_level : stats_skater) = p.id;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
+    void stats_levels(opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        const std::vector<st::Place> places = st::level_places(stat_file.visits);
+        dim_wrapped("Select a level for details.");
+        ImGui::Spacing();
+        stats_place_cards(places, true, units);
+    }
+
+    void stats_skaters(opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        const std::vector<st::Place> places = st::skater_places(stat_file.visits);
+        dim_wrapped("Select a skater for details.");
+        ImGui::Spacing();
+        stats_place_cards(places, false, units);
+    }
+
+    // A level's or a skater's page: what was done there or with them
+    void stats_place_page(bool level, int id, opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        const std::vector<st::Visit>& all = stat_file.visits;
+        const std::vector<st::Visit> mine = level ? st::level_visits(all, id) : st::skater_visits(all, id);
+        // a breadcrumb: "Levels › Hangar", the tab's name dim and a link back to the grid (Esc too)
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
+        ImGui::AlignTextToFramePadding();
+        {
+            const char* crumb = level ? "Levels" : "Skaters";
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const ImVec2 size = ImGui::CalcTextSize(crumb);
+            const float y = at.y + ImGui::GetStyle().FramePadding.y;
+            const bool back = ImGui::InvisibleButton("##crumb", ImVec2(size.x, ImGui::GetFrameHeight()));
+            const bool hovered = ImGui::IsItemHovered();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddText(ImVec2(at.x, y), ImGui::GetColorU32(hovered ? kAccent : kDim), crumb);
+            if (hovered) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("%s", level ? "Back to all levels (Esc)" : "Back to all skaters (Esc)");
+            }
+            // a chevron drawn, not a glyph (not every font has ›)
+            ImGui::SameLine(0.0f, px(12.0f));
+            const ImVec2 c = ImGui::GetCursorScreenPos();
+            const float ch = size.y * 0.42f, cy = y + size.y * 0.5f, cw = ch * 0.5f;
+            const float ct = std::max(px(1.8f), 1.0f);
+            draw->AddLine(ImVec2(c.x, cy - ch * 0.5f), ImVec2(c.x + cw, cy), ImGui::GetColorU32(kDim), ct);
+            draw->AddLine(ImVec2(c.x + cw, cy), ImVec2(c.x, cy + ch * 0.5f), ImGui::GetColorU32(kDim), ct);
+            ImGui::Dummy(ImVec2(cw, ImGui::GetFrameHeight()));
+            ImGui::SameLine(0.0f, px(12.0f));
+            if (back) {
+                ImGui::NewLine();
+                ImGui::PopFont();
+                (level ? stats_level : stats_skater) = -1;
+                return;
+            }
+        }
+        ImGui::TextUnformatted(level ? sc::level_name(id) : sc::skater_name(id));
+        ImGui::PopFont();
+        if (mine.empty()) {
+            ImGui::TextColored(kDim, "%s", level ? "Never skated here yet." : "Never played yet.");
+            return;
+        }
+        ImGui::Spacing();
+        const st::Totals t = st::lifetime(mine);
+        if (!board_loaded) {
+            load_scores();
+        }
+        // the completion first: a level's gaps, its goals with each skater and its contest's gold with each skater; a skater's career (every goal and the three golds)
+        int done = 0, of = 0;
+        std::string done_tip;
+        if (level) {
+            const st::Completion c = st::level_completion(all, board.records, id);
+            done = c.got();
+            of = c.total();
+            if (c.gaps_total > 0) {
+                done_tip += "Gaps found: " + std::to_string(c.gaps) + " / " + std::to_string(c.gaps_total) + "\n";
+            }
+            if (c.goals_total > 0) {
+                done_tip += "Goals with each skater: " + std::to_string(c.goals) + " / " + std::to_string(c.goals_total) + "\n";
+            }
+            if (c.golds_total > 0) {
+                done_tip += "Skaters with a gold: " + std::to_string(c.golds) + " / " + std::to_string(c.golds_total) + "\n";
+            }
+            if (!done_tip.empty()) {
+                done_tip.pop_back();   // no blank line at the end
+            }
+        } else {
+            const st::Career career = st::skater_career(all, id, board.records);
+            done = career.got;
+            of = career.total;
+            done_tip = "Career goals and contest golds: " + std::to_string(done) + " / " + std::to_string(of);
+        }
+        if (ImGui::BeginTable("##placenumbers", (of > 0 ? 1 : 0) + 4, ImGuiTableFlags_SizingStretchSame)) {
+            const auto cell = [this](const char* label, const std::string& value) {
+                ImGui::TableNextColumn();
+                big_number(label, value);
+            };
+            if (of > 0) {
+                cell("Completion", st::percent_of(done, of));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", done_tip.c_str());
+                }
+            }
+            cell("Time skating", st::duration_text(t.millis));
+            if (!level) {
+                cell("Total points", st::has_points(mine) ? st::points_text(st::total_points(mine)) : std::string("-"));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s points scored with this skater (cheats not counted).", sc::thousands(st::total_points(mine)).c_str());
+                }
+            }
+            cell("Sessions", sc::thousands(static_cast<std::int64_t>(st::sessions(mine).size())));
+            cell("Distance", t.counters.count("dist") != 0 ? st::distance_text(t.counter("dist"), units) : std::string("-"));
+            if (level) {   // a level's pace says something about the level; a skater's mixes every level they skated
+                const std::int64_t pace = st::average_speed(mine);
+                cell("Average speed", pace >= 0 ? st::speed_text(pace, units) : std::string("-"));
+            }
+            ImGui::EndTable();
+        }
+        if (level) {   // the level's bests, as on its card
+            if (!board_loaded) {
+                load_scores();
+            }
+            const std::vector<sc::Record> score = sc::best(board.records, id, sc::Board::Scores, 1);
+            const std::vector<sc::Record> speed = sc::best(board.records, id, sc::Board::SpeedRuns, 1);
+            const std::int64_t combo = st::level_best_combo(all, id);
+            ImGui::Spacing();
+            // a tile opens the level's leaderboard on its board: Scores, Combos, Speed Runs (every goal)
+            const int board_tile = stats_mini_tiles({{"TOP SCORE", score.empty() ? std::string("-") : sc::thousands(score.front().score)},
+                                                     {"TOP COMBO", combo < 0 ? std::string("-") : sc::thousands(combo)},
+                                                     {speed_run_level(id) ? "SPEED RUN" : nullptr, speed.empty() ? std::string("-") : sc::run_time(speed.front().time_ms)}},
+                                                    {"Show this level's top scores.", "Show this level's top combos.", "Show this level's speed runs."});
+            if (board_tile >= 0) {
+                open_scores();
+                board_kind = board_tile == 0 ? 0 : board_tile == 1 ? 3 : 1;
+                board_cash = false;
+                board_level = id;
+                return;
+            }
+        }
+        ImGui::Spacing();
+        style_bar(st::style_mix(mine));   // the bar alone (no archetype title)
+        ImGui::Spacing();
+        ImGui::Spacing();
+        // two columns: the tricks and the people or places at the left, the records and the moments at the right
+        if (ImGui::BeginTable("##placecols", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+            ImGui::TableNextColumn();
+            stats_heading("Top tricks");
+            const std::vector<st::TrickCount> tricks = st::trick_counts(mine);
+            const float bar_w = ImGui::GetContentRegionAvail().x - px(8.0f);
+            int shown = 0;
+            std::int64_t top = 1;   // the bars' scale: the most landed of the tricks shown
+            for (const st::TrickCount& tc : tricks) {
+                if (tc.landed > 0 && st::is_pick_trick(tc.name)) {
+                    top = std::max(top, tc.landed);
+                    break;   // the counts come most landed first
+                }
+            }
+            for (const st::TrickCount& tc : tricks) {
+                if (tc.landed <= 0 || !st::is_pick_trick(tc.name)) {   // no bonuses or manuals, as the Tricks page's Top ten
+                    continue;
+                }
+                share_bar(static_cast<float>(tc.landed) / static_cast<float>(top), st::shown_name(tc.name), ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), bar_w,
+                          sc::thousands(tc.landed) + (tc.landed == 1 ? " time" : " times"));   // as the Tricks page's Top ten
+                if (++shown == 5) {
+                    break;
+                }
+            }
+            if (shown == 0) {
+                ImGui::TextColored(kDim, "%s", "No trick line landed yet.");
+            }
+            if (st::has_bailed_tricks(mine)) {   // Kryptonite once it has one (no "unlocks after" line before); the specials list was taken off 2026-12-03
+                const st::Pick k = st::kryptonite(mine);
+                if (k.any) {
+                    ImGui::Spacing();
+                    ImGui::TextColored(kBad, "Kryptonite");
+                    ImGui::SameLine();
+                    ImGui::Text("%s: bailed on %s, landed %s", k.name.c_str(), sc::thousands(k.value).c_str(), sc::thousands(k.millis).c_str());
+                }
+            }
+            ImGui::Spacing();
+            stats_heading(level ? "Skaters" : "Levels skated");
+            const std::vector<st::UseRow> rows = level ? st::skaters_used(mine) : st::levels_skated(mine);
+            const std::int64_t most = rows.empty() ? 1 : std::max<std::int64_t>(rows.front().millis, 1);
+            int used = 0;
+            for (const st::UseRow& r : rows) {
+                if (level && used++ == 5) {   // a level's five skaters with the most time there
+                    break;
+                }
+                share_bar(static_cast<float>(r.millis) / static_cast<float>(most), r.name + "  " + st::duration_text(r.millis), ImVec4(0.30f, 0.62f, 0.95f, 0.55f), bar_w);
+            }
+            if (level && st::level_gap_total(id) > 0) {
+                const std::vector<st::GapFound> gaps = st::gaps_found(mine);
+                ImGui::Spacing();
+                stats_heading(("Gaps found: " + std::to_string(gaps.size()) + " / " + std::to_string(st::level_gap_total(id))).c_str());
+                if (gaps.empty()) {
+                    ImGui::TextColored(kDim, "%s", "None yet.");
+                }
+                // the gaps found as tiles, as the trick checklists are (the ones not found stay hidden: the checklist has no names for them); the tip says how often
+                std::vector<st::ChecklistTrick> tiles;
+                for (const st::GapFound& g : gaps) {
+                    tiles.push_back(st::ChecklistTrick{g.name, g.times});
+                }
+                stats_chips(tiles, bar_w);
+            }
+            ImGui::TableNextColumn();
+            if (!level) {
+                stats_career(id);
+            }
+            if (level && st::level_goals(id) != nullptr) {
+                const std::vector<st::GoalRow> goals = st::goal_checklist(mine, id);
+                const auto got = std::count_if(goals.begin(), goals.end(), [](const st::GoalRow& g) { return g.got; });
+                stats_heading(("Career goals: " + std::to_string(got) + " / " + std::to_string(goals.size())).c_str());
+                for (const st::GoalRow& g : goals) {
+                    const int who = st::skater_count(g.time.skater_ids);
+                    stats_mark(!g.got ? 0 : who >= st::kSkaterCount ? 2 : 1);   // a tick: every skater got it; a dot: someone did
+                    ImGui::SameLine(0.0f, px(6.0f));
+                    if (!g.got) {
+                        ImGui::TextColored(kDim, "%s", g.words.c_str());
+                        continue;
+                    }
+                    ImGui::TextUnformatted(g.words.c_str());
+                    ImGui::SameLine(0.0f, px(8.0f));
+                    // "fastest 1:42 · 3 / 19 skaters": the fastest in every mode and the skaters who got it (named in the tooltip with who set the fastest)
+                    std::string line = g.time.best >= 0 ? "fastest " + st::moment_text(g.time.best) + " \xc2\xb7 " : std::string();
+                    line += st::skater_count_text(who);
+                    ImGui::TextColored(kDim, "%s", line.c_str());
+                    if (ImGui::IsItemHovered()) {
+                        std::string names;
+                        for (const std::string& name : g.time.skaters) {
+                            names += (names.empty() ? "" : ", ") + name;
+                        }
+                        if (g.time.best >= 0) {
+                            ImGui::SetTooltip("Fastest: %s, %s\nGot by %s", g.time.skater_name.c_str(), date_short(g.time.date).c_str(), names.c_str());
+                        } else {
+                            ImGui::SetTooltip("Got by %s", names.c_str());
+                        }
+                    }
+                }
+            }
+            if (level && st::is_contest_level(id)) {
+                stats_golds(id);
+            }
+            if (!level || st::level_goals(id) != nullptr || st::is_contest_level(id)) {   // under the goals, the career or the golds
+                ImGui::Spacing();
+                ImGui::Spacing();
+            }
+            stats_heading("Records");
+            const auto records = st::record_slots(mine);   // every record, a dash until it is set
+            if (ImGui::BeginTable("##placerecords", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                for (const auto& [key, best] : records) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(st::key_label(key).c_str());
+                    ImGui::TableNextColumn();
+                    if (!best) {
+                        ImGui::TextColored(kDim, "%s", "-");
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s", "Not set yet. Cheats disable records.");
+                        }
+                        continue;
+                    }
+                    ImGui::TextUnformatted(st::counter_text(key, best->value, units).c_str());
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("%s, %s%s%s", level ? best->skater_name.c_str() : best->level_name.c_str(), date_short(best->date).c_str(),
+                                          best->text.empty() ? "" : "\n", best->text.c_str());
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    // A gold medal drawn at `at`, `size` across (the disc) with its ribbon above it: two crossed bands, a rim, a ring and a star. `lit` false: a dim grey one,
+    // the medal still to win.
+    void gold_medal(ImVec2 at, float size, bool lit) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const auto col = [lit](ImVec4 c) {
+            if (!lit) {
+                const float grey = (c.x + c.y + c.z) / 3.0f;
+                c = ImVec4(grey, grey, grey, c.w * 0.45f);
+            }
+            return ImGui::GetColorU32(c);
+        };
+        const float r = size * 0.5f;
+        const float ribbon_h = size * 0.62f, band = size * 0.30f;
+        const ImVec2 c(at.x + r, at.y + ribbon_h + r * 0.78f);
+        // the ribbon: a red band from the top left to the disc and a blue one from the top right, the red over it
+        const ImVec2 tl(at.x + size * 0.06f, at.y), tr(at.x + size * 0.94f, at.y);
+        const ImVec2 bottom_l(c.x - band * 0.62f, c.y - r * 0.55f), bottom_r(c.x + band * 0.62f, c.y - r * 0.55f);
+        draw->AddQuadFilled(ImVec2(tr.x - band, tr.y), tr, ImVec2(bottom_l.x + band, bottom_l.y), bottom_l, col(ImVec4(0.20f, 0.42f, 0.78f, 1.0f)));
+        draw->AddQuadFilled(tl, ImVec2(tl.x + band, tl.y), bottom_r, ImVec2(bottom_r.x - band, bottom_r.y), col(ImVec4(0.82f, 0.20f, 0.22f, 1.0f)));
+        draw->AddLine(ImVec2(tl.x + band * 0.5f, tl.y), ImVec2(bottom_r.x - band * 0.5f, bottom_r.y), col(ImVec4(1.0f, 1.0f, 1.0f, 0.35f)), std::max(px(1.2f), 1.0f));
+        // the disc: a darker rim, the gold face, a fine ring, a highlight and a five-pointed star
+        draw->AddCircleFilled(c, r, col(ImVec4(0.72f, 0.50f, 0.06f, 1.0f)), 48);
+        draw->AddCircleFilled(c, r * 0.86f, col(ImVec4(0.96f, 0.76f, 0.20f, 1.0f)), 48);
+        draw->AddCircle(c, r * 0.72f, col(ImVec4(0.78f, 0.56f, 0.08f, 1.0f)), 48, std::max(px(1.2f), 1.0f));
+        draw->PathArcTo(c, r * 0.78f, 3.45f, 4.55f, 16);
+        draw->PathStroke(col(ImVec4(1.0f, 0.95f, 0.70f, 0.75f)), std::max(px(1.6f), 1.0f));
+        ImVec2 star[10];
+        for (int k = 0; k < 10; ++k) {
+            const float a = -1.5707963f + static_cast<float>(k) * 0.6283185f;
+            const float rr = (k % 2 == 0 ? 0.46f : 0.19f) * r;
+            star[k] = ImVec2(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr);
+        }
+        for (int k = 0; k < 10; k += 2) {   // five triangles from the centre (a concave polygon fills wrongly in one call)
+            draw->AddTriangleFilled(c, star[(k + 9) % 10], star[k], col(ImVec4(0.80f, 0.58f, 0.08f, 1.0f)));
+            draw->AddTriangleFilled(c, star[k], star[k + 1], col(ImVec4(0.80f, 0.58f, 0.08f, 1.0f)));
+        }
+    }
+
+    // A contest level's page: the golds won there and with how many of the roster's skaters (named in the tooltip), beside a medal
+    void stats_golds(int level) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        if (!board_loaded) {
+            load_scores();
+        }
+        const st::ContestGolds g = st::contest_golds(board.records, level);
+        const float size = ImGui::GetTextLineHeight() * 3.4f;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float height = size * 0.62f + size * 0.5f * 1.78f;
+        ImGui::BeginGroup();
+        gold_medal(at, size, g.golds > 0);
+        ImGui::Dummy(ImVec2(size, height));
+        ImGui::SameLine(0.0f, px(14.0f));
+        ImGui::BeginGroup();
+        const float text_h = ImGui::GetTextLineHeight() * 2.0f + ImGui::GetTextLineHeightWithSpacing();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max((height - text_h) * 0.5f, 0.0f));
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 2.0f);
+        if (g.golds > 0) {
+            ImGui::TextColored(gold, "%s %s", sc::thousands(g.golds).c_str(), g.golds == 1 ? "gold" : "golds");
+        } else {
+            ImGui::TextColored(kDim, "%s", "No gold yet");
+        }
+        ImGui::PopFont();
+        ImGui::TextColored(kDim, "%s", st::skater_count_text(st::skater_count(g.skaters)).c_str());
+        ImGui::EndGroup();
+        ImGui::EndGroup();
+        if (ImGui::IsItemHovered()) {
+            std::string names;
+            for (const int s : g.skaters) {
+                names += (names.empty() ? "" : ", ") + std::string(sc::skater_name(s));
+            }
+            ImGui::SetTooltip("%s", g.skaters.empty() ? "Win the competition here to earn a gold." : ("Gold with " + names).c_str());
+        }
+    }
+
+    // A skater's page: "Career: 41 / 53", a row a goal level (a bar of the goals got, the ones not got in its tooltip) and a contest (the best medal; gold
+    // counts). A click on a row opens that level's page.
+    void stats_career(int skater) {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        if (!board_loaded) {
+            load_scores();
+        }
+        const st::Career career = st::skater_career(stat_file.visits, skater, board.records);
+        stats_heading(("Career: " + std::to_string(career.got) + " / " + std::to_string(career.total)).c_str());
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", "The goals this skater got and the contests won with gold,\nas recorded since the stats began.");
+        }
+        if (!ImGui::BeginTable("##career", 3, ImGuiTableFlags_SizingStretchProp)) {
+            return;
+        }
+        ImGui::TableSetupColumn("##mark", ImGuiTableColumnFlags_WidthFixed, ImGui::GetTextLineHeight());
+        ImGui::TableSetupColumn("##level", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("##done", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        int open = -1;
+        for (const st::CareerRow& r : career.rows) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const bool done = r.got >= r.total;
+            stats_tick(done);
+            ImGui::TableNextColumn();
+            ImGui::PushID(r.level);
+            if (ImGui::Selectable(sc::level_name(r.level), false, ImGuiSelectableFlags_SpanAllColumns)) {
+                open = r.level;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                std::string tip;
+                if (r.contest) {
+                    tip = r.medal.empty() ? "No medal yet." : done ? "Gold." : "Best: " + r.medal + ". Gold counts.";
+                } else if (r.missing.empty()) {
+                    tip = "All ten goals.";
+                } else {
+                    tip = "Still to get:";
+                    for (const std::string& m : r.missing) {
+                        tip += "\n  " + m;
+                    }
+                }
+                ImGui::SetTooltip("%s\nClick for the level's page.", tip.c_str());
+            }
+            ImGui::PopID();
+            ImGui::TableNextColumn();
+            if (r.contest) {
+                std::string medal = r.medal.empty() ? std::string("No medal") : r.medal;
+                medal[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(medal[0])));
+                ImGui::TextColored(done ? gold : r.medal.empty() ? kDim : ImGui::GetStyle().Colors[ImGuiCol_Text], "%s", medal.c_str());
+            } else {
+                // a thin bar of the ten and the count
+                const std::string count = std::to_string(r.got) + " / " + std::to_string(r.total);
+                const float count_w = ImGui::CalcTextSize("10 / 10").x;
+                const float bar_w = std::max(ImGui::GetContentRegionAvail().x - count_w - px(10.0f), px(20.0f));
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float bar_h = px(4.0f), bar_y = at.y + (ImGui::GetTextLineHeight() - bar_h) * 0.5f;
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                draw->AddRectFilled(ImVec2(at.x, bar_y), ImVec2(at.x + bar_w, bar_y + bar_h), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, 0.18f)), bar_h);
+                if (r.got > 0) {
+                    const float share = static_cast<float>(r.got) / static_cast<float>(r.total);
+                    draw->AddRectFilled(ImVec2(at.x, bar_y), ImVec2(at.x + std::max(bar_w * share, bar_h), bar_y + bar_h), ImGui::GetColorU32(gold), bar_h);
+                }
+                ImGui::Dummy(ImVec2(bar_w + px(10.0f), ImGui::GetTextLineHeight()));
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::TextColored(done ? gold : r.got > 0 ? ImGui::GetStyle().Colors[ImGuiCol_Text] : kDim, "%s", count.c_str());
+            }
+        }
+        ImGui::EndTable();
+        if (open >= 0) {   // the level's page, on the Levels
+            stats_sub = 0;
+            stats_level = open;
+        }
+    }
+
+    // The catalog of the game's tricks as the Stats rules take it (null when the game files are not unpacked)
+    std::vector<opentony::stats::CatalogTrick> stats_catalog() {
+        namespace st = opentony::stats;
+        std::vector<st::CatalogTrick> out;
+        const TrickCatalog* catalog = tricks_catalog();
+        if (catalog == nullptr) {
+            return out;
+        }
+        for (const TrickInfo& t : catalog->tricks()) {
+            st::TrickKind kind = st::TrickKind::air;
+            switch (t.kind) {
+                case thpsource2::TrickKind::Lip: kind = st::TrickKind::lip; break;
+                case thpsource2::TrickKind::Grind: kind = st::TrickKind::grind; break;
+                case thpsource2::TrickKind::Manual: kind = st::TrickKind::manual; break;
+                default: kind = st::TrickKind::air; break;
+            }
+            static constexpr const char* kGroups[] = {"Flip", "Grab", "Lip", "Grind", "Manual"};   // thpsource2::TrickKind's order
+            out.push_back(st::CatalogTrick{t.name, t.label, kind, t.special, kGroups[static_cast<std::size_t>(t.kind)]});
+        }
+        return out;
+    }
+
+    void stats_tricks() {
+        namespace st = opentony::stats;
+        namespace sc = opentony::scores;
+        const std::vector<st::Visit>& visits = stat_file.visits;
+        const std::vector<st::TrickCount> counts = st::trick_counts(visits);
+        const bool bailed = st::has_bailed_tricks(visits);
+        // the cards: Signature, the pony, Kryptonite and Most attempted
+        const float card_h = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFontSize() * 1.3f + px(26.0f);
+        if (ImGui::BeginTable("##trickcards", 4, ImGuiTableFlags_SizingStretchSame)) {
+            const auto card = [&](const char* id, const char* title, bool any, const std::string& big, const std::string& line, const std::string& need, const char* tip) {
+                ImGui::TableNextColumn();
+                stats_card(id, title, card_h, [&]() {
+                    if (any) {
+                        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.3f);
+                        ImGui::TextUnformatted(big.c_str());
+                        ImGui::PopFont();
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextUnformatted(line.c_str());
+                        ImGui::PopTextWrapPos();
+                    } else {
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextColored(kDim, "Unlocks after %s.", need.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                });
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", tip);
+                }
+            };
+            const st::Pick sig = st::signature_trick(visits);
+            card("##sig", "Signature Trick", sig.any, sig.name, "landed " + sc::thousands(sig.value) + (sig.value == 1 ? " time" : " times"), sig.need,
+                 "Your most-landed trick.");
+            const st::Pony pony = st::one_trick_pony(visits);
+            card("##pony", "One-Trick Pony index", pony.known, pony.known ? st::percent_text(pony.permille) : std::string(),
+                 pony.title + " (" + pony.trick + ")", pony.need,
+                 "How much of your game is one trick.");
+            const st::Pick kr = st::kryptonite(visits), att = st::most_attempted(visits);
+            card("##kryptonite", "Kryptonite", bailed && kr.any, kr.name, "bailed on " + sc::thousands(kr.value) + ", landed " + sc::thousands(kr.millis),
+                 bailed ? kr.need : "a session on this version",
+                 "The trick you bail on most (5+ bails).");
+            card("##attempted", "Most attempted", bailed && att.any, att.name,
+                 sc::thousands(att.value) + " tries, " + st::percent_text(att.value > 0 ? (att.millis * 1000 + att.value / 2) / att.value : 0) + " landed",
+                 bailed ? att.need : "a session on this version", "The trick you attempt most, landed or bailed.");
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        // the split by kind, as one stacked bar; gaps are left out (each level's page has them)
+        st::TrickSplit split = st::trick_split(visits);
+        split.landed[static_cast<int>(st::TrickKind::gap)] = 0;
+        if (split.total() > 0) {   // no heading: the bar and its legend say it (the "What you land" line was taken off 2026-12-03)
+            ImGui::Spacing();
+            static const ImVec4 kKinds[st::kTrickKindCount] = {ImVec4(0.30f, 0.62f, 0.95f, 1.0f), kAccent, ImVec4(0.36f, 0.74f, 0.40f, 1.0f), kGold,
+                                                               ImVec4(0.66f, 0.46f, 0.90f, 1.0f), ImVec4(0.45f, 0.47f, 0.52f, 1.0f), ImVec4(0.90f, 0.40f, 0.55f, 1.0f)};
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float width = ImGui::GetContentRegionAvail().x, height = px(16.0f);
+            float x = at.x;
+            for (int k = 0; k < st::kTrickKindCount; ++k) {
+                const float w = width * static_cast<float>(split.landed[k]) / static_cast<float>(split.total());
+                if (w > 0.0f) {
+                    draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + w, at.y + height), ImGui::GetColorU32(kKinds[k]));
+                    x += w;
+                }
+            }
+            ImGui::Dummy(ImVec2(width, height));
+            bool first = true;
+            for (int k = 0; k < st::kTrickKindCount; ++k) {
+                if (split.landed[k] > 0) {
+                    if (!first) {
+                        ImGui::SameLine(0.0f, px(16.0f));
+                    }
+                    first = false;
+                    ImGui::TextColored(kKinds[k], "%s %s", st::kTrickKindNames[k], sc::thousands(split.landed[k]).c_str());
+                }
+            }
+            if (split.specials > 0) {
+                ImGui::SameLine(0.0f, px(16.0f));
+                ImGui::TextColored(kNote, "of them specials %s", sc::thousands(split.specials).c_str());
+            }
+            ImGui::Spacing();
+        }
+        // the top ten: bars of landings, the times and (S11 on) the landing rate
+        if (ImGui::BeginTable("##trickcols", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+            ImGui::TableNextColumn();
+            stats_heading("Top ten");
+            const float bar_w = ImGui::GetContentRegionAvail().x - px(8.0f);
+            std::int64_t top = 1;
+            int shown = 0;
+            for (const st::TrickCount& t : counts) {
+                if (t.landed <= 0 || !st::is_pick_trick(t.name)) {   // no bonuses or manuals
+                    continue;
+                }
+                top = std::max(top, t.landed);
+                // "Kickflip" at the left, "77 times · 94% landed" at the right (the rate once bails are counted)
+                std::string right = sc::thousands(t.landed) + (t.landed == 1 ? " time" : " times");
+                if (bailed) {
+                    right += " \xc2\xb7 " + st::percent_text(st::landing_rate(t)) + " landed";
+                }
+                share_bar(static_cast<float>(t.landed) / static_cast<float>(top), st::shown_name(t.name), ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), bar_w, right);
+                if (++shown == 10) {
+                    break;
+                }
+            }
+            if (shown == 0) {
+                ImGui::TextColored(kDim, "%s", "No trick line landed yet.");
+            }
+            // the specials, under the top ten: every special of the game, lit when landed
+            const std::vector<st::CatalogTrick> catalog = stats_catalog();
+            const float wide = ImGui::GetContentRegionAvail().x - px(8.0f);
+            if (!catalog.empty()) {
+                const std::vector<st::ChecklistTrick> specials = st::special_checklist(visits, catalog);
+                std::int64_t sgot = 0;
+                for (const st::ChecklistTrick& t : specials) {
+                    sgot += t.landed > 0 ? 1 : 0;
+                }
+                const std::int64_t sof = static_cast<std::int64_t>(specials.size());
+                ImGui::Spacing();
+                ImGui::Spacing();
+                stats_heading(("Specials: " + std::to_string(sgot) + " / " + std::to_string(sof)).c_str());
+                share_bar(sof > 0 ? static_cast<float>(sgot) / static_cast<float>(sof) : 0.0f, st::percent_text(sof > 0 ? (sgot * 1000 + sof / 2) / sof : 0),
+                          ImVec4(kGold.x, kGold.y, kGold.z, 0.55f), wide);
+                ImGui::Spacing();
+                stats_chips(specials, wide);
+            }
+            ImGui::TableNextColumn();
+            if (catalog.empty()) {
+                stats_heading("Tricks");
+                ImGui::TextColored(kDim, "%s", "Launch the game once to load the trick list.");
+            } else {
+                // every ordinary trick of the game (manuals left out: they link the others), by the menu's pages, lit when landed
+                const std::vector<st::ChecklistGroup> groups = st::trick_checklist(visits, catalog);
+                std::int64_t got = 0, of = 0;
+                for (const st::ChecklistGroup& g : groups) {
+                    got += g.got();
+                    of += static_cast<std::int64_t>(g.tricks.size());
+                }
+                stats_heading(("Tricks: " + std::to_string(got) + " / " + std::to_string(of)).c_str());
+                share_bar(of > 0 ? static_cast<float>(got) / static_cast<float>(of) : 0.0f, st::percent_text(of > 0 ? (got * 1000 + of / 2) / of : 0),
+                          ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f), wide);
+                for (const st::ChecklistGroup& g : groups) {
+                    ImGui::Spacing();
+                    ImGui::TextColored(kDim, "%s  %lld / %d", g.title.c_str(), static_cast<long long>(g.got()), static_cast<int>(g.tricks.size()));
+                    stats_chips(g.tricks, wide);
+                }
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    // Personal bests: a tile per record (its value, then where, who and when), as dense as the Lifetime tiles
+    void stats_records(opentony::stats::Units units) {
+        namespace st = opentony::stats;
+        const auto records = st::record_slots(stat_file.visits);   // every record, a dash until it is set
+        // at most three across: the nine records make a full 3 x 3
+        const int columns = std::clamp(static_cast<int>(ImGui::GetContentRegionAvail().x / px(250.0f)), 1, 3);
+        const float tile_h = ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetFontSize() * 1.5f + px(24.0f);
+        if (!ImGui::BeginTable("##records", columns, ImGuiTableFlags_SizingStretchSame)) {
+            return;
+        }
+        for (const auto& [key, best] : records) {
+            ImGui::TableNextColumn();
+            ImGui::PushID(key.c_str());
+            stats_card("##record", st::key_label(key).c_str(), tile_h, [&]() {
+                ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.5f);
+                if (!best) {
+                    ImGui::TextColored(kDim, "%s", "-");
+                    ImGui::PopFont();
+                    ImGui::TextColored(kDim, "%s", "Not set yet");
+                    return;
+                }
+                ImGui::TextUnformatted(st::counter_text(key, best->value, units).c_str());
+                ImGui::PopFont();
+                ImGui::TextColored(kDim, "%s", best->level_name.c_str());   // where, then who and when: two short lines, as a tile is narrow
+                ImGui::TextColored(kDim, "%s, %s", best->skater_name.c_str(), date_short(best->date).c_str());
+            });
+            if (best && !best->text.empty() && ImGui::IsItemHovered()) {   // the longest line's tricks
+                ImGui::SetTooltip("%s", best->text.c_str());
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
     void open_scores() {
         if (!board_loaded) {   // read when the page first opens; the game's return reads it again (poll_task)
             load_scores();
@@ -3121,7 +4309,9 @@ private:
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(name);
         ImGui::PopFont();
-        dim_wrapped(what);
+        if (what[0] != '\0') {
+            dim_wrapped(what);
+        }
         ImGui::Separator();
     }
 
@@ -3170,28 +4360,17 @@ private:
             // one level shown (from the list, or a row clicked on All): straight back to every level's best, beside the list
             if (board_level != kAllLevels) {
                 ImGui::SameLine();
-                if (button("Back to All", "Show the best run of every level again.")) {
+                if (button("Back to All", "Show all levels.")) {
                     board_level = kAllLevels;
                 }
             }
         }
-        {   // the scores are Saves/highscores.tsv, a plain text file: its folder, at the right of the row, with what was skipped in it
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float open_width = ImGui::CalcTextSize("Open Saves folder").x + style.FramePadding.x * 2.0f;
-            const std::string skipped = board.bad_lines > 0 ? std::to_string(board.bad_lines) + " unreadable line" + (board.bad_lines == 1 ? "" : "s") + " skipped" : std::string();
-            const float skipped_width = skipped.empty() ? 0.0f : ImGui::CalcTextSize(skipped.c_str()).x + style.ItemSpacing.x;
+        if (board.bad_lines > 0) {   // what was skipped in Saves/highscores.tsv, at the right of the row
+            const std::string skipped = std::to_string(board.bad_lines) + " unreadable line" + (board.bad_lines == 1 ? "" : "s") + " skipped";
             ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - open_width - skipped_width));
-            if (!skipped.empty()) {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(kNote, "%s", skipped.c_str());
-                ImGui::SameLine();
-            }
-            if (button("Open Saves folder", "The scores are kept in Saves\\highscores.tsv, a plain text file that opens in a spreadsheet or a text editor.")) {
-                std::error_code ec;
-                fs::create_directories(where.saves(), ec);
-                open_in_explorer(where.saves());
-            }
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_right - ImGui::CalcTextSize(skipped.c_str()).x));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kNote, "%s", skipped.c_str());
         }
         ImGui::Spacing();
 
@@ -3234,9 +4413,6 @@ private:
         if (!none && all) {   // the best run of each level, best first; a row opens its level's table
             rows = sc::best_per_level(board.records, kind);
             std::stable_sort(rows.begin(), rows.end(), [kind](const sc::Record& a, const sc::Record& b) { return sc::better_on(kind, a, b); });
-            if (rows.size() > kBoardRows) {
-                rows.resize(kBoardRows);
-            }
         } else if (!none) {
             rows = sc::best(board.records, board_level, kind, kBoardRows);
         }
@@ -3246,11 +4422,11 @@ private:
         const bool speed = kind == sc::Board::SpeedRuns || kind == sc::Board::SpeedRunsCash;
         const bool combos = kind == sc::Board::Combos;
         if (rows.empty()) {
-            const char* empty = kind == sc::Board::Scores ? "No scores yet. Finish a single session or a career level to set one."
-                                : speed                   ? "No speed runs yet. Start a Goals Speed Run from the Quick Start page."
-                                : combos                  ? "No combos yet. Land one in any mode, free skate too: a visit's biggest is kept when you leave the level."
-                                                          : "No competitions yet. Finish a career contest, or start a Competition from the Quick Start page.";
-            ImGui::TextColored(kDim, "%s", none ? empty : "None on this level yet.");
+            const char* empty = kind == sc::Board::Scores ? "No scores yet. Finish a Single Session or career level."
+                                : speed                   ? "No speed runs yet. Try a Goals Speed Run from Quick Start."
+                                : combos                  ? "No combos yet. Land one in any mode."
+                                                          : "No competitions yet. Enter one in Career or from Quick Start.";
+            ImGui::TextColored(kDim, "%s", none ? empty : "No entries on this level.");
         } else {
             const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
             if (ImGui::BeginTable("##board", 5 + (ranked ? 1 : 0) + (level_column ? 1 : 0) + (competition ? 2 : 0) + (combos ? 1 : 0), flags)) {
@@ -3293,7 +4469,7 @@ private:
                         if (ImGui::IsItemHovered()) {
                             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                         }
-                        tooltip("Show this level's top runs.");
+                        tooltip("Show this level's leaderboard.");
                         ImGui::PopID();
                     } else if (ranked) {
                         ImGui::Text("%d", static_cast<int>(k + 1));
@@ -3516,15 +4692,29 @@ private:
                 ImGui::TableSetupColumn("##modes", ImGuiTableColumnFlags_WidthStretch, 0.44f);
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
+                const float left_top = ImGui::GetCursorPosY();
+                const float left_room = ImGui::GetContentRegionAvail().y;
                 home_setup(ImGui::GetContentRegionAvail().x);
+                if (last_card) {   // the Last run card: at the bottom of the left column, in the room under the form (or under it when there is none)
+                    ImGui::Spacing();
+                    const float bottom = left_top + left_room - last_card_height() - ImGui::GetStyle().ItemSpacing.y * 2.0f - px(2.0f);
+                    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), bottom));
+                    last_run_card(ImGui::GetContentRegionAvail().x);
+                    ImGui::Dummy(ImVec2(0.0f, 0.0f));   // the card leaves the cursor set by hand: an item after it, as ImGui wants
+                }
                 ImGui::TableSetColumnIndex(1);
-                home_modes();
+                home_modes(true);
                 ImGui::EndTable();
             }
             ImGui::PopStyleVar();
         } else {
             home_setup(avail);
             ImGui::Spacing();
+            if (last_card) {
+                last_run_card(ImGui::GetContentRegionAvail().x);
+                ImGui::Dummy(ImVec2(0.0f, 0.0f));
+                ImGui::Spacing();
+            }
             home_modes();
         }
         ImGui::EndChild();
@@ -3567,7 +4757,7 @@ private:
                 }
             }
             ImGui::PopID();
-            shuffle_box("skater", settings.shuffle_skater, "A different skater and style at every Quick Start (not the custom skaters). Restart in the game keeps them.");
+            shuffle_box("skater", settings.shuffle_skater, "Random skater each Quick Start.");
         }
         // the style list follows the skater: only the styles that skater has, and nothing to choose with fewer than two
         const int styles = skater_style_count(settings.quick_skater);
@@ -3596,40 +4786,41 @@ private:
         nav_row = 4;
         row("Level", nullptr);
         shuffle_combo("level", settings.quick_level, kLevelNames.data(), kLevelNames.size(), settings.shuffle_level, nullptr);
-        shuffle_box("level", settings.shuffle_level, "A different level at every Quick Start (a Goals Speed Run picks one with goals). Restart in the game keeps it.");
+        shuffle_box("level", settings.shuffle_level, "Random level each Quick Start.");
         // Experimental (the weather plan): drawn by the game's own program over the level, only for the Quick Start buttons; Career and the rest never get it
-        section("Time and weather (experimental)");
-        static constexpr const char* kTimeTip = "The level lit for another time of day: its light, sky and haze. Default is the game as it is. Keys [ and ] move the hour while playing.";
+        section("Time and weather");
+        static constexpr const char* kTimeTip = "Change the lighting and sky. Day to Night Transition runs from morning to night over the session.";
         nav_row = 5;
         row("Time of day", kTimeTip);
         shuffle_combo("time", settings.time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.shuffle_time_of_day, kTimeTip);
-        shuffle_box("time", settings.shuffle_time_of_day, "Any time of day, Default too, picked again at every Quick Start. Restart in the game keeps it.");
-        static constexpr const char* kWeatherTip = "Default is the level as the game has it. Overcast greys and darkens the light and sky and brings the haze in; Rainy and Snowy do that too and fall in the level, stopping at roofs and bridges. Each works at any time of day. Indoor levels (Hangar, Skate Street, Bullring, Heaven, Skate Park, Warehouse) show none of it: you would hear it more than see it.";
+        shuffle_box("time", settings.shuffle_time_of_day, "Random time of day each Quick Start.");
+        static constexpr const char* kWeatherTip = "Add overcast skies, rain, snow or sun. Sunny fades out as it gets dark. Indoor levels are unaffected.";
         nav_row = 6;
         row("Weather", kWeatherTip);
         shuffle_combo("weather", settings.weather, kWeatherNames.data(), kWeatherNames.size(), settings.shuffle_weather, kWeatherTip);
-        shuffle_box("weather", settings.shuffle_weather, "Any weather, Default too, picked again at every Quick Start. Restart in the game keeps it.");
+        shuffle_box("weather", settings.shuffle_weather, "Random weather each Quick Start.");
         nav_row = -1;
         form_label = 0.0f;
         form_control = 0.0f;
     }
 
     // The Advanced tab (the settings' last): the weather's finer settings for a Quick Start with a weather or a time of day, every row shown so they can be set
-    // before one is chosen (Quick Start's Time of day and Weather are on the home page)
+    // before one is chosen (Quick Start's Time of day and Weather are on the home page, Split Screen's on its page)
     void advanced_tab() {
+        section("Time of day");
+        slider_row("Day length", "Length of a Day to Night Transition in Free Skate. A Goals Speed Run's day is two minutes.", settings.day_length, 2, 30, "%d min");
         section("Rain and snow");
-        slider_row("Intensity", "How hard it rains or snows.", settings.weather_intensity, 0, 10);
-        slider_row("Wind", "The slant of the rain and the drift of the snow, along the level's x axis. 0 falls straight down.", settings.weather_wind, -10, 10);
+        slider_row("Intensity", "How heavy the rain or snow is.", settings.weather_intensity, 0, 10);
+        slider_row("Wind", "Wind strength and direction. 0 is calm.", settings.weather_wind, -10, 10);
         section("Rain");
-        slider_row("Wet ground", "How wet the open ground gets in the rain: darker paint, a shine of the sky at a low angle, puddles and rings where the drops land. Under a roof the ground stays dry. 0 is off.", settings.wet_ground, 0, 10);
+        slider_row("Wet ground", "Puddles and wet surfaces in the rain. 0 is off.", settings.wet_ground, 0, 10);
         section("Snow");
-        slider_row("Snow cover", "How much snow lies on the open ground: patches at first, more as the run goes on; never on steep faces, and the paint shows through a little. 0 is off.", settings.snow_cover, 0, 10);
+        slider_row("Snow cover", "Snow that builds up on the ground. 0 is off.", settings.snow_cover, 0, 10);
         // W7: the weather's sound (rain, wind, crickets), made by the program
         section("Sound");
-        slider_row("Weather sound", "Rain, rain on the roof when you are under one, and wind, under the game's own effects volume. 0 is off.", settings.weather_sound, 0, 10);
-        check_row("Crickets at night", "A couple of crickets on a clear night in an outdoor level, with Default weather and a time of day.", settings.crickets);
+        slider_row("Weather sound", "Rain, wind and, on a clear night outdoors, crickets. 0 is off.", settings.weather_sound, 0, 10);
         ImGui::Spacing();
-        dim_wrapped("These apply only to a Quick Start with a weather or a time of day (the home page's Time and weather). Career never gets them.");
+        dim_wrapped("Applies to Quick Start and Split Screen with a time of day or weather set. Not used in Career.");
     }
 
     // The chosen level's best on a board, as a mode button's corner shows it ("" none, or the level shuffled)
@@ -3643,24 +4834,13 @@ private:
             return {};
         }
         const sc::Record& r = top.front();
-        std::string value;
-        if (kind == sc::Board::Competitions) {
-            const bool medal = !r.medal.empty() && r.medal != "none";
-            value = (medal ? std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(r.medal[0])))) + r.medal.substr(1) + " " : std::string()) +
-                    sc::judged_text(r.judged);
-        } else {
-            value = run_value(r);
-        }
-        std::string letters = r.initials;
-        while (!letters.empty() && letters.back() == ' ') {
-            letters.pop_back();
-        }
-        return letters.empty() ? value : value + "  " + letters;
+        return run_value(r);   // a competition's judges' total, a speed run's time, else the score
     }
 
-    // A way to start, as the home page draws it: a big button with its name, a line of what it is under it, and the level's best at the right
-    bool mode_button(const char* id, const char* title, const char* what, const std::string& best, const ImVec4& colour, const ImVec4& hover, const ImVec4& active,
-                     ImVec2 size, float title_scale = 1.3f) {
+    // A way to start, as the home page draws it: a big button with its name, a line of what it is under it, and the level's best at the right. With no best yet,
+    // `none` (when given) is there instead, dimmer: what the level is still waiting for ("No high score yet"); a shuffled level has neither
+    bool mode_button(const char* id, const char* title, const char* what, const char* best_label, const std::string& best, const ImVec4& colour, const ImVec4& hover, const ImVec4& active,
+                     ImVec2 size, float title_scale = 1.3f, const char* none = nullptr) {
         ImGui::PushStyleColor(ImGuiCol_Button, colour);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, active);
@@ -3679,26 +4859,39 @@ private:
         ImGui::PushFont(nullptr, what_size);
         draw->AddText(ImVec2(lo.x + pad, y + title_size + gap), ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.78f)), what);
         if (!best.empty()) {
-            const std::string text = std::string(kLevelNames[static_cast<std::size_t>(settings.quick_level)]) + " Best " + best;   // as "Marseille Best 27,770  AFC"
+            const std::string text = std::string(kLevelNames[static_cast<std::size_t>(settings.quick_level)]) +  " " + best_label + " " + best;   // as "Marseille High Score 27,770"
             const ImVec2 extent = ImGui::CalcTextSize(text.c_str());
             draw->AddText(ImVec2(hi.x - pad - extent.x, y + (title_size - what_size) * 0.5f), ImGui::GetColorU32(ImVec4(1.0f, 0.93f, 0.70f, 0.95f)), text.c_str());
+        } else if (none != nullptr && !settings.shuffle_level) {
+            const std::string text = std::string(kLevelNames[static_cast<std::size_t>(settings.quick_level)]) + "  \xc2\xb7  " + none;   // as "Marseille  ·  No high score yet"
+            const ImVec2 extent = ImGui::CalcTextSize(text.c_str());
+            draw->AddText(ImVec2(hi.x - pad - extent.x, y + (title_size - what_size) * 0.5f), ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.5f)), text.c_str());
         }
         ImGui::PopFont();
         return pressed;
     }
 
-    // The home page's right column: the Last run card after a game, Career, then the four quick starts
-    void home_modes() {
+    // The home page's right column: the Last run card after a game, Career, then the four quick starts and the Together pair. `fit` (the two-column page): the
+    // buttons are as tall as lets the whole column show without scrolling (Console mode's sizes on a 16:9 screen), between a low and their usual height
+    float modes_fixed = -1.0f;   // the column's height less its buttons' (measured the last frame: the cards, headings, gaps and lines), -1 not yet
+    void home_modes(bool fit = false) {
         namespace sc = opentony::scores;
         const float width = ImGui::GetContentRegionAvail().x;
-        if (last_card) {
-            last_run_card(width);
-        }
+        const float column_top = ImGui::GetCursorPosY();
+        const float column_room = ImGui::GetContentRegionAvail().y;
         const bool blocked = tables && bindings_dirty() && !conflicts().empty();
         const bool running = task.kind == Task::Kind::Play && task.running;
-        // a short window gets lower buttons, so Competition still shows
-        const bool compact = ImGui::GetContentRegionAvail().y < px(520.0f);
-        const float height = ImGui::GetFrameHeight() * (compact ? 1.95f : 2.3f);
+        // a short window gets lower buttons, so the column still shows whole: Career's (1.12) and the six others' heights are what scales
+        constexpr float kButtons = 1.12f + 6.0f;
+        const float tall = ImGui::GetFrameHeight() * 2.3f;
+        float height = ImGui::GetFrameHeight() * (ImGui::GetContentRegionAvail().y < px(520.0f) ? 1.95f : 2.3f);
+        if (fit && modes_fixed >= 0.0f) {
+            height = std::clamp((column_room - modes_fixed - px(2.0f)) / kButtons, ImGui::GetFrameHeight() * 1.6f, tall);
+        }
+        // whole pixels: ImGui floors each item's position, so a fractional height would change the measured rest of the column with the height itself, and
+        // the fit above would chase it from frame to frame (the column shook when the Last run card squeezed the buttons)
+        height = std::floor(height);
+        const float career_height = std::floor(height * 1.12f);
         ImGui::Spacing();
         ImGui::BeginDisabled(task.running || blocked || !check.usable());
         // Console mode: the way last started has the focus when the page comes back, so A starts it again
@@ -3711,27 +4904,29 @@ private:
             }
         };
         focus_on(-1);
-        if (mode_button("##career", running ? "Running" : "Career", "The classic game with the original menus and saves", {}, kCareer, kCareerHover, kCareerActive,
-                        ImVec2(width, height * 1.12f), 1.5f)) {
+        if (mode_button("##career", running ? "Running" : "Career", "The original game, menus and saves", "", {}, kCareer, kCareerHover, kCareerActive,
+                        ImVec2(width, career_height), 1.5f)) {
             start_play();
         }
         nav_spot(1, 0, true);
-        tooltip("The game as it starts, at its title screen: your career and save, and every mode of its own menus.");
+        tooltip("Start the full game from the title screen.");
         section("Quick Start");
-        tooltip("Straight into the level, with every level and skater open. Your save is not touched; Quit in the pause menu comes back here.");
+        tooltip("Jump straight into a level. All levels and skaters unlocked. Your save is not affected.");
         const ImVec2 size(width, height);
         focus_on(0);
-        if (mode_button("##free", "Free Skate", "No timer and no goals", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##free", "Free Skate", "No timer and no goals", "Best Combo", best_on_level(sc::Board::Combos), kGo, kGoHover, kGoActive, size, 1.3f,
+                        "No combo yet")) {
             start_play(0);
         }
         nav_spot(1, 1, true);
-        tooltip("No timer and no goals: skate the level for as long as you like. Its best combo goes to High Scores (Combos).");
+        tooltip("No timer, no goals. Your best combo is recorded.");
         focus_on(1);
-        if (mode_button("##single", "Single Session", "Two minutes for a high score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##single", "Single Session", "Two minutes for a high score", "High Score", best_on_level(sc::Board::Scores), kGo, kGoHover, kGoActive, size, 1.3f,
+                        "No high score yet")) {
             start_play(1);
         }
         nav_spot(1, 2, true);
-        tooltip("A two-minute run for a high score.");
+        tooltip("Two minutes to set a high score.");
         // the speed run needs a level with goals of its own (core/settings.hpp speed_run_level); a competition takes any level
         const bool goals = settings.shuffle_level || speed_run_level(settings.quick_level);   // shuffled: the run picks a level with goals
         if (!goals) {
@@ -3744,18 +4939,16 @@ private:
         }
         ImGui::BeginDisabled(!goals);
         focus_on(2);
-        if (mode_button("##speed", "Goals Speed Run", speed_run_open ? "Where does the clock stop?" : "Every goal, against the clock", speed_best,
-                        speed_run_open ? kGoActive : kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##speed", "Goals Speed Run", speed_run_open ? "Where does the clock stop?" : "Every goal, against the clock", "Fastest Time", speed_best,
+                        speed_run_open ? kGoActive : kGo, kGoHover, kGoActive, size, 1.3f, goals ? "No time yet" : nullptr)) {
             speed_run_open = !speed_run_open;
         }
         if (goals) {   // greyed, it cannot take the focus
             nav_spot(1, 3, true);
         }
         ImGui::EndDisabled();
-        tooltip(goals ? "A career run with no goals done and no time limit: the clock counts up and stops when you have the goals. Click to choose which: every "
-                        "goal, or every goal and the cash. The fastest times go to High Scores."
-                      : "This level has no goals of its own to finish (the competitions and the bonus levels): choose Hangar, School II, New York City, "
-                        "Venice Beach or Philadelphia.");
+        tooltip(goals ? "Complete the level's goals as fast as you can."
+                      : "This level has no goals. Choose Hangar, School II, New York City, Venice Beach or Philadelphia.");
         if (speed_run_open) {
             const ImVec2 half((width - ImGui::GetStyle().ItemSpacing.x) * 0.5f, ImGui::GetFrameHeight() * 1.6f);
             ImGui::PushStyleColor(ImGuiCol_Button, kGo);
@@ -3768,7 +4961,7 @@ private:
                 start_play(2);
             }
             nav_spot(1, 5, true);
-            tooltip("Every goal but the level's 100% goal. The 100% goal and the cash are not needed. Its own High Scores board (Speed Runs, All goals).");
+            tooltip("Every goal except the 100% goal. No cash required.");
             ImGui::SameLine();
             nav_target(1, 6);
             if (ImGui::Button("Goals and cash", half)) {
@@ -3776,25 +4969,40 @@ private:
                 start_play(2);
             }
             nav_spot(1, 6, false);
-            tooltip("100%: every goal and every cash icon. Its own High Scores board (Speed Runs, 100%).");
+            tooltip("Every goal and every cash icon.");
             ImGui::PopStyleColor(4);
         }
         focus_on(3);
-        if (mode_button("##competition", "Competition", "Three judged one-minute heats", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size)) {
+        if (mode_button("##competition", "Competition", "Three judged one-minute heats", "Highest Rating", best_on_level(sc::Board::Competitions), kGo, kGoHover, kGoActive, size, 1.3f,
+                        "Not yet entered")) {
             start_play(3);
         }
         nav_spot(1, 4, true);
-        tooltip("Three one-minute heats on this level, judged as hard as The Bullring, with the level's goals and cash hidden. The judges' total and "
-                "your medal go to High Scores (Competitions).");
+        tooltip("Three one-minute heats in front of the judges.");
+        // Together: the ways to play with someone else, set apart from the quick starts by a heading and a colour of their own; each opens a page
+        ImGui::Spacing();
+        section("Together");
+        nav_target(1, 8);
+        if (focus && last_mode == kLastModeSplit) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        if (mode_button("##split", "Split Screen", "Two players, one screen", "", {}, kSplit, kSplitHover, kSplitActive, size)) {
+            view = View::Split;
+        }
+        chevron();
+        nav_spot(1, 8, true);
+        tooltip("Trick Attack, Graffiti, Tag, Horse and more for two players.");
+        // not made yet: greyed with a "Coming soon" tooltip, as the header's Trophies (no keyboard or pad stop)
+        ImGui::BeginDisabled();
+        const ImVec4 grey = ImVec4(0.42f, 0.44f, 0.47f, 1.0f);
+        mode_button("##network", "Network Play", "Two players, two PCs", "", {}, grey, grey, grey, size);
+        ImGui::EndDisabled();
+        tooltip("Coming soon.");
         ImGui::EndDisabled();
         if (blocked) {
-            ImGui::TextColored(kBad, "%s", "Fix the binding conflicts (Settings > Controls) to start.");
+            ImGui::TextColored(kBad, "%s", "Resolve binding conflicts in Settings > Controls to start.");
         }
-        if (!shuffled_last.empty() && (settings.shuffle_level || settings.shuffle_skater || settings.shuffle_time_of_day || settings.shuffle_weather)) {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-            ImGui::TextColored(kDim, "Last shuffle: %s", shuffled_last.c_str());
-            ImGui::PopTextWrapPos();
-        }
+        modes_fixed = ImGui::GetCursorPosY() - column_top - career_height - (kButtons - 1.12f) * height;
     }
 
     // After the game returns: the runs the session wrote (records or not) and how long it was played, for the Last run card
@@ -3808,7 +5016,13 @@ private:
             const std::size_t end = line.find(" |", from);
             last_card_played = line.substr(from, end == std::string::npos ? std::string::npos : end - from);
         }
-        last_card = !last_card_runs.empty() || !last_card_played.empty();
+        last_card_rounds.clear();
+        if (last_mode == kLastModeSplit) {
+            std::ifstream in(where.split_rounds(), std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            last_card_rounds = opentony::splitrounds::parse_text(text);
+        }
+        last_card = !last_card_runs.empty() || !last_card_played.empty() || !last_card_rounds.empty();
     }
 
     // What a run was, in the card's words
@@ -3824,75 +5038,176 @@ private:
         }
     }
 
-    // The Last run card: how long the game was played and the session's runs (the last four), the new bests marked. The whole card is one button (a click,
-    // or A on it, opens High Scores on the last run's board); the x at its top right puts it away
+    // The Last run card: a gold strip down its left edge; "LAST RUN · played 12 min" and a round x; the session's last result in large type with a "New best"
+    // pill, what it was under it ("Speed run · School II · Tony Hawk"); then, under a hairline, the runs before it (up to three) a small row each. A Split Screen's
+    // card has its last round as the large line, the rounds before it as rows and the tally under them. The whole card is one button (a click, or A on it, opens
+    // the Leaderboard on the last run's board); the x puts it away.
+    struct LastCardLayout {
+        float pad = 0.0f, strip = 0.0f, title_h = 0.0f, hero_size = 0.0f, hero_h = 0.0f, rule_h = 0.0f, line_h = 0.0f;
+        std::size_t rows = 0;   // the small rows under the rule (the tally among them)
+        bool hero = false;
+        float height = 0.0f;
+    };
+    LastCardLayout last_card_layout() const {
+        namespace sr = opentony::splitrounds;
+        LastCardLayout l;
+        l.pad = px(14.0f);
+        l.strip = px(5.0f);
+        l.title_h = ImGui::GetFrameHeight();
+        l.line_h = ImGui::GetTextLineHeightWithSpacing();
+        l.hero_size = ImGui::GetStyle().FontSizeBase * 1.85f;
+        if (!last_card_rounds.empty()) {
+            l.hero = true;
+            l.rows = std::min<std::size_t>(last_card_rounds.size() - 1, 3) + (sr::tally_text(last_card_rounds).empty() ? 0 : 1);
+        } else if (!last_card_runs.empty()) {
+            l.hero = true;
+            l.rows = std::min<std::size_t>(last_card_runs.size() - 1, 3);
+        }
+        l.hero_h = l.hero ? px(6.0f) + l.hero_size + px(2.0f) + ImGui::GetTextLineHeight() : px(4.0f) + ImGui::GetTextLineHeight();
+        l.rule_h = l.rows > 0 ? px(14.0f) : 0.0f;
+        l.height = l.pad * 2.0f + l.title_h + l.hero_h + l.rule_h + static_cast<float>(l.rows) * l.line_h - (l.rows > 0 ? ImGui::GetStyle().ItemSpacing.y : 0.0f);
+        return l;
+    }
+    float last_card_height() const { return last_card_layout().height; }
+
     void last_run_card(float width) {
         namespace sc = opentony::scores;
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float pad = px(14.0f);
-        const float title_h = ImGui::GetFrameHeight();
-        const float line_h = ImGui::GetTextLineHeightWithSpacing();
-        const std::size_t first = last_card_runs.size() > 4 ? last_card_runs.size() - 4 : 0;   // the last four
-        const std::size_t lines = last_card_runs.empty() ? 1 : last_card_runs.size() - first;
-        const float height = pad * 2.0f + title_h + px(4.0f) + static_cast<float>(lines) * line_h - style.ItemSpacing.y;
+        namespace sr = opentony::splitrounds;
+        const LastCardLayout l = last_card_layout();
         const ImVec2 min = ImGui::GetCursorScreenPos();
-        nav_target(1, 7);
+        nav_target(0, 7);   // the left column's last stop, under the form
         ImGui::SetNextItemAllowOverlap();   // the x over it takes the pointer first
-        const bool open = ImGui::InvisibleButton("##lastrun", ImVec2(width, height)) && !last_card_runs.empty();
-        nav_spot(1, 7, true);
+        const bool open = ImGui::InvisibleButton("##lastrun", ImVec2(width, l.height)) && !last_card_runs.empty();
+        nav_spot(0, 7, true);
         const bool hot = !last_card_runs.empty() && (ImGui::IsItemHovered() || ImGui::IsItemFocused());
         if (!last_card_runs.empty()) {
-            tooltip("Opens High Scores on this run's board.");
+            tooltip("View in Leaderboard.");
         }
         const ImVec2 max = ImGui::GetItemRectMax();
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        const float rounding = px(6.0f);
-        draw->AddRectFilled(min, max, ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hot ? 0.17f : 0.10f)), rounding);
-        draw->AddRect(min, max, ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, hot ? 0.95f : 0.45f)), rounding, hot ? px(2.0f) : px(1.0f));
-        // the title row: "Last run", how long it was played, and the x
         ImFont* heading = g_heading_font != nullptr ? g_heading_font : ImGui::GetFont();
-        const float base = style.FontSizeBase;
-        const float title_size = base * 1.1f;
-        const float title_y = min.y + pad + (title_h - title_size) * 0.5f;
-        draw->AddText(heading, title_size, ImVec2(min.x + pad, title_y), ImGui::GetColorU32(ImGuiCol_Text), "Last run");
+        const float base = ImGui::GetStyle().FontSizeBase;
+        const ImVec4 gold = light() ? ImVec4(0.60f, 0.42f, 0.02f, 1.0f) : kGold;
+        const auto tint = [&gold](float a) { return ImGui::GetColorU32(ImVec4(gold.x, gold.y, gold.z, a)); };
+        const ImU32 dim = ImGui::GetColorU32(kDim);
+        const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+        const float rounding = px(8.0f);
+        // the card: a gold wash that fades to the right, the strip at the left edge, a fine edge (brighter under the pointer)
+        draw->AddRectFilled(min, max, tint(hot ? 0.10f : 0.05f), rounding);
+        {
+            const float fade_w = std::min(width * 0.55f, px(260.0f));
+            const ImVec2 lo(min.x + l.strip, min.y + px(1.0f)), hi(min.x + l.strip + fade_w, max.y - px(1.0f));
+            draw->AddRectFilledMultiColor(lo, hi, tint(0.12f), tint(0.0f), tint(0.0f), tint(0.12f));
+        }
+        draw->AddRectFilled(min, ImVec2(min.x + l.strip, max.y), tint(hot ? 1.0f : 0.85f), rounding, ImDrawFlags_RoundCornersLeft);
+        draw->AddRect(min, max, tint(hot ? 0.85f : 0.28f), rounding, hot ? px(1.5f) : px(1.0f));
+        const float left = min.x + l.strip + l.pad;
+        // the title row: LAST RUN in small gold capitals, then how long it was played
+        const float label_size = base * 0.9f;
+        const float title_mid = min.y + l.pad + l.title_h * 0.5f;
+        draw->AddText(heading, label_size, ImVec2(left, title_mid - label_size * 0.5f), tint(1.0f), "LAST RUN");
         if (!last_card_played.empty()) {
-            const float after = heading->CalcTextSizeA(title_size, FLT_MAX, 0.0f, "Last run").x + px(10.0f);
-            draw->AddText(ImVec2(min.x + pad + after, min.y + pad + (title_h - ImGui::GetFontSize()) * 0.5f), ImGui::GetColorU32(kDim), last_card_played.c_str());
+            const float after = left + heading->CalcTextSizeA(label_size, FLT_MAX, 0.0f, "LAST RUN").x + px(8.0f);
+            const std::string played = "\xc2\xb7  " + last_card_played;
+            draw->AddText(ImVec2(after, title_mid - ImGui::GetFontSize() * 0.5f), dim, played.c_str());
         }
-        // the runs, under it
-        float y = min.y + pad + title_h + px(4.0f);
-        if (last_card_runs.empty()) {
-            draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(kDim), "Nothing was recorded: a free skate with no combo, a cheat on, or two players.");
-        }
-        for (std::size_t k = first; k < last_card_runs.size(); ++k, y += line_h) {
-            const sc::Record& r = last_card_runs[k];
-            const bool fresh = std::any_of(last_card_bests.begin(), last_card_bests.end(), [&r](const sc::Record& b) { return b.order == r.order; });
-            const std::string what = std::string(run_kind(r.mode)) + ", " + r.level_name + ":";
-            float x = min.x + pad;
-            draw->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), what.c_str());
-            x += ImGui::CalcTextSize(what.c_str()).x + px(8.0f);
-            const std::string value = run_value(r);
-            draw->AddText(heading, base, ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), value.c_str());
-            x += heading->CalcTextSizeA(base, FLT_MAX, 0.0f, value.c_str()).x + px(10.0f);
+        // the large line and what it was
+        float y = min.y + l.pad + l.title_h;
+        const auto pill = [&](float x, float mid, const char* text) {   // a gold "New best" pill, centred on `mid`
+            const float size = base * 0.8f;
+            const ImVec2 t = heading->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+            const float ph = size + px(6.0f);
+            const ImVec2 lo(x, mid - ph * 0.5f), hi(x + t.x + px(16.0f), mid + ph * 0.5f);
+            draw->AddRectFilled(lo, hi, tint(0.22f), ph * 0.5f);
+            draw->AddRect(lo, hi, tint(0.70f), ph * 0.5f);
+            draw->AddText(heading, size, ImVec2(lo.x + px(8.0f), mid - size * 0.5f), tint(1.0f), text);
+        };
+        const auto is_best = [this](const sc::Record& r) {
+            return std::any_of(last_card_bests.begin(), last_card_bests.end(), [&r](const sc::Record& b) { return b.order == r.order; });
+        };
+        const auto round_where = [](const sr::Round& r) {
+            const std::string level = r.level >= 0 && r.level < static_cast<int>(kLevelNames.size()) ? kLevelNames[static_cast<std::size_t>(r.level)] : "?";
+            return sr::mode_name(r.mode) + " \xc2\xb7 " + level;
+        };
+        const auto run_where = [](const sc::Record& r) {
+            std::string where = std::string(run_kind(r.mode)) + " \xc2\xb7 " + r.level_name;
+            if (!r.skater_name.empty()) {
+                where += " \xc2\xb7 " + r.skater_name;
+            }
+            return where;
+        };
+        if (!l.hero) {
+            draw->AddText(ImVec2(left, y + px(4.0f)), dim, "No results recorded for this session.");
+        } else {
+            std::string big, under;
+            bool fresh = false;
+            if (!last_card_rounds.empty()) {
+                big = sr::round_text(last_card_rounds.back());
+                under = round_where(last_card_rounds.back());
+            } else {
+                const sc::Record& r = last_card_runs.back();
+                big = run_value(r);
+                under = run_where(r);
+                fresh = is_best(r);
+            }
+            const float hero_y = y + px(6.0f);
+            draw->AddText(heading, l.hero_size, ImVec2(left, hero_y), ink, big.c_str());
             if (fresh) {
-                draw->AddText(heading, base, ImVec2(x, y), ImGui::GetColorU32(kGold), "New best!");
+                pill(left + heading->CalcTextSizeA(l.hero_size, FLT_MAX, 0.0f, big.c_str()).x + px(12.0f), hero_y + l.hero_size * 0.55f, "NEW BEST");
+            }
+            draw->AddText(ImVec2(left, hero_y + l.hero_size + px(2.0f)), dim, under.c_str());
+        }
+        y += l.hero_h;
+        // the rows before it, under a hairline
+        if (l.rows > 0) {
+            const float rule_y = std::floor(y + l.rule_h * 0.5f) + 0.5f;
+            draw->AddLine(ImVec2(left, rule_y), ImVec2(max.x - l.pad, rule_y), tint(0.25f), 1.0f);
+            y += l.rule_h;
+            const float value_w = heading->CalcTextSizeA(base, FLT_MAX, 0.0f, "00:00.00").x + px(14.0f);
+            const auto row = [&](const std::string& value, const std::string& where, bool best) {
+                draw->AddText(heading, base, ImVec2(left, y), ink, value.c_str());
+                const float x = left + std::max(value_w, heading->CalcTextSizeA(base, FLT_MAX, 0.0f, value.c_str()).x + px(10.0f));
+                draw->AddText(ImVec2(x, y), dim, where.c_str());
+                if (best) {
+                    const char* mark = "New best";
+                    const float w = heading->CalcTextSizeA(base * 0.85f, FLT_MAX, 0.0f, mark).x;
+                    draw->AddText(heading, base * 0.85f, ImVec2(max.x - l.pad - w, y + base * 0.08f), tint(1.0f), mark);
+                }
+                y += l.line_h;
+            };
+            if (!last_card_rounds.empty()) {
+                const std::size_t end = last_card_rounds.size() - 1;
+                for (std::size_t k = end > 3 ? end - 3 : 0; k < end; ++k) {
+                    row(sr::round_text(last_card_rounds[k]), round_where(last_card_rounds[k]), false);
+                }
+                const std::string tally = sr::tally_text(last_card_rounds);
+                if (!tally.empty()) {
+                    draw->AddText(ImVec2(left, y), dim, tally.c_str());
+                    y += l.line_h;
+                }
+            } else {
+                const std::size_t end = last_card_runs.size() - 1;
+                for (std::size_t k = end; k-- > (end > 3 ? end - 3 : 0);) {   // newest first, under the newest of all
+                    row(run_value(last_card_runs[k]), run_where(last_card_runs[k]), is_best(last_card_runs[k]));
+                }
             }
         }
-        // the x: a round button at the top right, centred on the title row
-        const float d = title_h * 0.95f;
+        // the x: a round button on the title row, its cross on the pixel grid so it sits in the middle of the circle
+        const float d = std::floor(l.title_h * 0.9f);
         const ImVec2 after_card = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(max.x - pad * 0.6f - d, min.y + pad + (title_h - d) * 0.5f));
+        ImGui::SetCursorScreenPos(ImVec2(std::floor(max.x - l.pad * 0.65f - d), std::floor(title_mid - d * 0.5f)));
         const bool close = ImGui::InvisibleButton("##dismiss", ImVec2(d, d));
         const bool close_hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         tooltip("Put the card away.");
-        const ImVec2 c((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
-        if (close_hot) {
-            draw->AddCircleFilled(c, d * 0.5f, ImGui::GetColorU32(ImGuiCol_FrameBgHovered), 24);
-        }
-        const float arm = d * 0.2f;
-        const ImU32 ink = ImGui::GetColorU32(close_hot ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kDim);
-        draw->AddLine(ImVec2(c.x - arm, c.y - arm), ImVec2(c.x + arm, c.y + arm), ink, px(2.0f));
-        draw->AddLine(ImVec2(c.x - arm, c.y + arm), ImVec2(c.x + arm, c.y - arm), ink, px(2.0f));
+        const ImVec2 bmin = ImGui::GetItemRectMin();
+        const ImVec2 c(bmin.x + d * 0.5f, bmin.y + d * 0.5f);
+        draw->AddCircleFilled(c, d * 0.5f, close_hot ? ImGui::GetColorU32(ImGuiCol_FrameBgHovered) : tint(0.10f), 32);
+        draw->AddCircle(c, d * 0.5f - 0.5f, tint(close_hot ? 0.75f : 0.35f), 32, 1.0f);
+        const float arm = std::floor(d * 0.18f) + 0.5f;
+        const ImU32 cross = close_hot ? ink : ImGui::GetColorU32(ImVec4(kDim.x, kDim.y, kDim.z, 1.0f));
+        const float thick = std::max(px(1.8f), 1.0f);
+        draw->AddLine(ImVec2(c.x - arm, c.y - arm), ImVec2(c.x + arm, c.y + arm), cross, thick);
+        draw->AddLine(ImVec2(c.x - arm, c.y + arm), ImVec2(c.x + arm, c.y - arm), cross, thick);
         ImGui::SetCursorScreenPos(after_card);
         if (close) {
             last_card = false;
@@ -3907,10 +5222,256 @@ private:
     // ------------------------------------------------------------ trick sets (core/trick_sets.hpp)
 
     // The Quick Start page's Tricks row: the set every skater gets, or each skater's own, and the editor
+    // A chevron at the right of the button just drawn: it opens a page (the Together section's tiles)
+    void chevron() {
+        const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+        const float d = px(7.0f), x = hi.x - px(24.0f), y = (lo.y + hi.y) * 0.5f;
+        const ImVec2 points[] = {ImVec2(x - d * 0.5f, y - d), ImVec2(x + d * 0.5f, y), ImVec2(x - d * 0.5f, y + d)};
+        ImGui::GetWindowDrawList()->AddPolyline(points, 3, ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.9f)), px(2.5f));
+    }
+
+    // A trick set chosen for one player of the Split Screen page (empty: the skater's own)
+    void split_trick_combo(const char* id, std::string& chosen_name) {
+        static constexpr const char* kOwn = "The skater's own";
+        const TrickSet* chosen = trick_set_named(chosen_name);
+        ImGui::BeginDisabled(tricks_catalog() == nullptr);
+        if (ImGui::BeginCombo(id, chosen != nullptr ? chosen->name.c_str() : kOwn)) {
+            if (ImGui::Selectable(kOwn, chosen == nullptr)) {
+                chosen_name.clear();
+            }
+            for (const TrickSet& set : trick_sets) {
+                if (ImGui::Selectable(set.name.c_str(), chosen == &set)) {
+                    chosen_name = set.name;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+    }
+
+    std::string device_text(int player) const {
+        return player == 0 ? kPlayerOneDevices[static_cast<std::size_t>(std::clamp(settings.player_one_device, 0, 3))]
+                           : kPlayerTwoDevices[static_cast<std::size_t>(std::clamp(settings.player_two_device, 0, 2))];
+    }
+
+    // The Split Screen page (the home page's Together tile): the game's own two-player modes with their rules, the level, the layout and both players, then Start.
+    // Everything is the page's own ([SplitScreen]); the home page's form does not drive it. Start goes straight into the level as a quick play.
+    void split_page() {
+        static constexpr const char* kModeTips[kSplitModeCount] = {
+            "Skate together. No timer, no score.",
+            "The most points in the time limit wins.",
+            "Trick on objects to tag them with your colour. Beat a tag with a bigger trick. Most tags wins.",
+            "Tag the other player to pass it on. Least time as it wins.",
+            "Take turns setting a score in 10 seconds. Fail to beat it and earn a letter. Spell the word and you lose.",
+            "Biggest single combo wins. A bail only costs the current combo.",
+            "Most unique gaps landed wins. Repeats and bails don't count."};
+        const int mode = std::clamp(settings.split_mode, 0, static_cast<int>(kSplitModeCount) - 1);
+        const bool horse = mode == kSplitHorse;
+        section("Game");
+        combo_row("Mode", "Choose a two-player mode.", settings.split_mode, kSplitModeNames.data(), kSplitModeNames.size());
+        indent_to_control();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + control_width());
+        ImGui::TextColored(kDim, "%s", kModeTips[mode]);
+        ImGui::PopTextWrapPos();
+        if (split_mode_timed(mode)) {
+            combo_row("Time limit", "Length of each round. Replays are only available up to two minutes.",
+                      settings.split_time, kSplitTimeNames.data(), kSplitTimeNames.size());
+        }
+        if (horse) {
+            static constexpr const char* kWordTip = "The word to spell, 1 to 10 letters.";
+            row("Word", kWordTip);
+            char word[16];
+            std::snprintf(word, sizeof word, "%s", settings.split_word.c_str());
+            if (ImGui::InputText("##word", word, 11, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank)) {
+                settings.split_word = word;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                settings.split_word = normalize_horse_word(settings.split_word);
+            }
+            tooltip(kWordTip);
+        }
+        row("Level", nullptr);
+        shuffle_combo("splitlevel", settings.split_level, kLevelNames.data(), kLevelNames.size(), settings.split_shuffle_level, nullptr);
+        shuffle_box("splitlevel", settings.split_shuffle_level, "Random level each start.");
+        note_if(horse, "Horse is played full screen, one turn at a time");
+        // the home page's experimental pair, the page's own choices (the Advanced tab's finer rows are shared)
+        section("Time and weather");
+        static constexpr const char* kTimeTip = "Change the lighting and sky. Day to Night Transition runs from morning to night over the round. Use [ and ] in-game to change the hour.";
+        row("Time of day", kTimeTip);
+        shuffle_combo("splittime", settings.split_time_of_day, kTimeOfDayNames.data(), kTimeOfDayNames.size(), settings.split_shuffle_time_of_day, kTimeTip);
+        shuffle_box("splittime", settings.split_shuffle_time_of_day, "Random time of day each start.");
+        static constexpr const char* kWeatherTip = "Add overcast skies, rain, snow or sun. Sunny fades out as it gets dark. Indoor levels are unaffected.";
+        row("Weather", kWeatherTip);
+        shuffle_combo("splitweather", settings.split_weather, kWeatherNames.data(), kWeatherNames.size(), settings.split_shuffle_weather, kWeatherTip);
+        shuffle_box("splitweather", settings.split_shuffle_weather, "Random weather each start.");
+        for (int p = 0; p < 2; ++p) {
+            SplitPlayer& player = settings.split_players[static_cast<std::size_t>(p)];
+            ImGui::PushID(p);
+            section(p == 0 ? "Player 1" : "Player 2");
+            row("Skater", nullptr);
+            if (ImGui::BeginCombo("##skater", kSkaterNames[static_cast<std::size_t>(player.skater)])) {
+                for (std::size_t k = 0; k < kSkaterNames.size(); ++k) {
+                    if (!skater_is_custom(static_cast<int>(k)) && ImGui::Selectable(kSkaterNames[k], player.skater == static_cast<int>(k))) {
+                        player.skater = static_cast<int>(k);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            const int styles = skater_style_count(player.skater);
+            player.look = std::min(player.look, styles - 1);
+            if (styles >= 2) {
+                static constexpr const char* kLooks[] = {"Style A", "Style B", "Style C", "Style D"};
+                row("Style", nullptr);
+                combo("##style", player.look, kLooks, static_cast<std::size_t>(styles));
+            }
+            static constexpr const char* kTricksTip = "A custom trick set or the skater's own tricks. If both players pick the same skater, they share player 1's set.";
+            row("Tricks", kTricksTip);
+            split_trick_combo("##tricks", player.trick_set);
+            tooltip(kTricksTip);
+            static constexpr const char* kHandicapTip = "Every stat starts at max. A handicap lowers all of this skater's stats, down to -7.";
+            slider_row("Handicap", kHandicapTip, player.handicap, kHandicapMin, 0, player.handicap == 0 ? "Max" : "%d");
+            row("Plays with", "Change in Settings > Controls.");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(device_text(p).c_str());
+            ImGui::SameLine();
+            if (button("Change...", "Settings > Controls")) {
+                controls_page = p == 0 ? "gamepad" : "player2";
+                page = "controls";
+                view = View::Settings;
+            }
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+        const std::string clash = split_device_clash(settings);
+        if (!clash.empty()) {
+            ImGui::TextColored(kBad, "%s", clash.c_str());
+        }
+        if (settings.player_two_device == kPlayerTwoKeyboard && settings.player_one_device != 2 && settings.player_one_device != 3) {
+            dim_wrapped("Both players share the keyboard. Player 2's keys are set in Settings > Controls > Player 2. Some keyboards limit how many keys can be held at once.");
+        }
+        if (settings.split_players[0].skater == settings.split_players[1].skater && settings.split_players[0].trick_set != settings.split_players[1].trick_set) {
+            dim_wrapped("Same skater for both players: they share player 1's tricks.");
+        }
+        ImGui::Spacing();
+        const bool blocked = tables && bindings_dirty() && !conflicts().empty();
+        ImGui::BeginDisabled(task.running || blocked || !check.usable() || !clash.empty());
+        ImGui::PushStyleColor(ImGuiCol_Button, kSplit);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kSplitHover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, kSplitActive);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        ImGui::PushFont(g_heading_font, ImGui::GetStyle().FontSizeBase * 1.3f);
+        if (ImGui::Button(task.kind == Task::Kind::Play && task.running ? "Running###splitstart" : "Start###splitstart",
+                          ImVec2(label_width() + control_width(), ImGui::GetFrameHeight() * 1.8f))) {
+            start_play(-1, true);
+        }
+        ImGui::PopFont();
+        ImGui::PopStyleColor(4);
+        ImGui::EndDisabled();
+        tooltip("Jump straight into the level. Your save is not affected.");
+        if (blocked) {
+            ImGui::TextColored(kBad, "%s", "Resolve binding conflicts in Settings > Controls to start.");
+        }
+    }
+
+    // Player two's second key set: a key in it leaves any other action of the set (the game's own keys are not changed: a key in both sets is player two's in a
+    // Split Screen). Each action keeps its keys from the first slot on.
+    void assign_player_two_key(std::size_t action, std::size_t slot, std::uint8_t code) {
+        KeySet& keys = settings.player_two_keys;
+        for (auto& chord : keys) {
+            for (auto& key : chord) {
+                if (key == code) {
+                    key = 0;
+                }
+            }
+        }
+        if (action < keys.size() && slot < 3) {
+            keys[action][slot] = code;
+        }
+        for (auto& chord : keys) {
+            std::array<std::uint8_t, 3> packed{};
+            std::size_t n = 0;
+            for (const std::uint8_t key : chord) {
+                if (key != 0) {
+                    packed[n++] = key;
+                }
+            }
+            chord = packed;
+        }
+    }
+
+    // Controls > Player 2: player two's device in a Split Screen and the second key set
+    void player_two_tab() {
+        section("Player 2");
+        dim_wrapped("Player 2's input device in Split Screen.");
+        ImGui::Spacing();
+        combo_row("Device", "With the keyboard, player 2 uses the keys below.",
+                  settings.player_two_device, kPlayerTwoDevices.data(), kPlayerTwoDevices.size());
+        if (const std::string clash = split_device_clash(settings); !clash.empty()) {
+            indent_to_control();
+            ImGui::TextColored(kBad, "%s", "Player 1 is already using this controller");
+        }
+        {
+            int count = 0;
+            SDL_JoystickID* pads = SDL_GetGamepads(&count);
+            row("Connected", nullptr);
+            if (count == 0) {
+                ImGui::TextColored(kDim, "No controller connected");
+            } else {
+                std::string names;
+                for (int k = 0; k < count && k < 2; ++k) {
+                    const char* name = SDL_GetGamepadNameForID(pads[k]);
+                    names += (k == 0 ? "" : "    ") + std::string("Controller ") + std::to_string(k + 1) + ": " + (name != nullptr ? name : "connected");
+                }
+                ImGui::TextColored(kGood, "%s", names.c_str());
+            }
+            SDL_free(pads);
+        }
+        section("Second key set");
+        dim_wrapped("Click to change, right-click to clear. These keys override player 1's in Split Screen. If an input doesn't register, try keys further apart.");
+        ImGui::Spacing();
+        const char* tip = "Click to change, right-click to clear. Up to three keys per action.";
+        if (ImGui::BeginTable("##p2keys", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, label_width() - px(10.0f));
+            ImGui::TableSetupColumn("Primary");
+            ImGui::TableSetupColumn("Secondary");
+            ImGui::TableSetupColumn("Third");
+            ImGui::TableHeadersRow();
+            for (std::size_t a = 0; a < kActionCount; ++a) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(kActions[a].label);
+                for (std::size_t slot = 0; slot < 3; ++slot) {
+                    ImGui::TableNextColumn();
+                    const std::uint8_t code = settings.player_two_keys[a][slot];
+                    if (slot != 0 && settings.player_two_keys[a][slot - 1] == 0) {
+                        continue;
+                    }
+                    char hex[8];
+                    std::snprintf(hex, sizeof hex, "%02X", static_cast<unsigned>(code));
+                    const std::string name = code == 0 ? std::string("+") : tables ? key_label(tables->key_names[code]) : std::string("Key ") + hex;
+                    const std::string label = name + "##p2k" + std::to_string(a) + "_" + std::to_string(slot);
+                    if (button(label.c_str(), tip, -FLT_MIN)) {
+                        capture = Capture{true, false, a, slot, ""};
+                        capture.player_two = true;
+                    }
+                    if (code != 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                        settings.player_two_keys[a][slot] = 0;
+                        assign_player_two_key(kActionCount, 0, 0);   // (packs the slots)
+                    }
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        if (button("Reset keys", "Restore player 2's default keys.")) {
+            settings.player_two_keys = default_player_two_keys();
+        }
+    }
+
     void trick_set_row() {
-        static constexpr const char* kTip = "The tricks on every button combination and the specials, for whichever skater you choose. The game's own Edit Tricks "
-                                            "is a career screen a quick start never reaches; Career keeps each skater's own tricks.";
-        static constexpr const char* kOwn = "Each skater's own";
+        static constexpr const char* kTip = "Your trick set for Quick Start. Career uses each skater's own tricks.";
+        static constexpr const char* kOwn = "Each skater's own (Default)";
         const TrickCatalog* catalog = tricks_catalog();
         row("Tricks", kTip);
         const TrickSet* chosen = trick_set_named(settings.quick_trick_set);
@@ -3937,7 +5498,7 @@ private:
         }
         tooltip(kTip);
         ImGui::SameLine();
-        const bool edit = button("Edit Tricks...", "Make and change trick sets: the trick on each combination, grouped as the game's Edit Tricks groups them, and five specials.",
+        const bool edit = button("Edit Tricks...", "Create and edit trick sets.",
                                  edit_width);
         if (nav_row >= 0) {
             nav_spot(0, nav_row, true);
@@ -3949,7 +5510,7 @@ private:
         if (catalog == nullptr) {
             indent_to_control();
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + control_width());
-            ImGui::TextColored(kDim, "%s", "Start the game once first: the trick list is read from its files, which the first start unpacks.");
+            ImGui::TextColored(kDim, "%s", "Launch the game once to load the trick list.");
             ImGui::PopTextWrapPos();
         }
     }
@@ -3981,7 +5542,11 @@ private:
     bool trick_picker(const char* id, std::string& value, const TrickCatalog& catalog, const std::function<bool(int)>& fits, const std::vector<TrickKind>& kinds,
                       const std::function<bool(int)>& taken = {}) {
         const int current = value.empty() ? -1 : catalog.find_trick(value);
-        const std::string preview = value.empty() ? "None" : current >= 0 ? catalog.tricks()[static_cast<std::size_t>(current)].label : value + " (unknown)";
+        // a trick with its base score: "Kickflip (100)", "The 900 (8,000)"
+        const auto with_points = [](const TrickInfo& info) {
+            return info.points > 0 ? info.label + " (" + opentony::scores::thousands(info.points) + ")" : info.label;
+        };
+        const std::string preview = value.empty() ? "None" : current >= 0 ? with_points(catalog.tricks()[static_cast<std::size_t>(current)]) : value + " (unknown)";
         bool changed = false;
         if (ImGui::BeginCombo(id, preview.c_str(), ImGuiComboFlags_HeightLarge)) {
             const bool appearing = ImGui::IsWindowAppearing();
@@ -4007,8 +5572,11 @@ private:
                 if (list.empty()) {
                     continue;
                 }
+                // the most points first, then by name
                 std::sort(list.begin(), list.end(), [&](int a, int b) {
-                    return catalog.tricks()[static_cast<std::size_t>(a)].label < catalog.tricks()[static_cast<std::size_t>(b)].label;
+                    const TrickInfo& x = catalog.tricks()[static_cast<std::size_t>(a)];
+                    const TrickInfo& y = catalog.tricks()[static_cast<std::size_t>(b)];
+                    return x.points != y.points ? x.points > y.points : x.label < y.label;
                 });
                 ImGui::PushStyleColor(ImGuiCol_Text, kDim);
                 ImGui::SeparatorText(kTrickKindNames[static_cast<std::size_t>(kind)]);
@@ -4016,7 +5584,7 @@ private:
                 for (int t : list) {
                     const TrickInfo& info = catalog.tricks()[static_cast<std::size_t>(t)];
                     const bool busy = taken && t != current && taken(t);
-                    const std::string label = info.label + (busy ? "  (on another special)" : "") + "##" + std::to_string(t);
+                    const std::string label = with_points(info) + (busy ? "  (on another special)" : "") + "##" + std::to_string(t);
                     if (!busy && first < 0) {
                         first = t;
                     }
@@ -4080,13 +5648,13 @@ private:
         const TrickCatalog* catalog = tricks_catalog();
         if (catalog == nullptr) {
             ImGui::Spacing();
-            dim_wrapped(("The trick list is read from the game's own files, which the first start unpacks: start the game once, then come back. (" + trick_catalog_error +
+            dim_wrapped(("Launch the game once to load the trick list. (" + trick_catalog_error +
                          ")").c_str());
             return;
         }
         TrickSet* set = trick_set_named(settings.quick_trick_set);
         section("Trick set");
-        row("Set", "The set the Quick Start uses. Every set is kept in Config\\TrickSets.ini.");
+        row("Set", "The set used in Quick Start.");
         if (ImGui::BeginCombo("##set", set != nullptr ? set->name.c_str() : "None")) {
             for (const TrickSet& each : trick_sets) {
                 if (ImGui::Selectable(each.name.c_str(), set == &each)) {
@@ -4098,13 +5666,13 @@ private:
         set = trick_set_named(settings.quick_trick_set);
         indent_to_control();
         const float small = (control_width() - ImGui::GetStyle().ItemSpacing.x * 3.0f) * 0.25f;
-        if (button("New", "A new set with the \"Start from\" skater's own tricks.", small)) {
+        if (button("New", "Create a set from the selected skater's tricks.", small)) {
             new_trick_set(trick_start_skater, "My tricks");
             set = trick_set_named(settings.quick_trick_set);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(set == nullptr);
-        if (button("Copy", "A new set with this one's tricks.", small)) {
+        if (button("Copy", "Duplicate this set.", small)) {
             TrickSet copy = *set;
             copy.name = unused_trick_set_name(set->name + " copy");
             trick_sets.push_back(copy);
@@ -4127,10 +5695,10 @@ private:
         set = trick_set_named(settings.quick_trick_set);
         if (set == nullptr) {
             indent_to_control();
-            ImGui::TextColored(kDim, "No set: New makes one.");
+            ImGui::TextColored(kDim, "No sets. Click New to create one.");
             return;
         }
-        row("Start from", "Put a skater's own tricks in this set, as a new career starts them: their combinations and their specials.");
+        row("Start from", "Load a skater's default tricks into this set.");
         const float use_width = px(150.0f);
         ImGui::SetNextItemWidth(control_width() - use_width - ImGui::GetStyle().ItemSpacing.x);
         if (ImGui::BeginCombo("##start", kSkaterNames[static_cast<std::size_t>(trick_start_skater)])) {
@@ -4142,7 +5710,7 @@ private:
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        if (button("Use their tricks...", "Every combination and special of this set becomes the skater's own. You are asked first.", use_width)) {
+        if (button("Use their tricks...", "Replace this set with the skater's defaults.", use_width)) {
             ImGui::OpenPopup("Use their tricks?");
         }
         if (ImGui::BeginPopupModal("Use their tricks?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
@@ -4180,11 +5748,56 @@ private:
         });
     }
 
+    // A page's Shuffle (TrickCatalog::shuffle): its tricks swapped for random ones of the same kind, at once (like every change, kept)
+    void shuffle_page_button(const TrickCatalog& catalog, TrickSet& set, TrickPage page) {
+        static constexpr const char* kTips[kTrickPageCount] = {
+            "Swap each trick on this page for a random flip trick.", "Swap each trick on this page for a random grab trick.",
+            "Swap each lip trick for a random one.", "Swap each grind for a random one.",
+            "Swap each special for a random one of the same kind: air stays air, grind stays grind, manual stays manual. The buttons stay."};
+        ImGui::AlignTextToFramePadding();
+        if (button("Shuffle", kTips[static_cast<std::size_t>(page)])) {
+            catalog.shuffle(set, page, std::random_device{}() ^ static_cast<std::uint32_t>(SDL_GetTicksNS()));
+        }
+        // Clear: every trick of the page to None, asked first
+        ImGui::SameLine(0.0f, px(8.0f));
+        if (button("Clear", page == TrickPage::Special ? "Empty every special slot." : "Set every trick on this page to None.")) {
+            ImGui::OpenPopup("Clear all tricks?");
+        }
+        if (ImGui::BeginPopupModal("Clear all tricks?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::TextUnformatted(page == TrickPage::Special ? "Empty every special slot?" : "Set every trick on this page to None?");
+            ImGui::Spacing();
+            const ImVec2 size(px(150.0f), ImGui::GetFrameHeight() * 1.4f);
+            if (ImGui::IsWindowAppearing()) {
+                ImGui::SetKeyboardFocusHere();
+            }
+            if (ImGui::Button("Clear", size)) {
+                if (page == TrickPage::Special) {
+                    set.specials.fill(TrickSet::Special{});
+                } else {
+                    for (std::size_t k = 0; k < kTrickCombos; ++k) {
+                        if (trick_combos()[k].page == page) {
+                            set.combos[k].clear();
+                        }
+                    }
+                }
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", size) ||
+                (!ImGui::IsWindowAppearing() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
+
     void combos_tab(const TrickCatalog& catalog, TrickSet& set, TrickPage page) {
-        const char* note = page == TrickPage::Flip   ? "Direction and Flip. The double taps (\xE2\x86\x91, \xE2\x86\x91) are pressed quickly. Grab tricks fit here too."
-                           : page == TrickPage::Grab ? "Direction and Grab. The double taps (\xE2\x86\x91, \xE2\x86\x91) are pressed quickly. Flip tricks fit here too."
-                           : page == TrickPage::Lip  ? "On the lip of a ramp: direction and Grind."
-                                                     : "Double taps and Grind on a rail or ledge. The game's own Edit Tricks has no page for these two.";
+        const char* note = page == TrickPage::Flip   ? "Direction + Flip. Grab tricks can go here too."
+                           : page == TrickPage::Grab ? "Direction + Grab. Flip tricks can go here too."
+                           : page == TrickPage::Lip  ? "Direction + Grind on a ramp's lip."
+                                                     : "Double-tap + Grind on a rail or ledge.";
+        shuffle_page_button(catalog, set, page);
+        ImGui::SameLine(0.0f, px(12.0f));
         ImGui::TextColored(kDim, "%s", note);
         ImGui::Spacing();
         const std::vector<TrickKind> kinds = page == TrickPage::Flip   ? std::vector<TrickKind>{TrickKind::Flip, TrickKind::Grab}
@@ -4218,8 +5831,9 @@ private:
         for (const TrickSet::Special& special : set.specials) {
             used += !special.combo.empty() && !special.trick.empty() ? 1 : 0;
         }
-        ImGui::TextColored(kDim, "%d of %d specials. A special goes off with the special meter full; one ending in Grind takes the grind and lip specials, "
-                                 "one ending in Flip or Grab the others.", used, static_cast<int>(kSpecialSlots));
+        shuffle_page_button(catalog, set, TrickPage::Special);
+        ImGui::SameLine(0.0f, px(12.0f));
+        ImGui::TextColored(kDim, "%d of %d specials. Specials require a full special meter.", used, static_cast<int>(kSpecialSlots));
         ImGui::Spacing();
         const float combo_width = px(240.0f);
         if (ImGui::BeginTable("##specials", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
@@ -4301,9 +5915,9 @@ private:
             const std::string name = trim(trick_name_edit);
             const TrickSet* same = trick_set_named(name);
             if (!trick_set_name_valid(name)) {
-                trick_name_error = "1 to 40 characters, no [ or ], not starting with ; or #.";
+                trick_name_error = "1 to 40 characters. No [ or ], and can't start with ; or #.";
             } else if (same != nullptr && same != set) {
-                trick_name_error = "Another set has that name.";
+                trick_name_error = "That name is already taken.";
             } else {
                 if (set != nullptr) {
                     set->name = name;
@@ -4359,9 +5973,18 @@ private:
         fresh.wet_ground = settings.wet_ground;
         fresh.snow_cover = settings.snow_cover;
         fresh.weather_sound = settings.weather_sound;
-        fresh.crickets = settings.crickets;
+        fresh.day_length = settings.day_length;
         fresh.quick_trick_set = settings.quick_trick_set;
         fresh.speed_run_cash = settings.speed_run_cash;
+        // the Split Screen page's choices are kept like the Quick Start's; the devices and player two's keys are controls, and go back to their defaults
+        fresh.split_mode = settings.split_mode;
+        fresh.split_level = settings.split_level;
+        fresh.split_shuffle_level = settings.split_shuffle_level;
+        fresh.split_time_of_day = settings.split_time_of_day;
+        fresh.split_weather = settings.split_weather;
+        fresh.split_time = settings.split_time;
+        fresh.split_word = settings.split_word;
+        fresh.split_players = settings.split_players;
         fresh.check_updates = settings.check_updates;     // a choice about the network is not something a reset should undo
         fresh.skipped_update = settings.skipped_update;
         fresh.stats_imperial = settings.stats_imperial;   // how the Stats page reads, not how the game plays
@@ -4395,11 +6018,10 @@ private:
             return;
         }
         ImGui::PushTextWrapPos(px(460.0f));
-        ImGui::TextWrapped("Every option on the Display, Graphics, Audio, Controls, Gameplay and System pages goes back to its default, including the controller, keyboard "
-                           "and hotkey bindings.");
+        ImGui::TextWrapped("Restores every setting and binding to its default.");
         ImGui::Spacing();
-        ImGui::TextColored(kDim, "Kept: the game's location, Quick Start choices and trick sets, the update check, saves and high scores.");
-        ImGui::TextColored(kDim, "This is saved at once and cannot be undone.");
+        ImGui::TextColored(kDim, "Your game location, Quick Start choices, trick sets, saves and high scores are kept.");
+        ImGui::TextColored(kDim, "This can't be undone.");
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         const float width = px(140.0f);
@@ -4429,45 +6051,47 @@ private:
             ImGui::SameLine();
             ImGui::SetCursorPosX(right - buttons);
             ImGui::BeginDisabled(task.running);
-            if (button("Change...", "Choose another installed game, disc or disc image.")) {
+            if (button("Change...", "Select a different game folder, disc or disc image.")) {
                 screen = Screen::Setup;
             }
             ImGui::SameLine();
-            if (button("Open folder##game", "Opens the game's folder in Explorer.")) {
+            if (button("Open folder##game", "Open the game folder.")) {
                 open_in_explorer(game_dir);
             }
             ImGui::EndDisabled();
         }
         row("Status", nullptr);
-        const std::string state = !check.usable() ? check.summary() : check.prepared ? std::string("Ready") : std::string("Found, unpacked on first play");
+        const std::string state = !check.usable() ? check.summary() : check.prepared ? std::string("Ready") : std::string("Found. Prepared on first launch");
         ImGui::TextColored(check.usable() ? kGood : kBad, "%s", state.c_str());
         ImGui::SameLine();
         ImGui::TextColored(kDim, "%s", check.music ? (check.movies ? "  Music and movies found" : "  Music found, no movies") : check.movies ? "  Movies found, no music" : "  No music or movies");
-        tooltip("The game plays without its music and movies, if they are missing.");
+        tooltip("The game runs without music and movies if they're missing.");
 
         section("Appearance");
         static const char* const kThemes[] = {"Dark", "Light", "Follow system"};
         int theme = static_cast<int>(settings.theme);
-        if (combo_row("Theme", "The launcher's colours: dark, light, or the same as Windows' light or dark mode. It does not affect the game.", theme, kThemes, 3)) {
+        if (combo_row("Theme", "Launcher colour theme.", theme, kThemes, 3)) {
             settings.theme = static_cast<Theme>(theme);
         }
-        check_row("Start in console mode", "The launcher always opens full screen, sized for a TV and led by a controller. Without it, it opens in the mode it was left in. "
-                                           "F11, Alt+Enter or holding the controller's View button a second switches at any time.",
+        check_row("Start in console mode", "Always open the launcher in console mode. Switch anytime with F11, Alt+Enter or by holding View.",
                   settings.start_in_console);
+        static const char* const kUnits[] = {"Metric", "Imperial"};
+        int imperial = settings.stats_imperial ? 1 : 0;
+        if (combo_row("Units", "Distances and speeds on the Stats page. Starts from your Windows region.", imperial, kUnits, 2)) {
+            settings.stats_imperial = imperial == 1;
+        }
 
         section("Diagnostics");
-        check_row("Debug logging", "Keeps the logs of every run, records the frame times, slow frames and where the time went in each level, and dumps the textures the game draws to Data\\TextureDump. "
-                                   "Costs a little speed while on. Off keeps only the latest runs.",
+        check_row("Debug logging", "Keeps logs for every session, records performance data and dumps textures. Slightly reduces performance.",
                   settings.debug_mode);
-        row("Logs", "Opens the folder with the logs of the latest runs (every run with Debug logging on).");
+        row("Logs", "Open the logs folder.");
         if (button("Open logs")) {
             std::error_code ec;
             fs::create_directories(where.logs(), ec);
             open_in_explorer(where.logs());
         }
-        row("Problems", "Opens the bug report form on GitHub in your browser. After a crash, the launcher has its own Report on GitHub button that zips the logs for you. "
-                        "For anything else, turn on Debug logging, reproduce the problem, then zip the newest folder in Logs\\runs and attach it.");
-        if (button("Report on GitHub", "Opens the bug report form in your browser.")) {
+        row("Problems", "Report a bug on GitHub. Turn on Debug logging, reproduce the problem, then attach the newest folder from Logs\\runs.");
+        if (button("Report on GitHub", "Open a bug report on GitHub.")) {
             SDL_OpenURL(kIssueUrl);
         }
         if (!last_run.empty()) {
@@ -4483,12 +6107,12 @@ private:
 
         section("Updates");
         if (check_row("Check for updates",
-                      "Checks GitHub for the latest release when the launcher opens.",
+                      "Check for updates when the launcher starts.",
                       settings.check_updates) &&
             settings.check_updates) {
             start_update_check();
         }
-        row("Newest release", "Looks at GitHub now, whether or not the automatic check is on.");
+        row("Newest release", "Check for updates now.");
         const bool checking = update && update->state() == UpdateCheck::State::Checking;
         ImGui::BeginDisabled(checking);
         if (button("Check now")) {
@@ -4501,13 +6125,13 @@ private:
         if (update && update->state() == UpdateCheck::State::Newer) {
             ImGui::SameLine();
             if (can_self_update() && !install) {
-                if (button("Update now##system", "Downloads this release and checks it. Nothing changes until you choose Restart and install.")) {
+                if (button("Update now##system", "Download and verify this release. Nothing is installed until you restart.")) {
                     start_update_install();
                     settings.skipped_update.clear();   // the notice above shows the progress
                 }
                 ImGui::SameLine();
             }
-            if (button("Release page##system", "Opens the release page on GitHub in your browser.")) {
+            if (button("Release page##system", "View the release notes on GitHub.")) {
                 SDL_OpenURL(kLatestReleaseUrl);
             }
         }
@@ -4516,24 +6140,23 @@ private:
         row("All settings", nullptr);
         const bool defaults = at_defaults();
         ImGui::BeginDisabled(defaults);
-        if (button("Reset all to defaults...", "Puts every option and binding back to its default. You are asked first.") ||
+        if (button("Reset all to defaults...", "Restore every setting and binding to its default.") ||
             reset_dialog_request) {
             reset_dialog_request = false;
             ImGui::OpenPopup("Reset all settings?");
         }
         ImGui::EndDisabled();
         if (defaults) {
-            tooltip("Everything is already at its default.");
+            tooltip("All settings are already at their defaults.");
         }
         reset_all_popup();
 
         section("About");
         ImGui::Text("THPSource2 %s", running_version.c_str());
-        dim_wrapped("A way to play Tony Hawk's Pro Skater 2 on a modern PC: a decompilation, the game's code rebuilt from the original by reverse engineering, so it "
-                    "can be fixed and improved while still playing like the real thing. You bring your own copy of the game; none of its files come with this. THPSource2 "
-                    "is a fan project, not affiliated with or endorsed by Activision or Neversoft.");
-        dim_wrapped("Based on OpenTony by Joao Matos (tritao). Thanks to PARTYMANX's PARTYMOD for the settings that inspired many of these, and to Dear ImGui and SDL3 "
-                    "for the launcher itself. THPSource2 is MIT-licensed; the licences and the small print are in the Licenses folder.");
+        dim_wrapped("THPSource2 is a reverse-engineered rebuild of Tony Hawk's Pro Skater 2 for modern PCs, faithful to the original and free to improve. A copy of the game is required; "
+                    "no game files are included. A fan project, not affiliated with or endorsed by Activision or Neversoft.");
+        dim_wrapped("Based on OpenTony by Joao Matos (tritao). Many settings inspired by PARTYMANX's PARTYMOD. Built with Dear ImGui and SDL3. "
+                    "MIT licensed; see the Licenses folder for details.");
         ImGui::TextColored(kDim, "Project page:");
         ImGui::SameLine();
         ImGui::TextColored(kAccent, "%s", kRepoUrl);
@@ -4545,20 +6168,18 @@ private:
                 SDL_OpenURL(kRepoUrl);
             }
         }
-        tooltip("Opens the project's page on GitHub in your browser.");
+        tooltip("Visit the project on GitHub.");
     }
 
     // The footer's Presets: Enhanced, Original PC, Original PlayStation and the person's own, in one list. Picking one sets its options (core/settings.hpp, apply_preset:
     // the look and feel, not the window, sound, controls or unlocks), and like every change it is saved at once. The list shows the preset the options match, or
     // "Custom (not saved)". Save as... names the options as a preset of the person's own (or replaces one of that name); Delete removes the own preset shown.
     void presets_bar() {
-        static constexpr const char* kTip = "A preset sets the look and feel at once: the picture, HUD and frame rate (Display), every Graphics option, and the camera "
-                                            "stick, autokick, vibration, starting camera and intro movies. The window, V-Sync, sound, controls and unlocks are yours and stay.";
+        static constexpr const char* kTip = "Applies display, graphics and gameplay settings in one go. Window, V-Sync, audio, controls and unlocks are unchanged.";
         static constexpr const char* kBuiltInTips[kPresetCount] = {
-            "Everything turned up: the window's own shape with a wide view and the HUD at the edges, 60 fps, the song title, 2x supersampling, 4x anti-aliasing, 16x "
-            "texture detail, no fog, the most object detail, high ambient occlusion, true-colour (and upscaled, once made) PC textures, the camera stick.",
-            "The PC game as it ran: 640 x 480 at 4:3 and 30 fps, the original view and HUD, the PC's textures, colour and fog, no camera stick.",
-            "The PlayStation on a TV: 512 x 240 at 4:3 and 30 fps, its own unfiltered textures, colour, fog and dither through the CRT with a curved screen, no camera stick."};
+            "Maximum quality: widescreen, 60 fps, supersampling, anti-aliasing, no fog, maximum detail and free camera.",
+            "The original PC release: 640 x 480, 4:3, 30 fps.",
+            "The PlayStation on a CRT: 512 x 240, 4:3, 30 fps, original textures and dither."};
         const bool upscaled = upscale_setup::set_exists(upscale_state());
         const int built_in = preset_of(settings, upscaled);
         int own = -1;
@@ -4594,14 +6215,14 @@ private:
         }
         tooltip(kTip);
         ImGui::SameLine();
-        if (button("Save as...", "Keeps the options a preset sets as a preset of your own, under a name you choose.")) {
+        if (button("Save as...", "Save the current settings as a custom preset.")) {
             std::snprintf(preset_name_edit, sizeof preset_name_edit, "%s", own >= 0 ? presets[static_cast<std::size_t>(own)].name.c_str() : "");
             preset_name_error.clear();
             ImGui::OpenPopup("Save preset");
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(own < 0);
-        if (button("Delete...", own >= 0 ? "Deletes this preset of your own. The options stay as they are." : "Only a preset of your own can be deleted: pick one first.")) {
+        if (button("Delete...", own >= 0 ? "Delete this custom preset. Current settings are kept." : "Only custom presets can be deleted.")) {
             preset_delete_name = presets[static_cast<std::size_t>(own)].name;
             ImGui::OpenPopup("Delete preset?");
         }
@@ -4624,7 +6245,7 @@ private:
             return;
         }
         ImGui::PushTextWrapPos(px(420.0f));
-        ImGui::TextWrapped("Keeps the Display, Graphics and Gameplay options a preset sets. The window, V-Sync, sound, controls and unlocks are not part of it.");
+        ImGui::TextWrapped("Saves your display, graphics and gameplay settings.");
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         if (ImGui::IsWindowAppearing()) {
@@ -4645,7 +6266,7 @@ private:
         const float width = (px(420.0f) - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
         if (ImGui::Button("Save", ImVec2(width, 0)) || enter) {
             if (!preset_name_valid(name)) {
-                preset_name_error = "1 to 32 characters, no [ or ], and not Enhanced, Original PC or Original PlayStation.";
+                preset_name_error = "1 to 32 characters. No [ or ], and not a built-in preset name.";
             } else {
                 const CustomPreset preset{name, settings};
                 if (same >= 0) {
@@ -4671,7 +6292,7 @@ private:
             return;
         }
         ImGui::Text("Delete your preset \"%s\"?", preset_delete_name.c_str());
-        ImGui::TextColored(kDim, "The options stay as they are. This cannot be undone.");
+        ImGui::TextColored(kDim, "Current settings are kept. This can't be undone.");
         const float width = px(140.0f);
         if (ImGui::Button("Delete", ImVec2(width, 0))) {
             const int at = preset_named(preset_delete_name);
@@ -4803,7 +6424,7 @@ private:
             hints.push_back({SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, nullptr, "Board"});
         }
         if (view != View::Scores) {
-            hints.push_back({north, nullptr, "High Scores"});
+            hints.push_back({north, nullptr, "Leaderboard"});
         }
         hints.push_back({SDL_GAMEPAD_BUTTON_START, nullptr, view == View::Settings ? "Done" : "Settings"});
         hints.push_back({SDL_GAMEPAD_BUTTON_BACK, "F11", pad_input ? "Hold: Desktop" : "Desktop"});
@@ -4879,12 +6500,12 @@ private:
     void quit_popup() {
         if (quit_request) {
             quit_request = false;
-            ImGui::OpenPopup("Quit THPSource2?");
+            ImGui::OpenPopup("Quit to Desktop?");
         }
-        if (!ImGui::BeginPopupModal("Quit THPSource2?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        if (!ImGui::BeginPopupModal("Quit to Desktop?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
             return;
         }
-        ImGui::TextUnformatted("Close the launcher and go back to the desktop?");
+        ImGui::TextUnformatted("Quit THPSource2 and return to the desktop?");
         ImGui::Spacing();
         const ImVec2 size(px(150.0f), ImGui::GetFrameHeight() * 1.4f);
         if (ImGui::IsWindowAppearing()) {
@@ -5033,12 +6654,12 @@ private:
         const float width = std::clamp(right - left, px(150.0f), px(220.0f));
         ImGui::SetCursorPos(ImVec2(std::max(left, right - width), top));   // placed, not SameLine's: the status text may have moved the line
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-        const bool done = view == View::Settings || view == View::Tricks;   // pages that change something say Done; the boards say Back
-        if (ImGui::Button(done ? "Done" : "Back", ImVec2(width, button_height))) {
+        const bool done = view == View::Settings || view == View::Tricks || view == View::Split;   // pages that change something say Done; the boards say Back
+        if (ImGui::Button(done ? "Done" : "Back", ImVec2(width, button_height)) && !stats_back()) {
             go_home();
         }
         ImGui::PopFont();
-        tooltip("Back to Quick Start. Esc also goes back.");
+        tooltip("Back to Quick Start (Esc)");
     }
 
     void task_popup() {
@@ -5120,9 +6741,12 @@ private:
             } else if (capture.pad) {
                 ImGui::Text("Press a button for %s", kActions[capture.action].label);
                 ImGui::TextColored(kDim, "Esc to cancel");
+            } else if (capture.player_two) {
+                ImGui::Text("Press a key for player two's %s", kActions[capture.action].label);
+                ImGui::TextColored(kDim, "Click Cancel to stop.");
             } else {
                 ImGui::Text("Press a key for %s", kActions[capture.action].label);
-                ImGui::TextColored(kDim, "Any key can be bound, Esc too. Click Cancel to stop.");
+                ImGui::TextColored(kDim, "Any key can be bound, including Esc. Click Cancel to stop.");
             }
             if (!capture.message.empty()) {
                 ImGui::TextColored(kBad, "%s", capture.message.c_str());

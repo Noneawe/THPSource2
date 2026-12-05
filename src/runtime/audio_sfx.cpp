@@ -108,7 +108,7 @@ std::int32_t AudioGame::sfx_play(std::int32_t sound, std::int32_t volume, std::i
     }
     const std::uint32_t record = bank_record(sound);
     if (record == 0) {
-        log_line(kLogUnloaded);
+        log_line(kLogUnloaded, static_cast<std::uint32_t>(sound));   // "  Playing unloaded sound %i": retail pushes the sound
         return -1;
     }
     store_pitch(record);
@@ -125,7 +125,7 @@ std::int32_t AudioGame::sfx_play_lr(std::int32_t sound, std::int32_t left, std::
     }
     const std::uint32_t record = bank_record(sound);
     if (record == 0) {
-        log_line(kLogUnloaded);
+        log_line(kLogUnloaded, static_cast<std::uint32_t>(sound));   // "  Playing unloaded sound %i": retail pushes the sound
         return -1;
     }
     store_pitch(record);
@@ -143,7 +143,7 @@ std::int32_t AudioGame::play_positional_sound(std::int32_t sound, std::uint32_t 
     const std::int32_t right = mul32(static_cast<std::int32_t>(((pan >> 16) & 0xfff) << 2), global_int(m_, audio::kSfxVolume)) >> 14;
     const std::uint32_t record = bank_record(sound);
     if (record == 0) {
-        log_line(kLogUnloaded);
+        log_line(kLogUnloaded, static_cast<std::uint32_t>(sound));   // "  Playing unloaded sound %i": retail pushes the sound
         return -1;
     }
     store_pitch(record);

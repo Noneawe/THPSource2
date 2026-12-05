@@ -65,8 +65,13 @@ constexpr std::uint32_t kUnitScale = 0x00518d70;         // RenderProjectionUnit
 constexpr std::uint32_t kVideoFogYonScale = 0x005485a0;   // float
 constexpr std::uint32_t kCurrentLevel = 0x0056a898;       // the level in play (0 Hangar .. 12 Warehouse); set at once by a quick start, so it says nothing alone
 constexpr std::uint32_t kViewRecord = 0x005620e0;         // the view record (a pointer): its position at +4, its matrix, nine shorts, at +0x74
+constexpr std::uint32_t kSplitViewportMode = 0x0056a928;  // the viewport layout (CoreKit::display): 1 side by side, 2 one above the other
+constexpr std::uint32_t kSplitViews = 0x0055f7c8;         // the views' records, 0xa4 bytes each (core_kit.hpp kViews): +4 the camera position, +0x74 its matrix
+constexpr std::uint32_t kSplitViewStride = 0xa4;
+constexpr std::uint32_t kSplitViewportEdges = 0x00533fa8; // the layouts' viewport edges, 0x18 bytes each: layout L's view i at 2L - 1 + i (CoreKit::display)
 constexpr std::uint32_t kBackgroundYScale = 0x00549d60;   // float (1.15): the sky models' camera-space y is multiplied by it before the projection (render_model.cpp, state bit 0x10)
 constexpr std::uint32_t kPausedWord = 0x00561c04;         // 1 in the pause menu
+constexpr std::uint32_t kRunClock = 0x0056e320;           // the simulation time: set to 0 when a run starts (Game_Init's reset), runs only while not paused
 constexpr std::uint32_t kSkaterCamera = 0x0056a960;       // the skater camera's record: 0 while a level loads and in the shells, a pointer in play
 constexpr std::uint32_t kTextureMode = 0x006a6964;        // D3DTextureMode
 constexpr std::uint32_t kSoftwareRenderer = 0x029da3a0;   // D3DSoftwareRenderer
@@ -212,8 +217,21 @@ private:
     // W6: how wet the open ground is and how much snow lies on it (stepped on the game's time), and whether the video has this level's cover map
     atmosphere::Surface surface_{};
     int surface_level_ = -1;
+    std::uint32_t surface_clock_ = 0;      // the run's clock last scene: it falls back to 0 when a run starts (a retry, a replay), and the ground starts bare again
+    atmosphere::DayClock day_clock_{};     // Day to Night: how far the run has gone (atmosphere::day_progress)
     int cover_sent_level_ = -1;
     std::vector<std::int16_t> cover_top_;
+    // The Split Screen (host_options().split_screen, layout 1 or 2): the game draws two views in one scene, and the camera words hold the last view's at the scene's start.
+    // The backdrop, the sky pass and the rain are then drawn once a view, each from its own view's camera, and the video gets the look again with that camera (its lamps
+    // and its pixels' place in the world); the grade is the scene's. Set by atmosphere_scene, used at each viewport the walk sets (split_view_ends, split_view_begins).
+    bool split_views_ = false;
+    std::uint32_t split_layout_ = 0;
+    bool split_backdrop_ = false;
+    bool split_sky_ = false;
+    bool split_rain_ = false;
+    OtHalAtmosphere split_look_{};
+    void split_view_ends();                                                              // before a viewport change: the view being left gets its rain
+    void split_view_begins(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h);   // after it: a player's view gets its camera, backdrop and sky
     void precipitation_pass();
     void backdrop_pass();
     void sky_pass();

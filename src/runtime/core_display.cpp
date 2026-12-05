@@ -78,7 +78,9 @@ void CoreKit::display() {
             set_global_byte(m_, 0x0056b255, 0);
         }
     }
-    set_global_word(m_, kViewportMode, 0);
+    if (!host_options().split_screen) {   // retail's reset, which switches the split screen off; the launcher's Split Screen keeps the word LaunchGame set (host_options.hpp)
+        set_global_word(m_, kViewportMode, 0);
+    }
     for (const Word name : {0x00524e74u, 0x00524e40u}) {
         const Word region = engine_value(0x004b3230, {name});
         if (region != 0xffffffffu) {
@@ -400,6 +402,37 @@ void CoreKit::versus_pointer() {
 
 // ---- the level launch ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
+// Not retail. The launcher's Split Screen sets the rules on its own page, so LaunchGame answers the game's two in-level questions before the level, where it has just
+// cleared their flags: the time select of Trick Attack, Graffiti and Tag (GStatus 0x33, raised by Game_Update while 0x00568618 is 0; its choice goes to 0x005685fc, which
+// every skater made in those modes takes as its clock), and Horse's word entry (GStatus 0x2b, raised while 0x0056a8c0 is 0; FrontScreens::update case 0x2b's writes).
+// Retry runs the level loop again with the words kept, as retail's Retry does after its own questions. Nothing without HostOptions::split_screen.
+void CoreKit::split_rules() {
+    const HostOptions& o = host_options();
+    if (!o.split_screen) {
+        return;
+    }
+    if (o.split_time != 0) {
+        set_global_word(m_, 0x005685fc, o.split_time);
+        set_global_word(m_, 0x00568618, 1);
+        for (const Word player : {kPlayer0, kPlayer1}) {   // the skaters are made before the level loop, so like the time select, both are written (a Retry's take the word)
+            if (global_word(m_, player) != 0) {
+                set_word_at(m_, global_word(m_, player) + 0x2cc8, o.split_time);
+            }
+        }
+    }
+    if (global_word(m_, globals::kGameMode) == 7 && !o.split_word.empty() && o.split_word.size() <= 10) {
+        std::vector<std::uint8_t> text(o.split_word.begin(), o.split_word.end());
+        text.push_back(0);
+        m_.write(0x0056a478, text);
+        m_.write(0x0055fccc, text);
+        const Word length = static_cast<Word>(o.split_word.size());
+        set_global_word(m_, 0x0055fcc8, length);
+        set_global_word(m_, 0x0056a474, length);
+        set_global_word(m_, 0x0056a8c0, 1);
+        set_global_word(m_, 0x00568630, 0);
+    }
+}
+
 // 0x0046a8d0: set a level up, run it (again after a restart) and tear it down. Every call into the rest of the game is a service here: the level loop, the clean-ups, the object creation
 void CoreKit::launch_game(Word level) {
     set_global_word(m_, kCurrentLevel, level);
@@ -500,6 +533,7 @@ void CoreKit::launch_game(Word level) {
                 engine(0x0044b470);
             }
             set_global_word(m_, 0x00568618, 0);
+            split_rules();
             set_global_word(m_, kGameStatus, 7);
             for (;;) {
                 set_global_byte(m_, 0x0056b028, 1);
@@ -510,7 +544,7 @@ void CoreKit::launch_game(Word level) {
                 set_global_word(m_, kViewportMode, 0);
                 const Word mode = global_word(m_, globals::kGameMode);
                 if (global_word(m_, globals::kNumberOfPlayers) == 2 && mode != 7 && mode != 10) {
-                    set_global_word(m_, kViewportMode, 1);
+                    set_global_word(m_, kViewportMode, host_options().split_screen ? static_cast<Word>(host_options().split_layout) : 1u);   // the Split Screen's layout
                 }
                 const Word config = engine_value(0x00416050, {skater_at(m_, global_word(m_, kPlayer0)).skater_resource().address});
                 if (mode != 1) {

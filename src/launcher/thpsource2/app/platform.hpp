@@ -30,6 +30,10 @@ bool start_batch(const std::filesystem::path& script, const std::string& argumen
 // This process's id (the update script waits for it to close)
 unsigned long current_process_id();
 
+// Windows' measurement system for the user's region (Settings > Time & language > Region): true for US units (the United States, Liberia, Myanmar), false for
+// metric or when Windows cannot say. The Stats units' default until the player picks one.
+bool region_uses_imperial();
+
 void open_in_explorer(const std::filesystem::path& path);
 // Explorer on the folder of `file`, with the file selected (a zip to drag into a web page: no hunting for it)
 void reveal_in_explorer(const std::filesystem::path& file);

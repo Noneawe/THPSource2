@@ -264,6 +264,16 @@ void FrontScreens::update_late(const Buttons& b, bool& leave, std::uint32_t& sou
             engine(0x004dc020, {1});
             break;
         }
+        if (host_options().split_screen) {
+            // the launcher's Split Screen: Trick Attack, Graffiti and Tag leave the level for the shell here; a split quick play goes to the end-of-run menu as the other
+            // modes do, where Retry plays again and Quit goes back to the launcher. The statistics' display cleared the time select's flag: set again, Retry keeps the time
+            if (host_options().split_time != 0) {
+                set_global_word(m_, 0x00568618, 1);
+            }
+            set_status(0x102e, 0xe);
+            engine(0x004dc020, {1});
+            break;
+        }
         leave = true;
         set_global_word(m_, 0x0056a8d0, 8);
         restart_comp_frig();

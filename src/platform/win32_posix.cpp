@@ -582,6 +582,9 @@ HANDLE CreateFileA(const char* path, DWORD access, DWORD, void*, DWORD dispositi
     const int fd = ::open(target.c_str(), flags, 0666);
     if (fd < 0) {
         fail_errno();
+        if (errno == EEXIST) {
+            t_error = ERROR_FILE_EXISTS;   // CREATE_NEW over a file that exists: CreateFile's own code (ERROR_ALREADY_EXISTS is CreateDirectory's)
+        }
         return INVALID_HANDLE_VALUE;
     }
     return new Handle{Handle::Kind::file, fd};
@@ -902,5 +905,12 @@ int _findnext32(intptr_t search, struct _finddata32_t* found) {
 int _findclose(intptr_t search) { return FindClose(reinterpret_cast<HANDLE>(search)) ? 0 : -1; }
 
 char* _getcwd(char* out, int size) { return ::getcwd(out, static_cast<std::size_t>(size)); }
+
+FILE* _wfopen(const wchar_t* path, const wchar_t* mode) {
+    if (path == nullptr || mode == nullptr) {
+        return nullptr;
+    }
+    return std::fopen(host_path(utf8_of(path).c_str()).c_str(), utf8_of(mode).c_str());
+}
 
 }  // extern "C"

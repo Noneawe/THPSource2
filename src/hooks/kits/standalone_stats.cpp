@@ -60,11 +60,19 @@ constexpr std::uint32_t kEntryKind = 0x10;
 constexpr std::uint32_t kEntrySwitch = 0x1c;
 constexpr std::uint32_t kSkaterBestComboTricks = 0x176;   // u16
 constexpr std::uint32_t kSkaterBestCombo = 0x178;
+constexpr std::uint32_t kSkaterScore = 0x16c;             // the run's score
 constexpr std::uint32_t kSkaterBestComboText = 0x17c;     // three 0x64-byte lines
 constexpr std::uint32_t kSkaterPerfect = 0x3078;
 constexpr std::uint32_t kSkaterSloppy = 0x307c;
 constexpr std::uint32_t kCareerRecords = 0x00568a6c;      // a character's career record, 0x104 bytes: +0x04 all cash earned
 constexpr std::uint32_t kCareerRecordSize = 0x104;
+constexpr std::uint32_t kSkaterSpecial = 0x2f70;      // the special meter while it is full (S12): its bits above the low 12
+constexpr std::uint32_t kGoalsGot = 0x0055fd7c;       // career: a bit per goal got this level (Career::count_things clears it at the level's start)
+constexpr std::uint32_t kLevelTable = 0x0053c1f8;     // the static level table: 0x1ac a level, ten goal rows of 0x18 from +0xb8, +0x10 the goal's text
+constexpr std::uint32_t kLevelStride = 0x1ac;
+constexpr std::uint32_t kGoalRows = 0xb8;
+constexpr std::uint32_t kGoalStride = 0x18;
+constexpr std::uint32_t kGoalText = 0x10;
 constexpr std::uint32_t kSkaterReach = 0x3300;         // the skater object is read up to here
 
 bool g_checked = false;
@@ -142,6 +150,14 @@ public:
             out[k] = static_cast<char>(retail<std::uint8_t>(player_ + kSkaterBestComboText + static_cast<std::uint32_t>(k)));
         }
     }
+    void goal_text(std::int32_t level, int goal, char* out, std::size_t size) const override {
+        out[0] = 0;
+        if (level < 0 || level > 12 || goal < 0 || goal > 9) {
+            return;
+        }
+        const std::uint32_t row = kLevelTable + static_cast<std::uint32_t>(level) * kLevelStride + kGoalRows + static_cast<std::uint32_t>(goal) * kGoalStride;
+        name(retail<std::uint32_t>(row + kGoalText), out, size);   // a string of the image, read as a trick's name is
+    }
 
 private:
     std::uint32_t player_;
@@ -187,9 +203,14 @@ void stats_each_poll() {
         s.sloppy = retail<std::uint32_t>(s.player + kSkaterSloppy);
         s.best_combo = retail<std::int32_t>(s.player + kSkaterBestCombo);
         s.best_combo_tricks = retail<std::uint16_t>(s.player + kSkaterBestComboTricks);
+        s.score = retail<std::uint32_t>(s.player + kSkaterScore);
         if (s.mode == 1 && s.skater >= 0 && s.skater < static_cast<std::int32_t>(opentony::scores::kSkaterNames.size())) {
             s.cash = retail<std::uint32_t>(kCareerRecords + static_cast<std::uint32_t>(s.skater) * kCareerRecordSize + 4);
         }
+        if (s.mode == 1) {
+            s.goals = retail<std::uint32_t>(kGoalsGot) & 0x3ffu;
+        }
+        s.special = (retail<std::uint32_t>(s.player + kSkaterSpecial) & 0xfffff000u) != 0;
     }
     const GuestStack stack(s.player);
     if (s.have_player) {

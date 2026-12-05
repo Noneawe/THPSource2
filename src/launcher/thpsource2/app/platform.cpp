@@ -302,6 +302,11 @@ bool start_batch(const fs::path& script, const std::string& argument, std::strin
     return true;
 }
 
+bool region_uses_imperial() {
+    wchar_t measure[4] = {};
+    return GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IMEASURE, measure, 4) > 0 && measure[0] == L'1';   // "0" metric, "1" US
+}
+
 unsigned long current_process_id() {
     return GetCurrentProcessId();
 }

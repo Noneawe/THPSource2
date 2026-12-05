@@ -23,8 +23,11 @@
 //  - distance: the horizontal length (x and z: y points down) between two skating polls that are not bailing, `dist`; on a rail the whole length, `grind_dist`. A step
 //    longer than kMaxUnitsPerSecond allows is a restart or a reset to a start point and is left out. In the game's units (the page shows metres at 291 a metre);
 //  - a streak is one unbroken stay in one of those (a pause does not break it, it only adds no time). Records `longest_grind_ms`, `longest_grind_dist`,
-//    `longest_manual_ms`, `longest_air_ms`. Hopping from one rail to the next goes through the air, so each rail is its own grind;
+//    `longest_manual_ms`, `longest_manual_dist` (the whole length of one manual, as a grind's), `longest_air_ms`. Hopping from one rail to the next goes through the air, so each rail is its own grind;
 //  - `highest_air`: the most an air streak rose above where it left the ground (the position at the poll before it), in units;
+//  - `biggest_drop`: the most an air streak fell from its highest point (the take-off counts) to where it landed (the first poll of a streak that is not the
+//    air and not a bail), in units. It counts once the landing has gone kDropSettleTicks without a bail: a bail at the landing, or before it, counts for nothing.
+//    A landing step faster than kMaxUnitsPerSecond (a reset to a start point while in the air) is no landing;
 //  - `top_speed`: the length of the velocity (Q12 units per 30 Hz frame at every frame rate, so units a second = |v| x 30 / 4096) held for at least a quarter of a
 //    second of game time: the lowest speed of the last 15 ticks, so a one-poll spike (a collision) never wins. In units a second;
 //  - `longest_clean_ms`: the most skating time between two bails (or the visit's start or end and a bail).
@@ -44,6 +47,21 @@
 //    taken when the points change (the skater is rebuilt at a Retry: the visit has it by then); the text with the Perfect / Sloppy markup ("~Perfect!]") cut out;
 //  - `cash` (career only): the growth of the character's all-cash-earned word (career record 0x00568a6c + character x 0x104, +0x04).
 //
+// Bailed lines (S11): at a poll where the bailed counter (+0x174) moved and the landed one did not, the copy of the stack is the line that was bailed. Each of its
+// tricks adds one to its `bailed` count (the trick line's sixth column) and its last trick one to `bailed_on` (the seventh): the trick the skater was doing.
+// When both counters move at one poll (seen once at 120 fps: a line landed and the next bailed in one frame), the landed line is counted and the bailed one is
+// not known: the bail counts in `bails` only. An entry named in square brackets is a gap however its kind reads ("[TABLE TRANSFER]" came as kind 0), so it
+// counts in `gaps` and its gap record, not as a trick; a name in braces is a special ("{layback grind}"), counted in `specials` as well as a trick.
+//
+// Career goals and the special meter (S12): in career, the bits of the goals-got word (0x0055fd7c: cleared at each level start by Career::count_things, set by
+// Career::give_goal for a goal the career record does not hold yet) that come on during the visit, each a `goal` record: value the milliseconds of skating
+// into the visit, text "N. " and the goal's words from the level table (0x0053c1f8 + level x 0x1ac + 0xb8 + goal x 0x18, +0x10 the text). `goals` counts them.
+// `special_ms` is the skating time with the special meter full (the skater's +0x2f70 above its low 12 bits: the trick recogniser allows a special only then).
+//
+// Where (S13): the skating time goes to the ride cell (kCellUnits square over x and z) of the position at the step's first poll, in a table of kCellCapacity
+// cells (no allocation in play; once full, time in new cells is not kept); a bail (+0x2f64 coming on) adds a spot at the position of the poll before, with what
+// the skater was doing, up to kBailSpotsMax. They are written at the close and at every kPlacesEvery-th checkpoint (they are long), as `cells` and `bails`.
+//
 // The combo board (docs/LAUNCHER.md, "Scores"): when a visit closes with a best combo and no cheat on at any of its polls, the combo sink (set_combo_sink) gets it
 // once: the score file's `combo` line. A checkpoint never calls it, so a visit gives one line however long it is.
 #pragma once
@@ -51,6 +69,7 @@
 #include "../../launcher/stats.hpp"
 #include "score_recorder.hpp"   // cheat_on: the same rule as the score file's (docs/LAUNCHER.md, "Scores")
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -72,10 +91,16 @@ constexpr std::int64_t kLongestStepTicks = 10 * 60;    // a step longer than thi
 constexpr std::int64_t kIdSpan = 10000;                // visits of one game start: id = start * kIdSpan + the visit's number
 constexpr double kMaxUnitsPerSecond = 6000.0;          // faster than this between two polls is a teleport (top speed ~2,100 units/s; a bail's throw ~3,600)
 constexpr std::uint32_t kSpeedHoldTicks = 15;          // a top speed counts when held for a quarter of a second
+constexpr std::uint32_t kDropSettleTicks = 30;         // a drop counts when half a second after its landing has gone without a bail
 constexpr double kQ12 = 4096.0;
 constexpr std::uint32_t kStackMax = 200;               // the trick stack's entries (Panel, hud_panel.hpp)
 constexpr std::size_t kNameMax = 64;                   // a trick's or a gap's name is read up to this many bytes
 constexpr std::size_t kComboTextMax = 3 * 0x64;        // the best combo's three lines
+constexpr std::int32_t kCellUnits = 582;               // a ride cell: about 2 m at 291 units a metre (S13)
+constexpr std::size_t kCellCapacity = 4096;            // cells a visit keeps (the Hangar is about 43 x 28 of them)
+constexpr std::size_t kBailSpotsMax = 500;             // bail spots a visit keeps
+constexpr std::int64_t kPlacesEvery = 5;               // the places are written at every 5th checkpoint (5 minutes of skating) and at the close
+constexpr int kGoalCount = 10;                         // goals a level has (career.hpp: ten rows)
 
 // One entry of the trick stack as read from the game
 struct StackEntry {
@@ -94,6 +119,12 @@ public:
     virtual void name(std::uint32_t name_ptr, char* out, std::size_t size) const = 0;
     // the best combo's three lines (+0x17c), each 0x64 bytes
     virtual void best_combo_text(char* out, std::size_t size) const = 0;
+    // a career goal's words (the level table's row `goal` of `level`), at most `size - 1` bytes, ends in a 0 (S12); empty when it cannot be read
+    virtual void goal_text(std::int32_t /*level*/, int /*goal*/, char* out, std::size_t size) const {
+        if (size > 0) {
+            out[0] = 0;
+        }
+    }
 };
 
 // What one poll read. The player's fields are only filled (`have_player`) when the loop is running and the player word is not 0.
@@ -126,7 +157,11 @@ struct Sample {
     std::uint32_t sloppy = 0;         // player +0x307c
     std::int32_t best_combo = 0;      // player +0x178: the best line's points this level loop
     std::uint32_t best_combo_tricks = 0;   // player +0x176 (u16)
+    std::uint32_t score = 0;          // player +0x16c: the run's score (0 again at a Retry or a new run)
     std::uint32_t cash = 0;           // career only: the character's all cash earned (0x00568a6c + character x 0x104 + 4)
+    // goals and the special meter (S12)
+    std::uint32_t goals = 0;          // career only: 0x0055fd7c, a bit per goal got this level
+    bool special = false;             // player +0x2f70 & 0xfffff000: the special meter is full
     const StackReader* stack = nullptr;
 };
 
@@ -275,8 +310,14 @@ private:
         streak_ticks_ = 0;
         streak_grind_ = 0.0;
         best_grind_dist_ = 0.0;
+        streak_manual_ = 0.0;
+        best_manual_dist_ = 0.0;
         takeoff_y_ = 0;
         highest_air_ = 0.0;
+        peak_y_ = 0;
+        drop_pending_ = 0.0;
+        drop_since_ = 0;
+        biggest_drop_ = 0.0;
         speeds_ = 0;
         top_speed_ = 0.0;
         clean_ticks_ = 0;
@@ -300,11 +341,25 @@ private:
         longest_line_ = 0;
         longest_line_text_.clear();
         combo_seen_ = s.best_combo;   // the skater is new at a level start (0); what is there now is not this visit's to claim
+        score_seen_ = s.score;        // likewise the score
+        points_ = 0;
         best_combo_ = 0;
         best_combo_tricks_ = 0;
         best_combo_text_.clear();
         cash_seen_ = s.cash;
         cash_ = 0;
+        bailed_lines_ = 0;
+        specials_ = 0;
+        goals_seen_ = s.goals;   // 0 at a level start; what is there now is not this visit's to claim
+        goals_.clear();
+        special_ticks_ = 0;
+        prev_special_ = false;
+        for (CellSlot& c : cells_) {
+            c.used = false;
+        }
+        cells_used_ = 0;
+        spots_used_ = 0;
+        checkpoints_ = 0;
     }
 
     void step(const Sample& s) {
@@ -322,12 +377,35 @@ private:
         const std::uint32_t bailed_growth = s.bailed >= bailed_ ? s.bailed - bailed_ : s.bailed;
         tricks_ += landed_growth;
         bails_ += bailed_growth;
-        trick_lines(s, landed_growth);
+        trick_lines(s, landed_growth, bailed_growth);
         landed_ = s.landed;
         bailed_ = s.bailed;
+        goals(s);
         if (ticks_ - checkpoint_ticks_ >= kCheckpointTicks) {
             checkpoint_ticks_ = ticks_;
-            write();
+            ++checkpoints_;
+            write(checkpoints_ % kPlacesEvery == 0);
+        }
+    }
+
+    // Career goals that came on at this poll (S12): the time into the visit and the goal's words
+    void goals(const Sample& s) {
+        if (mode_ != 1) {
+            return;
+        }
+        const std::uint32_t fresh = s.goals & ~goals_seen_;
+        goals_seen_ |= s.goals;
+        for (int goal = 0; goal < kGoalCount && fresh != 0; ++goal) {
+            if ((fresh & (1u << goal)) == 0) {
+                continue;
+            }
+            char words[kNameMax] = {};
+            if (s.stack != nullptr) {
+                s.stack->goal_text(level_, goal, words, sizeof words);
+                words[sizeof words - 1] = 0;
+            }
+            const std::string text = stats::detail::clean(words);
+            goals_.push_back(stats::Record{stats::kGoalKey, ticks_to_millis(ticks_), std::to_string(goal) + ". " + (text.empty() ? "Goal " + std::to_string(goal + 1) : text)});
         }
     }
 
@@ -344,6 +422,12 @@ private:
         }
         ticks_ += delta;
         doing_ticks_[static_cast<int>(prev_doing_)] += delta;
+        if (prev_special_) {
+            special_ticks_ += delta;
+        }
+        if (delta > 0 && prev_doing_ != Doing::none) {
+            ride(prev_pos_, delta);   // the step's time where the skater was at its start
+        }
         if (prev_doing_ == streak_ && streak_ != Doing::none) {
             streak_ticks_ += delta;
             best_streak_[static_cast<int>(streak_)] = (std::max)(best_streak_[static_cast<int>(streak_)], streak_ticks_);
@@ -368,16 +452,43 @@ private:
                         streak_grind_ += whole / kQ12;
                         best_grind_dist_ = (std::max)(best_grind_dist_, streak_grind_);
                     }
+                } else if (prev_doing_ == Doing::manual && streak_ == Doing::manual) {
+                    streak_manual_ += whole / kQ12;
+                    best_manual_dist_ = (std::max)(best_manual_dist_, streak_manual_);
                 }
             }
         }
+        // a drop waiting on its landing: a bail drops it; half a second clean keeps it
+        if (drop_pending_ > 0.0) {
+            if (bailing) {
+                drop_pending_ = 0.0;
+            } else if (static_cast<std::int64_t>(s.game_time) - static_cast<std::int64_t>(drop_since_) >= kDropSettleTicks) {
+                biggest_drop_ = (std::max)(biggest_drop_, drop_pending_);
+                drop_pending_ = 0.0;
+            }
+        }
         if (now != streak_) {   // a new streak; the air's take-off is where the skater was at the poll before
+            if (streak_ == Doing::air && now != Doing::none && prev_skating_ && prev_doing_ == Doing::air && delta <= kLongestStepTicks) {   // a landing
+                const double dx = static_cast<double>(s.pos[0]) - prev_pos_[0];
+                const double dy = static_cast<double>(s.pos[1]) - prev_pos_[1];
+                const double dz = static_cast<double>(s.pos[2]) - prev_pos_[2];
+                const double limit = kMaxUnitsPerSecond * kQ12 * static_cast<double>((std::max)(delta, std::int64_t{1})) / kTicksPerSecond;
+                const double fell = (static_cast<double>(s.pos[1]) - peak_y_) / kQ12;   // y points down
+                if (std::sqrt(dx * dx + dy * dy + dz * dz) <= limit && fell > 0.0) {
+                    biggest_drop_ = (std::max)(biggest_drop_, drop_pending_);   // one still waiting was not bailed: it reached this next landing
+                    drop_pending_ = fell;
+                    drop_since_ = s.game_time;
+                }
+            }
             streak_ = now;
             streak_ticks_ = 0;
             streak_grind_ = 0.0;
+            streak_manual_ = 0.0;
             takeoff_y_ = prev_skating_ ? prev_pos_[1] : s.pos[1];
+            peak_y_ = (std::min)(takeoff_y_, s.pos[1]);
         }
         if (now == Doing::air) {
+            peak_y_ = (std::min)(peak_y_, s.pos[1]);
             highest_air_ = (std::max)(highest_air_, (static_cast<double>(takeoff_y_) - s.pos[1]) / kQ12);   // y points down
         }
         // the top speed: the lowest of the last quarter second's speeds, once a quarter second of them is there
@@ -405,27 +516,68 @@ private:
         }
         if (bailing && !prev_bailing_) {
             clean_ticks_ = 0;
+            // where: the poll before (the bail's own poll has the skater thrown), and what they were doing then
+            const std::array<std::int32_t, 3>& at = prev_skating_ ? prev_pos_ : s.pos;
+            if (spots_used_ < kBailSpotsMax) {
+                spots_[spots_used_++] = stats::Spot{at[0] >> 12, at[2] >> 12, doing_letter(prev_skating_ ? prev_doing_ : Doing::none)};
+            }
         }
         prev_doing_ = now;
         prev_bailing_ = bailing;
+        prev_special_ = s.special;
         prev_pos_ = s.pos;
     }
 
+    static char doing_letter(Doing d) {
+        switch (d) {
+            case Doing::ground: return 'g';
+            case Doing::manual: return 'm';
+            case Doing::air: return 'a';
+            case Doing::grind: return 'r';
+            case Doing::wall: return 'w';
+            case Doing::lip: return 'l';
+            default: return '-';
+        }
+    }
+
+    // `ticks` of skating at a Q12 position into its ride cell: a fixed table, open addressing; a new cell once the table is full is not kept
+    void ride(const std::array<std::int32_t, 3>& pos, std::int64_t ticks) {
+        const std::int32_t cx = stats::cell_of(pos[0] >> 12, kCellUnits), cz = stats::cell_of(pos[2] >> 12, kCellUnits);
+        std::size_t at = (static_cast<std::uint32_t>(cx) * 73856093u ^ static_cast<std::uint32_t>(cz) * 19349663u) % kCellCapacity;
+        for (std::size_t probe = 0; probe < kCellCapacity; ++probe, at = (at + 1) % kCellCapacity) {
+            CellSlot& c = cells_[at];
+            if (c.used && c.cx == cx && c.cz == cz) {
+                c.ticks += ticks;
+                return;
+            }
+            if (!c.used) {
+                if (cells_used_ * 10 >= kCellCapacity * 9) {
+                    return;   // nine tenths full: keep the probes short, and the cells already there
+                }
+                c = CellSlot{cx, cz, ticks, true};
+                ++cells_used_;
+                return;
+            }
+        }
+    }
+
     // The trick stack at a poll: a landed line is counted, then the copy is brought up to date (S5)
-    void trick_lines(const Sample& s, std::uint32_t landed_growth) {
+    void trick_lines(const Sample& s, std::uint32_t landed_growth, std::uint32_t bailed_growth) {
         const std::uint32_t count = s.stack_count <= kStackMax ? s.stack_count : 0;
+        if (bailed_growth > 0 && landed_growth == 0) {
+            bail_line(held_count_);   // the copy of the poll before is the line that was bailed (S11)
+        }
         if (landed_growth > 0 && s.stack != nullptr) {
             std::uint32_t n = (std::min)(landed_growth, kStackMax);
-            if (count == 0) {
+            if (count == 0 && bailed_growth == 0) {
                 for (std::uint32_t k = 0; k < n; ++k) {   // the line is still in memory: read it whole, an entry of the landing frame too
                     refresh(*s.stack, k);
                 }
             } else {
-                n = (std::min)(n, held_count_);   // a new line has begun over entry 0: the copy of the last poll
+                n = (std::min)(n, held_count_);   // a new line has begun over entry 0 (and, with a bail at the same poll, ended): the copy of the last poll
             }
             land(n);
         }
-        // a bailed line (+0x174 moved) counts for nothing but `bails`: the copy is simply replaced
         if (s.stack != nullptr) {
             for (std::uint32_t k = 0; k < count; ++k) {
                 refresh(*s.stack, k);
@@ -451,6 +603,9 @@ private:
                 best_combo_text_ = std::to_string(s.best_combo_tricks) + (s.best_combo_tricks == 1 ? " trick" : " tricks") + (names.empty() ? "" : ": " + names);
             }
         }
+        // `points`: every point the score gained in the visit (a score that went down was a new run: its points count from there)
+        points_ += s.score >= score_seen_ ? s.score - score_seen_ : s.score;   // (a run's score starts at 0)
+        score_seen_ = s.score;
         if (mode_ == 1 && s.cash > cash_seen_) {
             cash_ += s.cash - cash_seen_;
         }
@@ -484,7 +639,7 @@ private:
         for (std::uint32_t k = 0; k < n; ++k) {
             const Held& h = held_[k];
             const std::string name = stats::detail::clean(h.name.data());
-            if (h.kind == 2) {
+            if (is_gap(h.kind, name)) {
                 ++gaps_;
                 if (!name.empty()) {
                     count_name(gaps_seen_, gap_at_, name, false);
@@ -493,6 +648,7 @@ private:
             }
             ++tricks;
             switched_ += h.switched ? 1 : 0;
+            specials_ += stats::is_special_name(name) ? 1 : 0;
             if (!name.empty()) {
                 count_name(tricks_seen_, trick_at_, name, h.switched);
             }
@@ -508,15 +664,47 @@ private:
         }
     }
 
-    static void count_name(std::vector<stats::Trick>& seen, std::map<std::string, std::size_t>& at, const std::string& name, bool switched) {
+    // a gap: kind 2, or a name in square brackets (some gaps come as an ordinary entry)
+    static bool is_gap(std::int32_t kind, const std::string& name) { return kind == 2 || stats::is_gap_name(name); }
+
+    static stats::Trick& named(std::vector<stats::Trick>& seen, std::map<std::string, std::size_t>& at, const std::string& name) {
         const std::string key = stats::detail::lower(name);
         auto found = at.find(key);
         if (found == at.end()) {
             found = at.emplace(key, seen.size()).first;
-            seen.push_back(stats::Trick{name, 0, 0});
+            seen.push_back(stats::Trick{name, 0, 0, 0, 0});
         }
-        ++seen[found->second].landed;
-        seen[found->second].switched += switched ? 1 : 0;
+        return seen[found->second];
+    }
+
+    static void count_name(std::vector<stats::Trick>& seen, std::map<std::string, std::size_t>& at, const std::string& name, bool switched) {
+        stats::Trick& t = named(seen, at, name);
+        ++t.landed;
+        t.switched += switched ? 1 : 0;
+    }
+
+    // a bailed line of the copy's first `n` entries (S11): each trick one try, the last one the trick bailed on; gaps are not tricks
+    void bail_line(std::uint32_t n) {
+        int last = -1;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            const std::string name = stats::detail::clean(held_[k].name.data());
+            if (!name.empty() && !is_gap(held_[k].kind, name)) {
+                last = static_cast<int>(k);
+            }
+        }
+        if (last < 0) {
+            return;
+        }
+        ++bailed_lines_;
+        for (std::uint32_t k = 0; k <= static_cast<std::uint32_t>(last); ++k) {
+            const std::string name = stats::detail::clean(held_[k].name.data());
+            if (name.empty() || is_gap(held_[k].kind, name)) {
+                continue;
+            }
+            stats::Trick& t = named(tricks_seen_, trick_at_, name);
+            ++t.bailed;
+            t.bailed_on += static_cast<int>(k) == last ? 1 : 0;
+        }
     }
 
     void close() {
@@ -528,7 +716,7 @@ private:
         if (!wrote_ && ticks_ < kShortVisitTicks && tricks_ == 0 && bails_ == 0) {
             return;   // opened and left again: nothing to keep
         }
-        write();
+        write(true);
         if (best_combo_ > 0 && !visit_.cheat && combo_sink_) {
             combo_sink_(level_, skater_, best_combo_, best_combo_tricks_);
         }
@@ -537,7 +725,8 @@ private:
     std::int64_t doing_millis(Doing d) const { return ticks_to_millis(doing_ticks_[static_cast<int>(d)]); }
     std::int64_t best_millis(Doing d) const { return ticks_to_millis(best_streak_[static_cast<int>(d)]); }
 
-    void write() {
+    // `places`: the ride cells and the bail spots too (the close, and every kPlacesEvery-th checkpoint)
+    void write(bool places) {
         visit_.millis = ticks_to_millis(ticks_);
         visit_.counters["tricks"] = tricks_;
         visit_.counters["bails"] = bails_;
@@ -550,12 +739,16 @@ private:
         visit_.counters["dist"] = static_cast<std::int64_t>(dist_);
         visit_.counters["grind_dist"] = static_cast<std::int64_t>(grind_dist_);
         visit_.counters["lines_landed"] = lines_landed_;
+        visit_.counters["points"] = points_;
         visit_.counters["gaps"] = gaps_;
         visit_.counters["switch"] = switched_;
         visit_.counters["perfect"] = perfect_;
         visit_.counters["sloppy"] = sloppy_;
+        visit_.counters["specials"] = specials_;
+        visit_.counters["special_ms"] = ticks_to_millis(special_ticks_);
         if (mode_ == 1) {
             visit_.counters["cash"] = cash_;
+            visit_.counters["goals"] = static_cast<std::int64_t>(goals_.size());
         }
         visit_.tricks = tricks_seen_;
         visit_.records.clear();
@@ -563,9 +756,11 @@ private:
             {"longest_grind_ms", best_millis(Doing::grind)},
             {"longest_grind_dist", static_cast<std::int64_t>(best_grind_dist_)},
             {"longest_manual_ms", best_millis(Doing::manual)},
+            {"longest_manual_dist", static_cast<std::int64_t>(best_manual_dist_)},
             {"longest_air_ms", best_millis(Doing::air)},
             {"highest_air", static_cast<std::int64_t>(highest_air_)},
-            {"top_speed", static_cast<std::int64_t>(top_speed_)},
+            {"top_speed", static_cast<std::int64_t>(top_speed_)},   // kept in the file; the Stats pages no longer show it (2026-12-03)
+            {"biggest_drop", static_cast<std::int64_t>(biggest_drop_)},
             {"longest_clean_ms", ticks_to_millis(best_clean_)},
         };
         for (const auto& [key, value] : records) {
@@ -581,6 +776,23 @@ private:
         }
         for (const stats::Trick& g : gaps_seen_) {
             visit_.records.push_back(stats::Record{stats::kGapKey, g.landed, g.name});
+        }
+        for (const stats::Record& g : goals_) {
+            visit_.records.push_back(g);
+        }
+        visit_.cell_size = 0;
+        visit_.cells.clear();
+        visit_.bail_spots.clear();
+        if (places) {
+            visit_.cell_size = kCellUnits;
+            for (const CellSlot& c : cells_) {
+                const std::int64_t ms = c.used ? ticks_to_millis(c.ticks) : 0;
+                if (ms > 0) {
+                    visit_.cells.push_back(stats::Cell{c.cx, c.cz, ms});
+                }
+            }
+            std::sort(visit_.cells.begin(), visit_.cells.end(), [](const stats::Cell& a, const stats::Cell& b) { return a.cz != b.cz ? a.cz < b.cz : a.cx < b.cx; });
+            visit_.bail_spots.assign(spots_.begin(), spots_.begin() + static_cast<std::ptrdiff_t>(spots_used_));
         }
         std::string error;
         if (stats::append(file_, visit_, &error)) {
@@ -630,8 +842,14 @@ private:
     std::int64_t streak_ticks_ = 0;
     double streak_grind_ = 0.0;
     double best_grind_dist_ = 0.0;
+    double streak_manual_ = 0.0;
+    double best_manual_dist_ = 0.0;
     std::int32_t takeoff_y_ = 0;
     double highest_air_ = 0.0;
+    std::int32_t peak_y_ = 0;          // the air streak's highest point (the least y), Q12
+    double drop_pending_ = 0.0;        // a landed drop waiting out kDropSettleTicks, units
+    std::uint32_t drop_since_ = 0;     // its landing's game time
+    double biggest_drop_ = 0.0;
     std::array<SpeedAt, 256> speed_ring_{};   // a quarter second at up to 1,000 polls a second
     std::size_t speed_next_ = 0;
     std::size_t speeds_ = 0;
@@ -668,6 +886,34 @@ private:
     ComboSink combo_sink_;
     std::uint32_t cash_seen_ = 0;
     std::int64_t cash_ = 0;
+
+    // bailed lines, specials, goals (S11, S12)
+    std::int64_t bailed_lines_ = 0;
+    std::int64_t specials_ = 0;
+    std::uint32_t goals_seen_ = 0;
+    std::vector<stats::Record> goals_;
+    std::int64_t special_ticks_ = 0;
+    bool prev_special_ = false;
+
+    // where (S13)
+    struct CellSlot {
+        std::int32_t cx = 0;
+        std::int32_t cz = 0;
+        std::int64_t ticks = 0;
+        bool used = false;
+    };
+    std::array<CellSlot, kCellCapacity> cells_{};
+    std::size_t cells_used_ = 0;
+    std::array<stats::Spot, kBailSpotsMax> spots_{};
+    std::size_t spots_used_ = 0;
+    std::int64_t checkpoints_ = 0;
+    std::uint32_t score_seen_ = 0;
+    std::int64_t points_ = 0;
+
+public:
+    // for the test: the cells in use and the spots kept
+    std::size_t cells_used() const { return cells_used_; }
+    std::size_t spots_used() const { return spots_used_; }
 };
 
 }  // namespace opentony::kitdll::statscol

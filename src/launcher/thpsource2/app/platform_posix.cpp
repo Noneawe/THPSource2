@@ -3,6 +3,8 @@
 #include "platform.hpp"
 
 #include <fcntl.h>
+#include <langinfo.h>
+#include <locale.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -298,6 +300,18 @@ bool zip_folder(const fs::path& folder, const fs::path& zip_file, std::string& e
 bool start_batch(const fs::path& script, const std::string&, std::string& error) {
     error = "The launcher cannot update itself on Linux yet (" + script.filename().string() + " is a Windows script): download the release instead.";
     return false;
+}
+
+// the region's measurement system as the locale has it (LC_MEASUREMENT, else LC_ALL / LANG): glibc's 1 is metric, 2 US units. A locale it cannot load is metric
+bool region_uses_imperial() {
+    const locale_t user = newlocale(LC_MEASUREMENT_MASK, "", static_cast<locale_t>(nullptr));
+    if (user == static_cast<locale_t>(nullptr)) {
+        return false;
+    }
+    const char* measure = nl_langinfo_l(_NL_MEASUREMENT_MEASUREMENT, user);
+    const bool imperial = measure != nullptr && measure[0] == 2;
+    freelocale(user);
+    return imperial;
 }
 
 unsigned long current_process_id() {

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -15,6 +16,9 @@ struct HostOptions {
     bool retail_fixes = false;
     bool unlock_movies = false;   // the movie list (OptionsScreen::movie_unlocked) offers every movie that exists, not only those the career has earned
     bool disable_controls = false;   // Options > Player and Display controls (the pad and key mapping screens) are greyed and answer with the error sound: the player's launcher has its own
+    // The main menu wheel's Multiplayer entry (row 0, answer 0x27, the network lobby) is dimmed and answers with the error sound: retail's own state for it with no second
+    // pad (MainMenu::poll_to, wheel_update). The network game does not work; the launcher has the Split Screen.
+    bool disable_multiplayer = false;
     int default_camera = 0;       // the in-level camera the game starts each level on: 0 its first position, 1 the second (the one the pad's view toggle switches to)
     // What the host asks of the level in play, answered by the front end's update (FrontScreens::update) at its next frame; the game's own behaviour with none:
     //   1 pause: puts up the pause menu as the Start button does (the window lost its focus)
@@ -27,6 +31,26 @@ struct HostOptions {
     // menu, once confirmed, sets quit_to_launcher, and the host ends the program at its next poll (the launcher comes back, as with the Quit hotkey).
     bool quick_play = false;
     bool quit_to_launcher = false;
+    // The launcher's Split Screen (OT_SPLIT_SCREEN; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The game's split screen is
+    // switched off by CoreKit::display, which writes layout 0 to the viewport word every frame; with split_screen it keeps the word LaunchGame set (never one it did not:
+    // Horse's one view has a single skater, and a second view of a null player faults). LaunchGame sets split_layout (1 side by side, 2 top / bottom) where retail sets 1.
+    // The rules the game asks for in the level are answered before it: split_time (ticks, 0: the game asks) goes to 0x005685fc with the time select's flag 0x00568618 set,
+    // and split_word (Horse, 1..10 letters, empty: the game asks) to the word entry's words with 0x0056a8c0 set. The results screen of Trick Attack, Graffiti and Tag goes
+    // to the end-of-run menu (Retry plays again, Quit goes back to the launcher) instead of the shell, and the end menu's Main Menu is greyed.
+    // The level's music plays as in a single session (CoreKit::game_level_loop and game_display; retail stops it in modes 5..9).
+    bool split_screen = false;
+    int split_layout = 1;
+    std::uint32_t split_time = 0;
+    std::string split_word;
+    // Called once a frame by CoreKit::game_display just before the level is drawn, when set (the Split Screen's new modes, standalone_split.cpp): the input poll comes
+    // before the frame's play, so a score word the host keeps would otherwise be drawn for one frame as the play left it (a landed line's points added). Null: nothing.
+    void (*before_level_draw)() = nullptr;
+    // The Split Screen's Gap Hunt: the score block's label reads GAPS (text where the SCORE sprite goes; Panel::display_score). Its number is the score
+    // word, which the host keeps at the gaps found.
+    bool hud_gaps_label = false;
+    // The Split Screen's Combo Duel and Gap Hunt keep the score word themselves (before_level_draw): the HUD's score lets a landed line's points run out a step a frame
+    // (the trick's points under its name show as long as ever) without adding them to the word, or the number would flash up by a step at each landing.
+    bool hud_score_kept = false;
     // The goals screen (the career's level checklist, GoalScreens::goals_run) is up and waiting for the player. A Goals Speed Run waits there for Play instead of passing
     // the screen by itself (standalone_options.cpp); its clock starts once the screen is gone. In a quick start the screen's Back goes to the launcher, not to the shell.
     bool goals_screen_up = false;
@@ -67,6 +91,8 @@ struct HostOptions {
         std::uint32_t end = 0;
         float fx = 0.5f;            // where Panel::display put the element, as a part of the picture's width and height (its x of 512 and y of 240 PlayStation units)
         float fy = 0.5f;
+        int half = 0;               // the Split Screen side by side: 1 the element is in the left half's view, 2 the right's (placed within that half); 0 the whole picture
+        float lay_fx = -1.0f;       // where it is laid out, if not at fx (a part of the width): the right player's score, drawn where the game puts it, is placed as the left one's
         bool placed = false;        // the point below is known (worked out by the first of its primitives that is drawn)
         float from_x = 0.0f;        // the element's point in the game's own layout, and where it goes: x' = to_x + (x - from_x) * scale, the same for y
         float to_x = 0.0f;
@@ -74,6 +100,10 @@ struct HostOptions {
         float to_y = 0.0f;
     };
     std::vector<HudGroup> hud_groups;
+    // Panel::display sets it while the horse game's words are drawn into a laid-out HUD (Horse_DisplayWords draws both players' at once): the words then record each
+    // player's label and letters as an element of its own, so the second player's follow the right edge as the first's follow the left, instead of riding along with the
+    // first's group into the clock. Read only inside the runtime's own module, like hud_groups.
+    bool hud_horse_words = false;
     // The host's own banner messages that are laid out with the HUD (the song's name, standalone_music.cpp): Mess::display records a message whose text is at `text` as one
     // more element of hud_groups about (x, y) in the 512 x 240 units of the layout, so on a wide picture it follows the anchor, size and margin like the score does. The
     // game's own messages are not touched. Set once by the host; read only inside the runtime's own module, like hud_groups.

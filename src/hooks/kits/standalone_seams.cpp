@@ -408,9 +408,31 @@ std::uint32_t log_text(const Args& args, const std::string& text) {
     } else if (!text.empty()) {
         std::fprintf(stderr, "game: %s\n", text.c_str());
     } else if (!args.empty()) {
-        // the call's argument words beyond the format are not passed to the seam: the format itself (its conversions unfilled) tells what the game said
+        // most ports report only the format (its conversions stay unfilled); one that passes the values after it, as the retail call pushes them, gets them filled
         std::string format;
-        if (const char* guest = arena::readable_text(args[0]); guest != nullptr) {
+        if (const char* guest = arena::readable_text(args[0]); guest != nullptr && args.size() > 1) {
+            std::size_t next = 1;
+            try {
+                format = runtime::guest::format(guest, {[&args, &next]() -> std::uint32_t {
+                                                            if (next >= args.size()) {
+                                                                throw runtime::ServiceFault("printf_log: more conversions than values");
+                                                            }
+                                                            return args[next++];
+                                                        },
+                                                        [](std::uint32_t address) { return arena::readable_text(address); }});
+            } catch (const std::exception&) {
+                format.clear();
+            }
+            for (char& c : format) {
+                if (c == '\n' || c == '\r' || c == '\t') {
+                    c = ' ';
+                }
+            }
+            while (!format.empty() && format.back() == ' ') {
+                format.pop_back();
+            }
+        }
+        if (const char* guest = arena::readable_text(args[0]); guest != nullptr && format.empty()) {
             for (std::size_t k = 0; guest[k] != '\0' && k < 200; ++k) {
                 const char c = guest[k];
                 format.push_back(c == '\n' || c == '\r' || c == '\t' ? ' ' : c);

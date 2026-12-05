@@ -57,7 +57,7 @@ typedef struct OtHalSdlVideoOptions {
     const char *texture_pack;  /* (up to four folders joined by '|': the first that holds a key supplies its picture) a folder of <key>.png files (texture_key_hash.h): a texture the game uploads whole whose key is there is drawn from that picture, larger than
                                the game's own, which it keeps believing in (its size, a sprite's source rectangle). A miss, an unreadable file or a size that does not fit
                                (not the same shape, smaller, over 1024 on a side) draws the original. 0 or "" = off: nothing is hashed or read. Copied */
-    int32_t texture_pack_log;  /* 1, with a pack: one stdout line `video: pack use: <key> <w>x<h> replaced|missed 2d|world` the first time each hashed texture is drawn in 2D and in the world */
+    int32_t texture_pack_log;  /* 1, with a pack: one stdout line `video: pack use: <key> <w>x<h> replaced|missed 2d|world` the first time each hashed texture is drawn in 2D and in the world, and again (`replaced`) when a picture decoded on the worker thread is applied after it was logged `missed` */
     int32_t time_draws;        /* 1: the stats' draw_us and swap_us count the time spent in video_draw and in the swap (a measurement; the default makes no timer call) */
     int32_t ambient_occlusion; /* an experiment: 0 off, 1 low (8 taps), 2 high (12 taps). The depth buffer becomes a texture; once per viewport, before the first 2D draw that follows a world
                                draw (and at a depth clear and at the present), a half-resolution occlusion pass over a copy of the depth darkens the colour where surfaces meet.

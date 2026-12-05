@@ -6,6 +6,8 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <random>
+#include <span>
 
 namespace thpsource2 {
 
@@ -177,6 +179,25 @@ std::optional<TrickCatalog> TrickCatalog::load(const std::filesystem::path& tric
     return from_image(std::move(image), error);
 }
 
+namespace {
+// A trick's base score: the word of the first score command (0x0a, which the script's 0x0c then puts on the trick stack with the name of 0x0b) in its script,
+// walked command by command (TrickScript_CommandSize) to the script's end (0x07) or a bounded number of commands
+int script_points(std::span<const std::uint8_t> image, std::size_t at) {
+    for (int step = 0; step < 512 && at + 2 < image.size(); ++step) {
+        const std::uint8_t c = image[at];
+        if (c == 0x0a) {
+            return static_cast<std::int16_t>(image[at + 1] | (image[at + 2] << 8));
+        }
+        const std::size_t next = rt::trick_command_size(image, at);
+        if (next <= at) {
+            break;
+        }
+        at = next;
+    }
+    return 0;
+}
+}  // namespace
+
 std::optional<TrickCatalog> TrickCatalog::from_image(std::vector<std::uint8_t> image, std::string& error) {
     TrickCatalog catalog;
     try {
@@ -188,6 +209,7 @@ std::optional<TrickCatalog> TrickCatalog::from_image(std::vector<std::uint8_t> i
             info.flags = record.flags;
             info.kind = kind_of(record.flags);
             info.special = (record.flags & kFlagSpecial) != 0;
+            info.points = script_points(image, record.source);
             catalog.tricks_.push_back(std::move(info));
         }
         for (int skater = 0; skater < 20; ++skater) {
@@ -255,6 +277,81 @@ bool TrickCatalog::fits_special(int special_combo, int trick) const {
     const std::uint16_t flags = tricks_[static_cast<std::size_t>(trick)].flags;
     const bool grind_button = special_trick_combos()[static_cast<std::size_t>(special_combo)].button == kGrindButton;
     return (flags & kFlagSpecial) != 0 && ((flags & (kFlagGrind | kFlagLip)) != 0) == grind_button;
+}
+
+void TrickCatalog::shuffle(TrickSet& set, TrickPage page, std::uint32_t seed) const {
+    std::mt19937 random(seed);
+    std::vector<int> pool(tricks_.size());
+    for (std::size_t t = 0; t < pool.size(); ++t) {
+        pool[t] = static_cast<int>(t);
+    }
+    std::shuffle(pool.begin(), pool.end(), random);
+    std::vector<bool> used(tricks_.size(), false);
+    // the first unused trick of the shuffled list that `fits` and is not `current`; failing that, `current` itself when it fits; -1 for none
+    const auto pick = [&](const auto& fits, int current) {
+        for (const int t : pool) {
+            if (!used[static_cast<std::size_t>(t)] && t != current && fits(t)) {
+                return t;
+            }
+        }
+        return current >= 0 && !used[static_cast<std::size_t>(current)] && fits(current) ? current : -1;
+    };
+    if (page != TrickPage::Special) {
+        const TrickKind kind = page == TrickPage::Flip ? TrickKind::Flip : page == TrickPage::Grab ? TrickKind::Grab : page == TrickPage::Lip ? TrickKind::Lip : TrickKind::Grind;
+        for (std::size_t k = 0; k < kTrickCombos; ++k) {
+            if (trick_combos()[k].page != page) {   // an empty row gets a trick too
+                continue;
+            }
+            const int current = find_trick(set.combos[k]);
+            const int chosen = pick([&](int t) { return tricks_[static_cast<std::size_t>(t)].kind == kind && fits(static_cast<int>(k), t); }, current);
+            if (chosen >= 0) {
+                used[static_cast<std::size_t>(chosen)] = true;
+                set.combos[k] = tricks_[static_cast<std::size_t>(chosen)].name;
+            }
+        }
+        return;
+    }
+    const auto group = [](TrickKind kind) { return kind == TrickKind::Flip || kind == TrickKind::Grab ? TrickKind::Flip : kind; };   // the air is one kind
+    // an empty slot gets buttons first: a random combination no other slot has
+    std::vector<bool> combo_used(kSpecialCombos, false);
+    for (const TrickSet::Special& special : set.specials) {
+        if (const int combo = find_special_combo(special.combo); combo >= 0) {
+            combo_used[static_cast<std::size_t>(combo)] = true;
+        }
+    }
+    std::vector<int> combo_pool(kSpecialCombos);
+    for (std::size_t c = 0; c < combo_pool.size(); ++c) {
+        combo_pool[c] = static_cast<int>(c);
+    }
+    std::shuffle(combo_pool.begin(), combo_pool.end(), random);
+    for (TrickSet::Special& special : set.specials) {
+        if (find_special_combo(special.combo) >= 0) {
+            continue;
+        }
+        for (const int c : combo_pool) {
+            if (!combo_used[static_cast<std::size_t>(c)]) {
+                combo_used[static_cast<std::size_t>(c)] = true;
+                special.combo = special_trick_combos()[static_cast<std::size_t>(c)].key;
+                special.trick.clear();
+                break;
+            }
+        }
+    }
+    for (TrickSet::Special& special : set.specials) {
+        const int combo = find_special_combo(special.combo);
+        const int current = special.trick.empty() ? -1 : find_trick(special.trick);
+        if (combo < 0) {
+            continue;
+        }
+        // a slot with a trick keeps its kind; an empty one takes any special its buttons take
+        const bool any = current < 0;
+        const TrickKind kind = any ? TrickKind::Flip : group(tricks_[static_cast<std::size_t>(current)].kind);
+        const int chosen = pick([&](int t) { return (any || group(tricks_[static_cast<std::size_t>(t)].kind) == kind) && fits_special(combo, t); }, current);
+        if (chosen >= 0) {
+            used[static_cast<std::size_t>(chosen)] = true;
+            special.trick = tricks_[static_cast<std::size_t>(chosen)].name;
+        }
+    }
 }
 
 TrickSet TrickCatalog::skater_set(int skater) const {

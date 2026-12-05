@@ -40,6 +40,63 @@ int main() {
     CHECK(atmo::state().weather == atmo::kClear);
     CHECK(atmo::state().revision == before + 5);
 
+    // Day to Night: a session's clock takes the hour from morning to night and holds it there; a free skate goes on round at its day length; the hour keys nudge it
+    {
+        atmo::State parsed;
+        CHECK(atmo::parse("hour=7.0,weather=clear,pass=day,day=300", parsed));
+        CHECK(parsed.passing && std::fabs(parsed.day_seconds - 300.0f) < 1e-3f);
+        CHECK(atmo::parse("hour=7.0,day=1", parsed) && !parsed.passing && parsed.day_seconds == 30.0f);   // clamped
+        atmo::DayClock clock;
+        atmo::DayRun session;
+        session.counts_down = true;
+        session.remaining = 7200;
+        CHECK(atmo::day_progress(session, clock, 0.016f, true, 600.0f) == 0.0f);
+        session.remaining = 3600;
+        CHECK(std::fabs(atmo::day_progress(session, clock, 0.016f, false, 600.0f) - 0.5f) < 1e-5f);
+        session.remaining = -40;   // past the end: night, held
+        CHECK(atmo::day_progress(session, clock, 0.016f, false, 600.0f) == 1.0f);
+        CHECK(std::fabs(atmo::passing_hour(0.0f) - 7.0f) < 1e-5f && std::fabs(atmo::passing_hour(1.0f) - 23.5f) < 1e-5f && std::fabs(atmo::passing_hour(0.5f) - 15.25f) < 1e-5f);
+        // the competition: three heats are one day, each heat a third of it
+        atmo::DayRun heat;
+        heat.counts_down = true;
+        heat.heats = 3;
+        heat.heat = 0;
+        heat.remaining = 3600;
+        CHECK(atmo::day_progress(heat, clock, 0.016f, true, 600.0f) == 0.0f);
+        heat.remaining = 0;
+        CHECK(std::fabs(atmo::day_progress(heat, clock, 0.016f, false, 600.0f) - 1.0f / 3.0f) < 1e-5f);
+        heat.heat = 1;
+        heat.remaining = 3600;
+        CHECK(std::fabs(atmo::day_progress(heat, clock, 0.016f, false, 600.0f) - 1.0f / 3.0f) < 1e-5f);
+        heat.heat = 2;
+        heat.remaining = 3600;
+        CHECK(std::fabs(atmo::day_progress(heat, clock, 0.016f, false, 600.0f) - 2.0f / 3.0f) < 1e-5f);
+        heat.remaining = 1800;
+        CHECK(std::fabs(atmo::day_progress(heat, clock, 0.016f, false, 600.0f) - 2.5f / 3.0f) < 1e-5f);
+        // free skate: the game's seconds over the day length, and on round past night (night 23.5 to the next morning's 7 at the same pace)
+        atmo::DayRun free;
+        CHECK(atmo::day_progress(free, clock, 0.0f, true, 600.0f) == 0.0f);
+        CHECK(std::fabs(atmo::day_progress(free, clock, 300.0f, false, 600.0f) - 0.5f) < 1e-5f);
+        const float later = atmo::day_progress(free, clock, 300.0f + 600.0f * 7.5f / 16.5f, false, 600.0f);
+        CHECK(std::fabs(atmo::passing_hour(later) - 7.0f) < 1e-3f);
+        // pass_hour sets the hour (the revision moves only when it changes); a step of the keys while it passes is kept over the next scenes
+        atmo::state() = atmo::State{};
+        atmo::pass_hour(0.5f);
+        CHECK(atmo::state().hour == -1.0f);   // not passing: nothing
+        atmo::state().passing = true;
+        atmo::pass_hour(0.5f);
+        const std::uint32_t at = atmo::state().revision;
+        CHECK(std::fabs(atmo::state().hour - 15.25f) < 1e-5f);
+        atmo::pass_hour(0.5f);
+        CHECK(atmo::state().revision == at);
+        atmo::step_hour(-0.5f);
+        atmo::pass_hour(0.5f);
+        CHECK(std::fabs(atmo::state().hour - 14.75f) < 1e-5f);
+        atmo::pass_hour(1.0f);
+        CHECK(std::fabs(atmo::state().hour - 23.0f) < 1e-5f);
+        atmo::state() = atmo::State{};
+    }
+
     // the level's own time is the identity: every grade of every level, whatever the colours; noon (the key that is one) leaves the world's light alone on every level
     for (int level = 0; level <= 13; ++level) {
         atmo::State own;
@@ -140,9 +197,35 @@ int main() {
         const auto snowy = atmo::evaluate(snow, 4, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
         CHECK(snowy.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > 1.0f);   // snow lights the day, it does not darken it
         CHECK(atmo::weather_look(snow).precipitation == 2 && atmo::weather_look(clear_state).precipitation == 0);
-        // only the four: the weathers that were taken out (they contradicted the hour) are not understood
+        // only the five: the weathers that were taken out (they contradicted the hour) are not understood
         atmo::State gone = clear_state;
-        CHECK(!atmo::parse("weather=sunny", gone) && !atmo::parse("weather=mist", gone) && !atmo::parse("weather=storm", gone));
+        CHECK(!atmo::parse("weather=mist", gone) && !atmo::parse("weather=storm", gone));
+        // Sunny goes with the daylight: warmer, deeper and less hazy at noon, a little at sunset, nothing at night; indoor levels take none of it
+        {
+            atmo::State sunny = clear_state;
+            CHECK(atmo::parse("hour=12.5,weather=sunny", sunny) && sunny.weather == atmo::kSunny && atmo::weather_look(sunny).precipitation == 0);
+            const auto at = [&](float hour, int level, int weather) {
+                atmo::State st = sunny;
+                st.hour = hour;
+                st.weather = weather;
+                return atmo::evaluate(st, level, 0x00c3d6dc, 0x00c3d6dc, 0.5f);
+            };
+            const auto noon_sun = at(12.5f, 4, atmo::kSunny), noon_clear = at(12.5f, 4, atmo::kClear);
+            CHECK(noon_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > noon_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] * 1.05f);
+            CHECK(noon_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][2] < noon_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][2]);
+            CHECK(noon_sun.look.tone[OT_HAL_ATMOSPHERE_WORLD][0] > noon_clear.look.tone[OT_HAL_ATMOSPHERE_WORLD][0]);
+            const auto night_sun = at(23.5f, 4, atmo::kSunny), night_clear = at(23.5f, 4, atmo::kClear);
+            for (int c = 0; c < 3; ++c) {
+                CHECK(night_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][c] == night_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][c]);
+            }
+            CHECK(night_sun.clear == night_clear.clear && night_sun.look.fog[3] == night_clear.look.fog[3]);
+            const auto dusk_sun = at(18.5f, 4, atmo::kSunny), dusk_clear = at(18.5f, 4, atmo::kClear);
+            const float noon_gain = noon_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] / noon_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0];
+            const float dusk_gain = dusk_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] / dusk_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0];
+            CHECK(dusk_gain >= 1.0f && dusk_gain < noon_gain);
+            const auto indoor_sun = at(12.5f, 0, atmo::kSunny), indoor_clear = at(12.5f, 0, atmo::kClear);
+            CHECK(indoor_sun.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] == indoor_clear.look.grade[OT_HAL_ATMOSPHERE_WORLD][0]);
+        }
         CHECK(atmo::parse("weather=overcast", gone) && gone.weather == atmo::kOvercast && atmo::weather_look(gone).precipitation == 0);
         // with an hour set the weather is over the clock's picture: night rain is darker than night
         atmo::State night = clear_state;
@@ -397,7 +480,9 @@ int main() {
         rain.on = true;
         rain.weather = atmo::kRain;
         rain.intensity = 1.0f;
-        const atmo::Surface wet = atmo::surface_step(rain, 4, atmo::Surface{}, 0.0f, true);
+        const atmo::Surface soaked{1.0f, 0.0f};
+        CHECK(atmo::surface_step(rain, 4, soaked, 0.0f, true).wet == 0.0f);   // a run starts dry, whatever the last one left
+        const atmo::Surface wet = atmo::surface_step(rain, 4, soaked, 0.0f, false);
         CHECK(wet.wet == 1.0f && wet.snow == 0.0f);
         rain.intensity = 0.0f;
         CHECK(std::fabs(atmo::surface_target(rain, 4).wet - 0.65f) < 1e-6f);   // the lightest rain still wets
@@ -429,12 +514,29 @@ int main() {
         snow.on = true;
         snow.weather = atmo::kSnow;
         snow.intensity = 1.0f;
-        atmo::Surface lying = atmo::surface_step(snow, 1, atmo::Surface{}, 0.0f, true);
-        CHECK(lying.wet == 0.0f && std::fabs(lying.snow - 0.6f) < 1e-6f);   // patches at first
-        for (int frame = 0; frame < 30 * 120; ++frame) {
+        atmo::Surface lying = atmo::surface_step(snow, 1, atmo::Surface{0.0f, 1.0f}, 0.0f, true);
+        CHECK(lying.wet == 0.0f && lying.snow == 0.0f);   // a run starts bare, whatever the last one left
+        for (int frame = 0; frame < 30 * 45; ++frame) {
             lying = atmo::surface_step(snow, 1, lying, 1.0f / 30.0f, false);
         }
-        CHECK(lying.snow > 0.95f && lying.snow <= 1.0f);   // a blanket after two minutes
+        CHECK(lying.snow > 0.45f && lying.snow < 0.55f);   // half way after 45 s
+        for (int frame = 0; frame < 30 * 46; ++frame) {
+            lying = atmo::surface_step(snow, 1, lying, 1.0f / 30.0f, false);
+        }
+        CHECK(lying.snow == 1.0f);   // a blanket after 90 s
+        {
+            atmo::State light = snow;
+            light.intensity = 0.0f;   // target 0.5: reached in the same 90 s
+            atmo::Surface thin{};
+            for (int frame = 0; frame < 30 * 45; ++frame) {
+                thin = atmo::surface_step(light, 1, thin, 1.0f / 30.0f, false);
+            }
+            CHECK(thin.snow > 0.22f && thin.snow < 0.28f);
+            for (int frame = 0; frame < 30 * 46; ++frame) {
+                thin = atmo::surface_step(light, 1, thin, 1.0f / 30.0f, false);
+            }
+            CHECK(std::fabs(thin.snow - 0.5f) < 1e-6f);
+        }
         CHECK(atmo::surface_step(snow, 1, lying, 0.0f, false).snow == lying.snow);   // a pause holds it
         snow.intensity = 0.0f;
         CHECK(std::fabs(atmo::surface_target(snow, 1).snow - 0.5f) < 1e-6f);

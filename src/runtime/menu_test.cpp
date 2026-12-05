@@ -2,6 +2,7 @@
 // replay (menu_retail_calls_test.cpp) is the evidence the functions match the original; these tests drive what the replay cannot reach (the
 // screens' loops, which wait on the player and the clock) and pin behaviour a reader would expect.
 #include "credits.hpp"
+#include "host_options.hpp"
 #include "mainmenu.hpp"
 #include "menu_toolkit.hpp"
 
@@ -166,6 +167,26 @@ void test_title_poll_picks_the_wheels_entry() {
     CHECK(w.mem.u8(0x0056b029) == 0);                  // the edge is consumed
 }
 
+void test_title_multiplayer_refused_when_the_host_disables_it() {
+    const std::uint32_t title = kHeap + 0x40000;
+    const std::uint32_t wheel = kHeap + 0x41000;
+    const std::uint32_t out = kHeap + 0x42000;
+    for (const bool disabled : {false, true}) {
+        World w;
+        host_options().disable_multiplayer = disabled;
+        w.mem.set32(0x0056b144, 1);                    // both pads present: retail's Multiplayer is live
+        w.mem.set32(0x0056b2b0, 1);
+        w.mem.set32(title + 0x208, wheel);
+        w.mem.set32(wheel + 0xcc, 0);                  // the wheel stands on Multiplayer
+        w.mem.set32(out, 0x1234);
+        w.mem.set8(0x0056b029, 1);                     // pad 0 confirms
+        CHECK(w.main.window_poll(title, out) == (disabled ? 0u : 1u));
+        CHECK(w.mem.u32(out) == (disabled ? 0xffffffffu : 0x27u));
+        CHECK(w.mem.u8(0x0056b029) == 0);              // the edge is consumed either way
+    }
+    host_options().disable_multiplayer = false;
+}
+
 void test_credits_roll_runs_one_frame_and_unloads() {
     World w;
     w.svc.script(engine_name(0x00449030), 0x400);
@@ -216,6 +237,7 @@ int main() {
     test_list_navigation_wraps_over_unselectable_items();
     test_title_screen_quits_on_the_quit_key();
     test_title_poll_picks_the_wheels_entry();
+    test_title_multiplayer_refused_when_the_host_disables_it();
     test_credits_roll_runs_one_frame_and_unloads();
     test_credits_parse_tag_recognises_the_tags();
     test_card_screen_loop_returns_the_result();

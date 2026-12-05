@@ -16,6 +16,7 @@
 //     <poll> mouse <x> <y> [buttons]       the pointer, in the 640 x 480 display; buttons is a bit mask (1 = left)
 //     <poll> pad down|up <button>          pad 0's button, numbered as the play log's `pad button` lines (SDL's: 0 south .. 14 d-pad right; OtHalGamepadButton bit N)
 //     <poll> pad axis <n> <value>          pad 0's axis n (OtHalGamepadAxis: 0..3 sticks, 4 and 5 triggers), -32768..32767; any pad line makes the pad connected
+//     <poll> pad2 ...                      the same for the second pad (a Split Screen's player two)
 // (scripts/input_log_to_script.py turns a play log, input.txt, into this.) A scripted key counts as held whatever the window's focus is. OT_INPUT_TRACE=1 prints each poll that changed the key set, and each that changed the pad (buttons, the six axes, and the joystick x y words the game reads).
 // Values hold until changed, like keys; names are the SDL numbers above (axes 0 lx, 1 ly, 2 rx, 3 ry, 4 lt, 5 rt; buttons: 0 south, 1 east, 2 west, 3 north, 4 back, 6 start, 7 l3, 8 r3, 9 l1, 10 r1, 11..14 d-pad up down left right).
 //
@@ -23,6 +24,7 @@
 // follows the wall clock and delivers the multimedia timer's ticks as they fall due.
 #include "kit_bridge.hpp"
 #include "standalone_options.hpp"
+#include "standalone_split.hpp"
 #include "standalone_music.hpp"
 #include "standalone_scores.hpp"
 #include "standalone_stats.hpp"
@@ -87,8 +89,9 @@ std::uint32_t g_mouse_buttons_held = 0;
 // ---- scripted input ------------------------------------------------------------------------------------------------------------
 struct ScriptEvent {
     std::uint32_t poll;
-    char kind;                     // 'd' key down, 'u' key up, 'm' mouse
-    std::uint32_t a, b, c;         // the scan code; or x, y, buttons
+    char kind;                     // 'd' key down, 'u' key up, 'm' mouse, 'P' / 'Q' pad button down / up, 'a' pad axis
+    std::uint32_t a, b, c;         // the scan code; or x, y, buttons; or the button or axis, the value
+    std::uint32_t pad = 0;         // the pad of a pad event: 0, or 1 for a `pad2` line
 };
 std::vector<ScriptEvent> g_script;
 std::size_t g_script_next = 0;
@@ -96,9 +99,9 @@ std::uint8_t g_script_keys[OT_HAL_KEY_COUNT];
 bool g_script_mouse = false;
 std::int32_t g_script_x = 0, g_script_y = 0;
 std::uint32_t g_script_buttons = 0;
-bool g_script_pad = false;
-std::uint32_t g_script_pad_buttons = 0;
-std::int16_t g_script_pad_axes[OT_GAMEPAD_AXIS_COUNT];
+bool g_script_pad[OT_HAL_MAX_GAMEPADS] = {};
+std::uint32_t g_script_pad_buttons[OT_HAL_MAX_GAMEPADS] = {};
+std::int16_t g_script_pad_axes[OT_HAL_MAX_GAMEPADS][OT_GAMEPAD_AXIS_COUNT];
 bool g_script_loaded = false;
 
 void load_script() {
@@ -133,7 +136,8 @@ void load_script() {
         } else if (what == "mouse") {
             event.kind = 'm';
             words >> event.a >> event.b >> event.c;
-        } else if (what == "pad") {
+        } else if (what == "pad" || what == "pad2") {
+            event.pad = what == "pad2" ? 1 : 0;
             std::string direction, first, second;
             words >> direction >> first;
             if (direction == "axis") {
@@ -174,11 +178,12 @@ bool apply_script(OtHalInputState& state) {
             g_script_y = static_cast<std::int32_t>(event.b);
             g_script_buttons = event.c;
         } else if (event.kind == 'P' || event.kind == 'Q') {
-            g_script_pad = true;
-            g_script_pad_buttons = event.kind == 'P' ? (g_script_pad_buttons | (1u << event.a)) : (g_script_pad_buttons & ~(1u << event.a));
+            g_script_pad[event.pad] = true;
+            std::uint32_t& held = g_script_pad_buttons[event.pad];
+            held = event.kind == 'P' ? (held | (1u << event.a)) : (held & ~(1u << event.a));
         } else if (event.kind == 'a') {
-            g_script_pad = true;
-            g_script_pad_axes[event.a] = static_cast<std::int16_t>(static_cast<std::int32_t>(event.b));
+            g_script_pad[event.pad] = true;
+            g_script_pad_axes[event.pad][event.a] = static_cast<std::int16_t>(static_cast<std::int32_t>(event.b));
         } else {
             g_script_keys[event.a] = event.kind == 'd' ? OT_HAL_KEY_DOWN : 0;
         }
@@ -196,11 +201,13 @@ bool apply_script(OtHalInputState& state) {
         state.mouse.y = g_script_y;
         state.mouse.buttons |= g_script_buttons;
     }
-    if (g_script_pad) {   // a scripted pad is the pad: connected, with the scripted buttons and axes (nothing a real one reports is merged in)
-        state.pads[0].connected = 1;
-        state.pads[0].buttons = g_script_pad_buttons;
-        for (std::uint32_t axis = 0; axis < OT_GAMEPAD_AXIS_COUNT; ++axis) {
-            state.pads[0].axes[axis] = g_script_pad_axes[axis];
+    for (std::uint32_t pad = 0; pad < OT_HAL_MAX_GAMEPADS; ++pad) {
+        if (g_script_pad[pad]) {   // a scripted pad is the pad: connected, with the scripted buttons and axes (nothing a real one reports is merged in)
+            state.pads[pad].connected = 1;
+            state.pads[pad].buttons = g_script_pad_buttons[pad];
+            for (std::uint32_t axis = 0; axis < OT_GAMEPAD_AXIS_COUNT; ++axis) {
+                state.pads[pad].axes[axis] = g_script_pad_axes[pad][axis];
+            }
         }
     }
     return changed;
@@ -358,6 +365,34 @@ void poll_hotkeys(const OtHalInputState& state) {
     }
 }
 
+std::int32_t joystick_axis(std::int16_t value, std::uint32_t buttons, std::uint32_t negative, std::uint32_t positive);
+
+}  // namespace
+
+// A controller as the joystick wrapper shows it to the game: the twelve buttons and the stick (or the d-pad) in -1000..1000 (write_joystick; standalone_split.cpp reads
+// player two's controller the same way)
+void pad_joystick_view(const OtHalGamepadState& pad, bool (&pressed)[12], std::int32_t& x, std::int32_t& y) {
+    const std::uint32_t buttons = pad.buttons;
+    const bool down[12] = {
+        (buttons & OT_GAMEPAD_WEST) != 0,           (buttons & OT_GAMEPAD_SOUTH) != 0,         (buttons & OT_GAMEPAD_EAST) != 0,
+        (buttons & OT_GAMEPAD_LEFT_SHOULDER) != 0,  (buttons & OT_GAMEPAD_NORTH) != 0,         (buttons & OT_GAMEPAD_RIGHT_SHOULDER) != 0,
+        pad.axes[OT_GAMEPAD_LEFT_TRIGGER] > 8192,   pad.axes[OT_GAMEPAD_RIGHT_TRIGGER] > 8192, (buttons & OT_GAMEPAD_BACK) != 0,
+        (buttons & OT_GAMEPAD_START) != 0,          (buttons & OT_GAMEPAD_LEFT_STICK) != 0,    (buttons & OT_GAMEPAD_RIGHT_STICK) != 0,
+    };
+    std::memcpy(pressed, down, sizeof down);
+    // OT_PAD_STICK left (the default) | right | none: the stick that moves the skater and the menus besides the d-pad (PARTYMOD's MovementStick; the launcher sets it)
+    static const int stick = [] {
+        const char* wanted = std::getenv("OT_PAD_STICK");
+        return wanted == nullptr ? 0 : std::strcmp(wanted, "right") == 0 ? 1 : std::strcmp(wanted, "none") == 0 ? -1 : 0;
+    }();
+    const std::int16_t stick_x = stick == 0 ? pad.axes[OT_GAMEPAD_LEFT_X] : stick == 1 ? pad.axes[OT_GAMEPAD_RIGHT_X] : 0;
+    const std::int16_t stick_y = stick == 0 ? pad.axes[OT_GAMEPAD_LEFT_Y] : stick == 1 ? pad.axes[OT_GAMEPAD_RIGHT_Y] : 0;
+    x = joystick_axis(stick_x, buttons, OT_GAMEPAD_DPAD_LEFT, OT_GAMEPAD_DPAD_RIGHT);
+    y = joystick_axis(stick_y, buttons, OT_GAMEPAD_DPAD_UP, OT_GAMEPAD_DPAD_DOWN);
+}
+
+namespace {
+
 // ---- the devices ---------------------------------------------------------------------------------------------------------------
 std::int32_t joystick_axis(std::int16_t value, std::uint32_t buttons, std::uint32_t negative, std::uint32_t positive) {
     if (buttons & negative) {
@@ -374,22 +409,9 @@ std::int32_t joystick_axis(std::int16_t value, std::uint32_t buttons, std::uint3
 // default JOYPAD bindings (JUMP=1 KICK=0 GRAB=2 GRIND=4 SPINLEFT=3 SPINRIGHT=5 NOLLIE=6 SWITCH=7) expect: the layout of the console game on an Xbox pad, A ollie, X flip,
 // B grab, Y grind, LB / RB spin, LT / RT nollie and switch. (SDL's own order, A B X Y, made B the ollie and Start a switch.) Back and Start follow as 8 and 9.
 void write_joystick(const OtHalGamepadState& pad) {
-    const std::uint32_t buttons = pad.buttons;
-    const bool pressed[] = {
-        (buttons & OT_GAMEPAD_WEST) != 0,           (buttons & OT_GAMEPAD_SOUTH) != 0,         (buttons & OT_GAMEPAD_EAST) != 0,
-        (buttons & OT_GAMEPAD_LEFT_SHOULDER) != 0,  (buttons & OT_GAMEPAD_NORTH) != 0,         (buttons & OT_GAMEPAD_RIGHT_SHOULDER) != 0,
-        pad.axes[OT_GAMEPAD_LEFT_TRIGGER] > 8192,   pad.axes[OT_GAMEPAD_RIGHT_TRIGGER] > 8192, (buttons & OT_GAMEPAD_BACK) != 0,
-        (buttons & OT_GAMEPAD_START) != 0,          (buttons & OT_GAMEPAD_LEFT_STICK) != 0,    (buttons & OT_GAMEPAD_RIGHT_STICK) != 0,
-    };
-    // OT_PAD_STICK left (the default) | right | none: the stick that moves the skater and the menus besides the d-pad (PARTYMOD's MovementStick; the launcher sets it)
-    static const int stick = [] {
-        const char* wanted = std::getenv("OT_PAD_STICK");
-        return wanted == nullptr ? 0 : std::strcmp(wanted, "right") == 0 ? 1 : std::strcmp(wanted, "none") == 0 ? -1 : 0;
-    }();
-    const std::int16_t stick_x = stick == 0 ? pad.axes[OT_GAMEPAD_LEFT_X] : stick == 1 ? pad.axes[OT_GAMEPAD_RIGHT_X] : 0;
-    const std::int16_t stick_y = stick == 0 ? pad.axes[OT_GAMEPAD_LEFT_Y] : stick == 1 ? pad.axes[OT_GAMEPAD_RIGHT_Y] : 0;
-    const std::int32_t x = joystick_axis(stick_x, buttons, OT_GAMEPAD_DPAD_LEFT, OT_GAMEPAD_DPAD_RIGHT);
-    const std::int32_t y = joystick_axis(stick_y, buttons, OT_GAMEPAD_DPAD_UP, OT_GAMEPAD_DPAD_DOWN);
+    bool pressed[12] = {};
+    std::int32_t x = 0, y = 0;
+    pad_joystick_view(pad, pressed, x, y);
     retail<std::int32_t>(kJoystick + 0x04) = x;
     retail<std::int32_t>(kJoystick + 0x08) = y;
     for (std::uint32_t index = 0; index < 32; ++index) {
@@ -509,7 +531,12 @@ void poll_devices() {
         std::fprintf(stderr, "input: poll %u: keys down:%s\n", static_cast<unsigned>(g_polls), held.empty() ? " none" : held.c_str());
     }
     g_state = state;
-    freelook_each_poll(state.pads[0].connected != 0, state.pads[0].axes);   // the free look's stick (standalone_freelook.cpp); nothing unless OT_FREELOOK
+    // player one's controller: the first, as retail's one joystick; in a Split Screen the one the launcher gave player one, or none (standalone_split.cpp)
+    const int p1_pad = split_p1_pad();
+    static const OtHalGamepadState kNoPad{};
+    const OtHalGamepadState& pad_one = p1_pad >= 0 && static_cast<std::uint32_t>(p1_pad) < OT_HAL_MAX_GAMEPADS ? state.pads[p1_pad] : kNoPad;
+    // the free look's stick (standalone_freelook.cpp); nothing unless OT_FREELOOK, and not in a Split Screen (one camera: player one's)
+    freelook_each_poll(pad_one.connected != 0 && !split_options().active, pad_one.axes);
 
     // the keyboard: DirectInput only updates the key bytes while the window has the focus
     if (state.focused) {
@@ -542,13 +569,13 @@ void poll_devices() {
     }
 
     // the joystick
-    const bool connected = state.pads[0].connected != 0;
+    const bool connected = pad_one.connected != 0;
     if (connected) {
-        write_joystick(state.pads[0]);
+        write_joystick(pad_one);
         static const bool pad_trace = std::getenv("OT_INPUT_TRACE") != nullptr;
         static std::uint32_t traced_buttons = 0;
         static std::int16_t traced_axes[OT_GAMEPAD_AXIS_COUNT];
-        const OtHalGamepadState& pad = state.pads[0];
+        const OtHalGamepadState& pad = pad_one;
         if (pad_trace && (pad.buttons != traced_buttons || std::memcmp(pad.axes, traced_axes, sizeof traced_axes) != 0)) {
             traced_buttons = pad.buttons;
             std::memcpy(traced_axes, pad.axes, sizeof traced_axes);
@@ -570,7 +597,9 @@ std::uint32_t platform_poll_controllers() {
     poll_devices();
     scenario_before_bindings();
     options_before_bindings();
+    split_before_bindings();   // a Split Screen: the keys that are not player one's are hidden from the game's chords (standalone_split.cpp)
     const std::uint32_t result = call_native_or_seam(kBuildActionMask, {});
+    split_after_bindings(g_state);   // and port 1's mask is player two's
     scenario_after_bindings();   // 10f: a Warehouse scenario's recorded input, where the retail capture injects it (after the bindings)
     static const bool trace = std::getenv("OT_INPUT_TRACE") != nullptr;
     static std::uint32_t last = 0;

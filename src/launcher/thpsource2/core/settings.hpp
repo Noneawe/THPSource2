@@ -60,6 +60,39 @@ inline constexpr int kHudMarginMax = 10;
 // with the square root of the height (1440 lines 87%, 2160 lines 70%), no smaller than 70%.
 int auto_hud_size(int picture_height);
 
+// Split Screen (the home page's Together section opens its page; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The page's
+// choices are [SplitScreen] in THPSource2.ini; player two's device and second key set are [Player2] (Controls > Player 2), player one's device [Gamepad] Player1Device.
+constexpr int kHandicapMin = -7;   // a Split Screen handicap: every stat starts at 10 and -7 reaches the game's floor of 3 (two-player stats are (level + 2 + handicap) x 10, at least 30)
+constexpr std::size_t kSplitModeCount = 7;
+extern const std::array<const char*, kSplitModeCount> kSplitModeNames;   // Free Skate, Trick Attack, Graffiti, Tag, Horse, then the new modes Combo Duel and Gap Hunt
+extern const std::array<int, kSplitModeCount> kSplitModeValues;          // the game's numbers for them (the shell's front mode): 4, 5, 8, 9, 7; the new modes play as 5
+extern const std::array<const char*, kSplitModeCount> kSplitModeWords;   // OT_SPLIT_SCREEN's mode=: the game's number, or combo / gaps for the new modes
+constexpr int kSplitHorse = 4;                                           // Horse: turns on one full screen, its own word
+constexpr int kSplitFirstNew = 5;                                        // the new modes (not the game's own) from here
+bool split_mode_timed(int mode);                                         // a time limit: Trick Attack, Graffiti, Tag and the new modes
+extern const std::array<const char*, 4> kSplitTimeNames;                 // the game's time select: One Minute, Two Minutes, Five Minutes, Ten Minutes
+extern const std::array<int, 4> kSplitTimeMinutes;
+extern const std::array<const char*, 4> kPlayerOneDevices;               // Keyboard and Controller 1 (retail's), Keyboard, Controller 1, Controller 2
+extern const std::array<const char*, 3> kPlayerTwoDevices;               // Controller 2, Controller 1, Keyboard (second key set)
+constexpr int kPlayerTwoKeyboard = 2;
+// The controller (0 the first, 1 the second, -1 none) a player's device row gives them
+int player_one_pad(int device);
+int player_two_pad(int device);
+// Player two's second key set: up to three DirectInput key codes for each action of bindings.hpp's kActions (0 = none). The default is the right-hand half of the game's own
+// keys (the arrows, the keypad's tricks), so player one keeps the left half (W A S D, Space, C, V, B, P, O)
+using KeySet = std::array<std::array<std::uint8_t, 3>, 14>;
+KeySet default_player_two_keys();
+std::string key_set_text(const KeySet& keys);               // "50,48,...,cd": each action's codes in hex joined by '+', actions separated by ','
+KeySet key_set_from_text(std::string_view text, const KeySet& fallback);   // the reverse; a text that is not 14 fields gives the fallback
+// Horse's word as the game takes it: 1 to 10 letters A to Z, upper-cased; anything else is HORSE
+std::string normalize_horse_word(std::string_view text);
+struct SplitPlayer {
+    int skater = 0;
+    int look = 0;
+    std::string trick_set;    // a set of Config\TrickSets.ini, empty: the skater's own tricks
+    int handicap = 0;         // kHandicapMin..0: the stats start at 10 and it takes from every one
+};
+
 struct Settings {
     // [Window] (PARTYMOD). ResolutionX/Y 0 = automatic: the largest whole multiple of 640 x 480 for a window, the desktop's size for fullscreen.
     int resolution_x = 0;
@@ -125,20 +158,38 @@ struct Settings {
     // keeps the run's picks (the launcher is not asked again)
     bool shuffle_level = false;       // any level (a Goals Speed Run: any of the levels with goals of their own, speed_run_level)
     bool shuffle_skater = false;      // any skater but the four custom rows, and any of that skater's styles
-    bool shuffle_time_of_day = false; // any of the five, Default too
-    bool shuffle_weather = false;     // any of the four, Default too
+    bool shuffle_time_of_day = false; // any of the six, Default and Day to Night too
+    bool shuffle_weather = false;     // any of the five, Default too
     bool weather_advanced = false;    // the page shows the weather's sliders (intensity, wind, ground, sound)
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
-    int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night
-    int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy
+    int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night, 5 Day to Night (morning to night over the run)
+    int day_length = 10;           // Day to Night where the run has no countdown (Free Skate, a Goals Speed Run): minutes from morning to night, 2..30
+    int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy, 4 Sunny (warmer by day, none of it at night)
     int weather_intensity = 5;     // 0..10 (tenths): how hard it rains or snows
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
     int wet_ground = 10;           // 0..10 (tenths): how strongly rain wets the open ground (0: no wet ground)
     int snow_cover = 10;           // 0..10 (tenths): how strongly snow settles on the open ground (0: none settles)
-    int weather_sound = 10;        // W7: 0..10 (tenths): the weather's sound (rain, wind, crickets) under the game's effects level (0: none)
-    bool crickets = true;          // W7: crickets on a clear night in an open level
+    int weather_sound = 10;        // W7: 0..10 (tenths): the weather's sound (rain, wind, a clear night's crickets) under the game's effects level (0: none)
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set
+    // [SplitScreen]: the Split Screen page. split_start is never stored: its Start sets it for one launch (with split_tricks, player two's set as the game takes it)
+    int split_mode = 0;            // kSplitModeNames
+    int split_level = 0;
+    bool split_shuffle_level = false;
+    // always side by side (layout=side): the page's Top / bottom choice was taken out on 2026-12-03 (a wide screen suits side by side)
+    int split_time_of_day = 0;     // the page's own Time of day and Weather (kTimeOfDayNames, kWeatherNames), as the home page's but kept apart; the Advanced tab's rows are shared
+    int split_weather = 0;
+    bool split_shuffle_time_of_day = false;
+    bool split_shuffle_weather = false;
+    int split_time = 1;            // kSplitTimeNames: Two Minutes, the game's own first choice
+    std::string split_word = "HORSE";
+    std::array<SplitPlayer, 2> split_players = {SplitPlayer{0, 0, "", 0}, SplitPlayer{1, 0, "", 0}};
+    bool split_start = false;
+    std::string split_tricks;
+    // the devices of a Split Screen ([Gamepad] Player1Device; [Player2] Device, Keys)
+    int player_one_device = 0;     // kPlayerOneDevices
+    int player_two_device = 0;     // kPlayerTwoDevices
+    KeySet player_two_keys = default_player_two_keys();
     bool speed_run_cash = false;   // the Goals Speed Run ends at all ten goals, the 100% one (every cash icon) too; off: at the other nine
     bool show_fps = false;
     bool hide_hud = false;         // the in-level HUD is not drawn (screenshots and video)
@@ -228,17 +279,21 @@ extern const std::array<const char*, 4> kScalingOptions;
 extern const std::array<const char*, 3> kAmbientOcclusionOptions;
 extern const std::array<const char*, 3> kSwitchOptions;   // Off, On, Leave to the game's menu, in the order of Settings::autokick's values 0, 1, 2
 extern const std::array<const char*, 13> kLevelNames;
-extern const std::array<const char*, 5> kTimeOfDayNames;
-extern const std::array<const char*, 4> kWeatherNames;
+extern const std::array<const char*, 6> kTimeOfDayNames;
+constexpr int kDayToNight = 5;   // kTimeOfDayNames: the hour passes from Morning to Night
+extern const std::array<const char*, 5> kWeatherNames;
 float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), or -1 for "the level's own"
 // A Quick Start launch's picks for the Shuffle boxes that are on, from `random` (any 32-bit number: the launcher gives a fresh one each launch); the level's pick follows
 // settings.quick_mode (set it first)
 void shuffle_quick_start(Settings& settings, std::uint32_t random);
+void shuffle_split_screen(Settings& settings, std::uint32_t random);   // the Split Screen page's time of day and weather Shuffle boxes, on the launch's copy
 bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters (placeholder models until the player makes one)
 // The Quick Start's Goals Speed Run takes a level with ten goals of its own: Hangar, School II, New York City, Venice Beach, Philadelphia (not the three
 // competitions, not Chopper Drop and Skatepark Heaven, which have none, nor Downhill Jam, Skate Park and Warehouse, whose rows are Hangar's copied and whose
 // items the game never shows). The game's DLL has the same list (standalone_challenge.cpp speed_run_level).
 bool speed_run_level(int level);
+// Why a Split Screen cannot start with these devices ("" when it can): one controller given to both players
+std::string split_device_clash(const Settings& settings);
 int skater_style_count(int skater);     // styles the row has in retail's table (THawk2.exe): 2 (A, B), Tony 3 (C opens with "All skaters available"), Spider-Man 4
 extern const std::array<const char*, 20> kSkaterNames;   // the game's skater rows, as the skater select lists them
 

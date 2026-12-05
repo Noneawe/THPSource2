@@ -144,6 +144,14 @@ void set_output(const Output& output) { g_output = output; }
 namespace {
 void (*g_ambience)(const weather_sound::Mix* mix) = nullptr;
 constexpr std::uint32_t kEffectsLevel = 0x0055fb3c;   // Options > Sound's effects level, 0..12 (standalone_options.cpp kSfxLevel; OT_SFX_LEVEL sets it)
+// Day to Night reads the run's clock as the HUD does (SkaterKit::handle_timer, Panel::display_holding); read only
+constexpr std::uint32_t kGameModeSelector = 0x00533f38;   // LevelEventGameModeSelector: 2 and 4 have no clock
+constexpr std::uint32_t kTimeless = 0x0056a89c;           // dword: no time limit
+constexpr std::uint32_t kTimeCountsUp = 0x029da3a4;       // byte: the clock counts up (the speed run)
+constexpr std::uint32_t kAnimationClock = 0x005685f4;     // 60 a second of play
+constexpr std::uint32_t kPlayerOneSkater = 0x0056a960;    // the player-one skater; +0x2cc8 the run's time limit on the animation clock
+constexpr std::uint32_t kCompetitionHeat = 0x0055fe28 + 0xf4;   // byte: the competition object's heat, 0..2
+constexpr std::uint32_t kLevelRecords = 0x0053c240;       // 0x1ac bytes a level; +0x48 the contest byte (a competition's three 60-second heats)
 }  // namespace
 void set_ambience(void (*ambience)(const weather_sound::Mix* mix)) { g_ambience = ambience; }
 void set_presentation(const Presentation& presentation) {
@@ -226,6 +234,27 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     const float scale = span > 0.0f && yon > 0.0f ? far_edge / (span * yon) : 0.0f;
     // the colours as the game has them on the screen: through its colour levels (the fog off word stays the "off" word)
     const std::uint32_t fog = fog_colour == 0x80000000u ? fog_colour : (level(fog_colour) & 0x00ffffffu);
+    // Day to Night: the hour from how far the run has gone, before the grade is worked out from it
+    if (state.passing) {
+        atmosphere::DayRun run;
+        const std::uint32_t mode = global_word(m_, kGameModeSelector);
+        const std::uint32_t skater = global_word(m_, kPlayerOneSkater);
+        run.counts_down = mode != 2 && mode != 4 && global_word(m_, kTimeless) == 0 && global_byte(m_, kTimeCountsUp) == 0 && skater != 0;
+        if (run.counts_down) {
+            run.remaining = static_cast<std::int32_t>(word_at(m_, skater + 0x2cc8)) - global_int(m_, kAnimationClock);
+            if (mode == 1 && byte_at(m_, kLevelRecords + 0x1ac * level_number + 0x48) != 0) {   // a contest: the whole event is the day
+                run.heat = static_cast<int>(global_byte(m_, kCompetitionHeat));
+                run.heats = 3;
+            }
+        }
+        const bool paused = global_word(m_, kPausedWord) != 0;
+        const float step = paused ? 0.0f : static_cast<float>(framepacing::pacing().period_ticks / 60.0);
+        const bool fresh = surface_level_ != static_cast<int>(level_number) || global_word(m_, kRunClock) < surface_clock_;
+        if (fresh) {
+            atmosphere::state().hour_offset = 0.0f;   // a restart is a new morning
+        }
+        atmosphere::pass_hour(atmosphere::day_progress(run, day_clock_, step, fresh, state.day_seconds));
+    }
     atmosphere::Scene scene = atmosphere::evaluate(state, static_cast<int>(level_number), clear & 0x00ffffffu, fog, scale);
     atmosphere_active_ = true;
     clear = scene.clear | (clear & 0xff000000u);
@@ -280,9 +309,11 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     {
         const bool paused = global_word(m_, kPausedWord) != 0;
         const float step = paused ? 0.0f : static_cast<float>(framepacing::pacing().period_ticks / 60.0);
-        const bool fresh = surface_level_ != static_cast<int>(level_number);
+        const std::uint32_t clock = global_word(m_, kRunClock);
+        const bool fresh = surface_level_ != static_cast<int>(level_number) || clock < surface_clock_;   // a new level, or a new run of this one
         surface_ = atmosphere::surface_step(state, static_cast<int>(level_number), surface_, step, fresh);
         surface_level_ = static_cast<int>(level_number);
+        surface_clock_ = clock;
         const bool have_cover = cover_.built() && cover_level_ == static_cast<int>(level_number) && g_output.cover != nullptr;
         if (have_cover && cover_sent_level_ != cover_level_) {
             cover_.top_layer(cover_top_);
@@ -342,6 +373,90 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         backdrop_pending_ = scene.look.projection[0] > 0.0f;
         own_sky_hidden_ = scene.own_sky_hidden && backdrop_pending_;   // only where the program's sky is drawn behind
         clouds_ = scene.clouds;
+    }
+    // the Split Screen: the passes wait for each view's viewport (split_view_begins), drawn there from that view's camera
+    split_views_ = false;
+    const std::uint32_t layout = global_word(m_, kSplitViewportMode);
+    if (in_view && host_options().split_screen && (layout == 1 || layout == 2)) {
+        split_views_ = true;
+        split_layout_ = layout;
+        split_look_ = scene.look;
+        split_backdrop_ = backdrop_pending_;
+        split_sky_ = sky_pending_;
+        split_rain_ = precipitation_pending_;
+        backdrop_pending_ = false;
+        sky_pending_ = false;
+        precipitation_pending_ = false;
+    }
+}
+
+void DrawKit::split_view_ends() {
+    if (split_views_ && precipitation_pending_) {
+        precipitation_pass();   // under the view's own viewport, against its own world
+    }
+}
+
+void DrawKit::split_view_begins(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h) {
+    if (!split_views_ || g_output.video == nullptr) {
+        return;
+    }
+    const std::int32_t screen_w = global_int(m_, kScreenWidth);
+    const std::int32_t screen_h = global_int(m_, kScreenHeight);
+    std::uint32_t index;
+    if (split_layout_ == 1) {   // side by side: a view as tall as the picture and about half its width
+        if (w * 4 > screen_w * 3 || h * 4 < screen_h * 3) {
+            return;
+        }
+        index = x * 2 >= screen_w - 8 ? 1 : 0;
+    } else {                    // one above the other
+        if (h * 4 > screen_h * 3 || w * 4 < screen_w * 3) {
+            return;
+        }
+        index = y * 2 >= screen_h - 8 ? 1 : 0;
+    }
+    // the view's record and its viewport edges, as CoreKit::display handed them to M3D_BeginRenderView (render_stage)
+    const std::uint32_t view = kSplitViews + index * kSplitViewStride;
+    const std::uint32_t edges = kSplitViewportEdges + 0x18 * (2 * split_layout_ - 1 + index);
+    atmosphere::SkyView seen{};
+    for (std::uint32_t k = 0; k < 9; ++k) {
+        seen.rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
+    }
+    seen.focal = static_cast<float>(half_at(m_, edges + 0xe));
+    seen.cx = static_cast<float>(half_at(m_, edges + 0x10));
+    seen.cy = static_cast<float>(half_at(m_, edges + 0x12));
+    seen.width = static_cast<float>(screen_w);
+    seen.height = static_cast<float>(screen_h);
+    const float position[3] = {static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4))), static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8))),
+                               static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)))};
+    OtHalAtmosphere look = split_look_;
+    if (atmosphere::fill_view(look, position, seen.rot, seen.focal, seen.cx, seen.cy)) {
+        const float stretch = f32(kBackgroundYScale);
+        look.projection[3] = stretch > 0.0f && stretch < 16.0f ? stretch : 1.0f;
+    } else {
+        look.lit[3] = 0.0f;
+    }
+    g_output.atmosphere(&look);
+    sky_view_ = seen;
+    if (split_backdrop_ && look.projection[0] > 0.0f) {
+        backdrop_look_ = look;
+        backdrop_pass();   // behind everything of this view: the viewport keeps it to the view
+    }
+    sky_pending_ = split_sky_ && seen.focal > 0.0f;
+    if (split_rain_) {
+        weather::Camera& camera = precipitation_camera_;
+        for (int k = 0; k < 9; ++k) {
+            camera.rot[k] = seen.rot[static_cast<std::size_t>(k)];
+        }
+        camera.position[0] = position[0];
+        camera.position[1] = position[1];
+        camera.position[2] = position[2];
+        camera.focal = seen.focal;
+        camera.cx = seen.cx;
+        camera.cy = seen.cy;
+        camera.width = seen.width;
+        camera.height = seen.height;
+        camera.near_depth = static_cast<float>(half_at(m_, edges + 8));
+        precipitation_pending_ = camera.focal > 0.0f && camera.near_depth > 0.0f;
     }
 }
 
@@ -725,12 +840,43 @@ void DrawKit::place_hud_group(HostOptions::HudGroup& group, float screen, float 
     const HostOptions& options = host_options();
     const float margin_x = options.hud_margin * screen;
     const float margin_y = options.hud_margin * height;
-    const float point_x = group.fx * screen;
+    const float point_x = (group.lay_fx >= 0.0f ? group.lay_fx : group.fx) * screen;
     const float point_y = group.fy * height;
-    group.from_x = point_x;
-    group.to_x = screen * 0.5f + (point_x - screen * 0.5f) * (hud / screen);
+    // an element laid out somewhere other than where it is drawn (HudGroup::lay_fx) moves by the difference: its `from` is that much further along
+    const float drawn = group.lay_fx >= 0.0f ? (group.fx - group.lay_fx) * screen : 0.0f;
     group.from_y = point_y;
     group.to_y = point_y;
+    if (group.half != 0) {
+        // the Split Screen side by side: the same within the player's half, whose view fills it (fit_viewport); the game's layout of a half is 4:3's, squeezed about the
+        // half's middle, and the anchor holds it to the half's outer or inner edge
+        const float left = group.half == 1 ? 0.0f : screen * 0.5f;
+        const float right = left + screen * 0.5f;
+        const float centre = left + screen * 0.25f;
+        const float local = (point_x - left) / (screen * 0.5f);
+        group.from_x = point_x;
+        group.to_x = centre + (point_x - centre) * (hud / screen);
+        if (options.hud_anchor) {
+            if (local < 1.0f / 3.0f) {
+                group.from_x = left;
+                group.to_x = left + margin_x;
+            } else if (local > 2.0f / 3.0f) {
+                group.from_x = right;
+                group.to_x = right - margin_x;
+            }
+            if (group.fy < 1.0f / 3.0f) {
+                group.from_y = 0.0f;
+                group.to_y = margin_y;
+            } else if (group.fy > 2.0f / 3.0f) {
+                group.from_y = height;
+                group.to_y = height - margin_y;
+            }
+        }
+        group.from_x += drawn;
+        group.placed = true;
+        return;
+    }
+    group.from_x = point_x;
+    group.to_x = screen * 0.5f + (point_x - screen * 0.5f) * (hud / screen);
     if (options.hud_anchor) {
         if (group.fx < 1.0f / 3.0f) {
             group.from_x = 0.0f;
@@ -759,6 +905,9 @@ void DrawKit::fit_viewport(OtHalRect& area) {
     const auto hud = static_cast<float>(g_presentation.hud_width);
     if (!(hud > 0.0f) || !(screen > hud) || (area.x <= 1 && static_cast<float>(area.x + area.w) >= screen - 2.0f)) {
         return;
+    }
+    if (split_half_view(area.x, area.x + area.w, screen)) {
+        return;   // a Split Screen player's half (render_presentation.hpp)
     }
     const float scale = hud / screen;
     const float offset = (screen - hud) * 0.5f;
@@ -1258,9 +1407,11 @@ void DrawKit::set_viewport_rect(std::int32_t x, std::int32_t y, std::int32_t wid
     const std::int32_t rect[4] = {x, y, width, height};
     record(kViewport, rect, sizeof rect);
     if (g_output.video != nullptr) {
+        split_view_ends();
         OtHalRect area = {x, y, width, height};
         fit_viewport(area);
         g_output.video->set_viewport(&area);
+        split_view_begins(x, y, width, height);
     }
 }
 
@@ -1291,9 +1442,11 @@ void DrawKit::viewport(std::uint32_t packet) {
         const std::int32_t rect[4] = {x, y, w, h};
         record(kViewport, rect, sizeof rect);
         if (g_output.video != nullptr) {
+            split_view_ends();
             OtHalRect area = {x, y, w, h};
             fit_viewport(area);
             g_output.video->set_viewport(&area);
+            split_view_begins(x, y, w, h);
         }
     }
 }

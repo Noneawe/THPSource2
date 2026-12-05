@@ -165,12 +165,11 @@ std::string build_problem(GameBuild build, const std::string& sha256) {
     case GameBuild::Original2000:
         return {};
     case GameBuild::Original2000Protected:
-        return "THawk2.exe is the copy-protected one of the original 2000 disc (SafeDisc 2: its data is encrypted). Put the original release's unprotected "
-               "THawk2.exe in its place, or use the Activision Value re-release's";
+        return "This THawk2.exe is copy-protected (SafeDisc) and can't be used. Replace it with an unprotected THawk2.exe or use the Activision Value release";
     case GameBuild::Unknown:
         break;
     }
-    return "THawk2.exe (sha256 " + sha256.substr(0, 16) + "...) is neither the Activision Value re-release's nor the original 2000 release's unprotected one";
+    return "THawk2.exe (sha256 " + sha256.substr(0, 16) + "...) is not a supported version";
 }
 
 std::string GameCheck::summary() const {
@@ -178,13 +177,13 @@ std::string GameCheck::summary() const {
         return "ALL.PKR is missing";
     }
     if (exe.empty()) {
-        return prepared ? "ready (THawk2.exe is gone, but its data was already read)" : "THawk2.exe is missing";
+        return prepared ? "ready" : "THawk2.exe is missing";
     }
     if (!exe_supported()) {
         return build_problem(build, exe_sha256);
     }
     const std::string release = build == GameBuild::Original2000 ? " (original 2000 release)" : "";
-    return prepared ? "ready" + release : "found" + release + "; the game data is unpacked on the first run (about 200 MB, once)";
+    return prepared ? "ready" + release : "found" + release + "; game data will be prepared on first launch (about 200 MB)";
 }
 
 GameCheck check_game_folder(const fs::path& folder, const fs::path& unpacked, bool hash) {

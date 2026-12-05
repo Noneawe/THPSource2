@@ -29,7 +29,7 @@ Data\TextureDump\         the game's own textures, found by "Upscale textures...
 Data\Upscaler\            the upscaler and its model, downloaded by "Upscale textures..."; safe to delete
 Data\TrueColour\          the PC textures in full colour, made at the first Play; safe to delete, it is made again
 Data\Upscaled\            the upscaled textures (about 710 MB); safe to delete, or use the launcher's "Delete upscaled textures"
-Saves\                    career and skater saves (*.SAV), custom parks (*.PRK), highscores.tsv (every finished run, the High Scores page)
+Saves\                    career and skater saves (*.SAV), custom parks (*.PRK), highscores.tsv (every finished run, the Leaderboards page)
 Mods\                     loose files that replace the game's own files of the same name
   Music\                  your own soundtrack (.bik songs, loose or in folders), switched on in the launcher's Sound page
 Screenshots\              F8 saves a picture here
@@ -44,8 +44,8 @@ Keep a copy of `Saves\` before you try a new build; a save the program cannot re
 The launcher's tabs: **Display** (window, resolution, aspect ratio, frame rate up to 120, V-Sync, HUD), **Graphics** (every setting on its own),
 **Audio** (volume, your own soundtrack), **Controls** (controller, keyboard, hotkeys), **Gameplay** (autokick, camera, unlocks),
 and **System** (game files, logs). Hover over an option to see what it does. Every change is saved as you make it; there is no Save button. The green **Quick Start** button beside PLAY goes straight into a level as
-any skater, without touching your save; the gold **High Scores** button at the top right shows every run you finished. The Quick Start page has two tabs, Session and
-Tricks; Back to settings (or Esc) returns. The High Scores page is a page of its own, so Quick Start and PLAY stay where they are. When the game returns after a run that set a new high score, the gold High Scores button pulses and names the score beside
+any skater, without touching your save; the gold **Leaderboards** button at the top right shows every run you finished. The Quick Start page has two tabs, Session and
+Tricks; Back to settings (or Esc) returns. The Leaderboards page is a page of its own, so Quick Start and PLAY stay where they are. When the game returns after a run that set a new high score, the gold Leaderboards button pulses and names the score beside
 it for a few seconds.
 
 The Session tab has four ways in: **Free Skate**, **Single Session**, **Goals Speed Run** and **Competition**. A Goals Speed Run is a career run on Hangar, School II,
@@ -61,10 +61,24 @@ the game on any skater; "Start from" fills it with a skater's own tricks. Whoeve
 `Config\TrickSets.ini`; PLAY and your career never use them.
 
 Scores: every career level, single session, speed run and competition you finish is written to `Saves\highscores.tsv` the moment it ends, with no save needed
-(quick starts too, and the career's own contests on Marseille, Skate Street and The Bullring; not free skate, and not a run with a cheat on). The High Scores page has three boards: Scores (career levels and single sessions), Speed Runs
+(quick starts too, and the career's own contests on Marseille, Skate Street and The Bullring; not free skate, and not a run with a cheat on). The Leaderboards page has three boards: Scores (career levels and single sessions), Speed Runs
 (the fastest times; All goals and 100% apart) and Competitions (the judges' total and the medal of your place; career contests and quick starts together). Each shows the best run of every level (click one for that
 level's best 20). "Scores in the game" puts your best career and single runs into the
-game's own high score tables (Options > High Scores) as well. The file is plain text: open it in a spreadsheet, or edit it.
+game's own high score tables (Options > Leaderboards) as well. The file is plain text: open it in a spreadsheet, or edit it.
+
+Split Screen: the orange **Split Screen** tile on the home page starts a two-player game on one PC, side by side. Modes: Free Skate, Trick Attack, Graffiti,
+Tag, Horse (full screen, one turn at a time), **Combo Duel** (the biggest single combo wins) and **Gap Hunt** (the most different gaps landed wins). Each player
+picks a skater, style, tricks, handicap and device: a controller, or the second key set (Controls > Player 2). The page has its own time of day and weather.
+Each round is kept in `Saves\splitscreen.txt`; the Last run card shows the rounds and the tally. For now it plays the game's own two-player levels, which are
+cut-down versions of most levels; the full levels, and Network Play on two PCs, are coming. The game's own main menu Multiplayer is dimmed: start two-player
+games from the launcher.
+
+Time of day and weather (Quick Start, experimental): Morning, Midday, Sunset, Night, or **Day to Night**, which passes from morning to night over the run
+(a Single Session's two minutes; a Competition's three heats; in Free Skate the Day length on Settings > Advanced, 10 minutes by default). Weather: Overcast,
+Rainy, Snowy or Sunny. In a level, `[` and `]` move the hour and `/` changes the weather (Controls > Hotkeys).
+
+Progress: every session is recorded in `Saves\stats.tsv`, and the launcher's **Progress** page shows it: completion for every level and skater, records,
+top tricks, gaps found, career goals and contest golds.
 
 True-colour textures (Graphics, on by default in Enhanced): the PC version's textures are 24-bit pictures that the game cuts to 15 bits of colour. This draws them as they
 are. The first Play after an import takes a few seconds to prepare them.

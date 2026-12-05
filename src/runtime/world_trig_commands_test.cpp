@@ -402,6 +402,35 @@ void test_skip_payload() {
 
 }  // namespace
 
+// Object_SpriteUpdate (0x00480460) hands CQuadBit::OrientUsing a local holding the ground's normal (+0x9c, +0x9e, +0xa0). The port keeps that local at kScratch and must write it:
+// with only the probe's text written, OrientUsing read stale scratch (zeros) and asserted "Divide by zero" every frame (two-player Hangar, 12-03)
+void test_sprite_shadow_normal() {
+    World w;
+    w.memory.add_region(pcplatform::kScratchBase, pcplatform::kScratchBytes);
+    const std::uint32_t self = w.object(1);
+    const std::uint32_t sprite = kHeap + 0x18000;
+    w.memory.set8(self + object::kState, 0x08);          // the sprite wanted
+    w.memory.set32(self + object::kSprite, sprite);      // and made already
+    w.memory.set16(self + 0x9c, 0x0123);
+    w.memory.set16(self + 0x9e, 0xf000);                 // y < -0x80: the shadow is laid on the ground
+    w.memory.set16(self + 0xa0, 0x0456);
+    w.memory.set16(self + 0xa8, 0x40);
+    w.memory.set16(self + 0xac, 0x10);
+    w.kit.sprite_update(self);
+    expect_eq(w.memory.u16(kScratch), 0x0123, "shadow: the normal's x in the local");
+    expect_eq(w.memory.u16(kScratch + 2), 0xf000, "shadow: the normal's y in the local");
+    expect_eq(w.memory.u16(kScratch + 4), 0x0456, "shadow: the normal's z in the local");
+    bool found = false;
+    for (const auto& call : w.services.calls()) {
+        if (call.name == "engine_004048c0") {
+            found = true;
+            expect_eq(call.args.size() > 2 ? call.args[2] : 0, kScratch, "shadow: OrientUsing is handed the local");
+            expect_eq(call.text == std::string("\x23\x01\x00\xf0\x56\x04", 6) ? 1 : 0, 1, "shadow: the probe text is the local's bytes");
+        }
+    }
+    expect_eq(found ? 1 : 0, 1, "shadow: OrientUsing called");
+}
+
 int main() {
     try {
         test_stamp();
@@ -412,6 +441,7 @@ int main() {
         test_visible();
         test_kill();
         test_skip_payload();
+        test_sprite_shadow_normal();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << "\n";
         return 1;

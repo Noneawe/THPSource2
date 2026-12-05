@@ -1,5 +1,6 @@
 #include "auto_views.hpp"
 #include "front.hpp"
+#include "host_options.hpp"
 #include "score_hooks.hpp"
 
 namespace opentony::runtime::frontend {
@@ -124,7 +125,11 @@ void FrontScreens::switch_on_end_level() {
         set_status(0x9dd, 0xb);
     } else if ((engine_value(0x00452a80, {0xc}) & 0xff) == 0) {
         const std::uint32_t config = 0x00568a6c + word_at(m_, player + 0x2cc0) * 0x104;
-        if (mode == 1) {
+        if (mode == 1 && host_options().speed_run) {
+            // host side: a Goals Speed Run (a career run whose clock counts up) ends as a free skate does, straight to the end-of-run menu: no statistics, no
+            // unlock message and no high score entry (its time is its record)
+            set_status(0xa0f, 0xe);
+        } else if (mode == 1) {
             std::uint32_t flags = global_word(m_, 0x0056a68c);
             if ((flags & 1) == 0 && int_at(m_, config + 8) >= 500 && int_at(m_, config + 8) == int_at(m_, config + 4)) {
                 set_global_word(m_, 0x0056a68c, flags | 1);
@@ -157,7 +162,7 @@ void FrontScreens::switch_on_end_level() {
         // the run's score is entered in the level's table of eight, at the first place it beats (the lower places move down)
         set_global_word(m_, 0x0052bf34, 0xffffffffu);
         set_global_word(m_, 0x00561bf4, 0);
-        for (std::uint32_t place = 0; place < 8; ++place) {
+        for (std::uint32_t place = 0; !(mode == 1 && host_options().speed_run) && place < 8; ++place) {   // a speed run takes no place (host side)
             const std::uint32_t table = global_byte(m_, 0x005614c4) == 0 ? u(level) : 0xd;
             const std::uint32_t row = kHighScores + (place + table * 8) * 8;
             if (word_at(m_, player + 0x16c) < word_at(m_, row)) {

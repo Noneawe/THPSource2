@@ -234,12 +234,12 @@ std::uint32_t PadInput::update_action_states() {
     return 0;
 }
 
-// 0x00489cd0: in the head-to-head mode the left/right and the record pair at +0x40 / +0x60 swap places (the players swap sides), then the four records the pointer table names
+// 0x00489cd0: with the Mirror cheat on and one player, the left/right and the record pair at +0x40 / +0x60 swap places (the level is mirrored), then the four records the pointer table names
 // are written from the records now at +0x40..+0x70
 void PadInput::restore() {
     for (std::uint32_t player = 0; player < kPlayers; ++player) {
         const std::uint32_t base = kStates + player * kStride;
-        if (global_word(m_, kPlayerCount) != 0 && global_word(m_, kGameMode) == 1) {
+        if (global_word(m_, kMirrorCheat) != 0 && global_word(m_, kNumberOfPlayers) == 1) {
             swap_records(base + 0x80, base + 0x90);
             swap_records(base + 0x60, base + 0x40);
         }
@@ -254,7 +254,7 @@ void PadInput::restore() {
     }
 }
 
-// 0x00489e70: the reverse: the four records at +0x40..+0x70 are loaded from what the pointer table names, then (head-to-head) swapped as above
+// 0x00489e70: the reverse: the four records at +0x40..+0x70 are loaded from what the pointer table names, then (the Mirror cheat) swapped as above
 void PadInput::remap() {
     for (std::uint32_t player = 0; player < kPlayers; ++player) {
         const std::uint32_t base = kStates + player * kStride;
@@ -266,7 +266,7 @@ void PadInput::remap() {
         write_record(base + 0x50, p1);
         write_record(base + 0x60, p2);
         write_record(base + 0x70, p3);
-        if (global_word(m_, kPlayerCount) != 0 && global_word(m_, kGameMode) == 1) {
+        if (global_word(m_, kMirrorCheat) != 0 && global_word(m_, kNumberOfPlayers) == 1) {
             swap_records(base + 0x90, base + 0x80);
             swap_records(base + 0x60, base + 0x40);
         }

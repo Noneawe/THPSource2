@@ -1,4 +1,5 @@
 #include "auto_views.hpp"
+#include "host_options.hpp"
 #include "mainmenu.hpp"
 #include "pc_platform.hpp"
 
@@ -205,7 +206,8 @@ void MainMenu::wheel_update(std::uint32_t self) {
             }
         }
     }
-    const std::uint32_t both = (global_word(m_, 0x0056b144) != 0 && global_word(m_, 0x0056b2b0) != 0) ? 0 : 1;
+    // 1: the Multiplayer entry is dimmed (wheel_tint), as poll_to refuses it (host_options disable_multiplayer too)
+    const std::uint32_t both = (global_word(m_, 0x0056b144) != 0 && global_word(m_, 0x0056b2b0) != 0 && !host_options().disable_multiplayer) ? 0 : 1;
     if (nearest != static_cast<std::int32_t>(mainmenu_screens_wheel_at(m_, self).field_bc()) || mainmenu_screens_wheel_at(m_, self).field_c0() != both) {
         mainmenu_screens_wheel_at(m_, self).set_field_bc(static_cast<Word>(u(nearest)));
         mainmenu_screens_wheel_at(m_, self).set_field_c0(static_cast<std::uint8_t>(both));

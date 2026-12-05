@@ -28,7 +28,8 @@
 //                           driver's limit); 0 or unset: none. The 2D layer (HUD, menus) and nearest-filtered draws never use mips
 //   OT_TEXTURE_PACK=<dir>   a folder of <key>.png files (key: src/hal/texture_key_hash.h; the names OT_TEXTURE_DUMP writes): a texture the game uploads whole whose key is there is drawn
 //                           from that picture, larger than the game's own. Mip maps (OT_ANISOTROPY) should be on with it. A miss or an unusable file draws the original; unset: nothing is hashed
-//   OT_TEXTURE_PACK_LOG=1   with a pack: a `video: pack use: <key> <w>x<h> replaced|missed 2d|world` line the first time each hashed texture is drawn in 2D and in the world
+//   OT_TEXTURE_PACK_LOG=1   with a pack: a `video: pack use: <key> <w>x<h> replaced|missed 2d|world` line the first time each hashed texture is drawn in 2D and in the world;
+//                           a picture decoded later on the worker thread logs its texture again (`missed`, then `replaced`)
 //   OT_HUD_FILTER=sharp     with smooth textures: the 2D layer (HUD, fonts, menus) keeps whole texels, blending only the last output pixel at each texel edge; unset: bilinear
 //   OT_AMBIENT_OCCLUSION=low|high   an experiment, not part of the original look: soft darkening where surfaces meet, from the depth buffer, applied to the 3D world before the 2D layer (8 or 12 taps); unset: none
 //   OT_SCALING=smooth|sharp|nearest|crt    how the target is scaled to the window: bilinear (the default), whole pixels with antialiased edges, nearest, or a CRT (scanlines that follow the
@@ -60,11 +61,14 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace diag = opentony::kitdll::diag;
@@ -206,7 +210,13 @@ void split_present_end() {
 
 // ---- the recording layer -------------------------------------------------------------------------------------------------
 int OT_HAL_CALL rec_init(const OtHalVideoMode* mode) { return g_inner != nullptr ? g_inner->init(mode) : 1; }
+std::atomic<int> g_shots_writing{0};   // screenshots still being encoded and written on their threads (screenshot_key)
+
 void OT_HAL_CALL rec_shutdown() {
+    // a screenshot being written is let finish (a few seconds at most), so a quit right after F8 leaves a whole file
+    for (int waited = 0; g_shots_writing.load() > 0 && waited < 500; ++waited) {
+        Sleep(10);
+    }
     if (g_inner != nullptr) g_inner->shutdown();
 }
 int OT_HAL_CALL rec_set_mode(const OtHalVideoMode* mode) { return g_inner != nullptr ? g_inner->set_mode(mode) : 1; }
@@ -513,6 +523,12 @@ void screenshot_key() {
     if (!as_shown && g_inner->read_back(&image) == 0) {
         return;
     }
+    // the frame is copied here and the rest (the shape, the PNG's compression, the file) is done on a thread of its own: done here, it held the game's frame
+    // for about 0.6 s at 1440p (the person's Debug-mode runs, 12-03: every F8 was a slow frame of 570 to 720 ms)
+    OtHalImage copy = image;
+    auto pixels = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(image.pitch) * static_cast<std::size_t>(image.height));
+    std::memcpy(pixels->data(), image.pixels, pixels->size());
+    copy.pixels = pixels->data();
     CreateDirectoryA(g_screenshots.c_str(), nullptr);
     SYSTEMTIME now;
     GetLocalTime(&now);
@@ -521,12 +537,27 @@ void screenshot_key() {
         std::snprintf(name, sizeof name, "THPS2_%04d-%02d-%02d_%02d-%02d-%02d%s%s.png", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, n != 0 ? "_" : "",
                       n != 0 ? std::to_string(n).c_str() : "");
         const std::string path = g_screenshots + OT_PATH_SEPARATOR + name;
-        if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            continue;
+        // the name is taken now (an empty file), so a second F8 in the same second, while this one is still being written, gets the next
+        const HANDLE taken = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (taken == INVALID_HANDLE_VALUE) {
+            if (GetLastError() == ERROR_FILE_EXISTS) {
+                continue;
+            }
+            std::printf("video: screenshot %s (not written)\n", path.c_str());
+            std::fflush(stdout);
+            return;
         }
-        const bool saved = write_png(path, image, as_shown);
-        std::printf("video: screenshot %s%s\n", path.c_str(), saved ? "" : " (not written)");
-        std::fflush(stdout);
+        CloseHandle(taken);
+        ++g_shots_writing;
+        std::thread([path, copy, pixels, as_shown] {
+            const bool saved = write_png(path, copy, as_shown);
+            if (!saved) {
+                DeleteFileA(path.c_str());
+            }
+            std::printf("video: screenshot %s%s\n", path.c_str(), saved ? "" : " (not written)");
+            std::fflush(stdout);
+            --g_shots_writing;
+        }).detach();
         return;
     }
 }
