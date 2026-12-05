@@ -1,6 +1,7 @@
-# THPS2 on R36S (personal build)
+# THPS2 on the R36S
 
-Not for distribution: it carries the build machine's glibc, dynamic loader and libstdc++, and the player's own game data in `data/`.
+A PortMaster-style port for ArkOS (RK3326, OpenGL ES). **No game files are included**: put your own data into
+`thps2/data/` ([how to make it](DATA.md)). Copy `THPS2.sh` and `thps2/` into the device's `ports/` folder.
 
 - Quit: Select + Start.
 - Movies and music: bundled FFmpeg 8.0 libraries (LGPL), Bink only.
@@ -8,3 +9,4 @@ Not for distribution: it carries the build machine's glibc, dynamic loader and l
 - Saves in `saves/`, log in `log.txt`.
 - A/B and X/Y are swapped by `THPS2.sh`; start it with `OT_SWAP_BUTTONS=0` to undo.
 - Start pauses, Select moves the camera (set by `THPS2.sh` in `config/s.ini`, made from `s.ini.default`).
+- Licences of the bundled libraries: `thps2/licenses/`.
