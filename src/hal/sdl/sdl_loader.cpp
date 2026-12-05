@@ -5,7 +5,11 @@
 #define OT_SDL_LIBRARY "SDL3.dll"
 #else
 #include "win32_posix.h"
+#ifdef __ANDROID__
+#define OT_SDL_LIBRARY "libSDL3.so"
+#else
 #define OT_SDL_LIBRARY "libSDL3.so.0"   /* the soname of SDL 3.x */
+#endif
 #endif
 
 // Loads SDL3.dll and fills ot_sdl_api (OT_SDL_DYNAMIC builds): shared by the

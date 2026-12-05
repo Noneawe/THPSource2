@@ -157,6 +157,17 @@ target_link_libraries(opentony_spike_video PRIVATE opentony_platform ZLIB::ZLIB)
 set_target_properties(opentony_spike_video PROPERTIES PREFIX "" OUTPUT_NAME opentony_spike_video CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_link_options(opentony_spike_video PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined)
 
+# ---- Android: the spike is libmain.so, which SDL's activity loads (android/); the other two are loaded by it, so they carry the lib prefix ----
+if(ANDROID)
+    set_target_properties(opentony_standalone opentony_spike_video PROPERTIES PREFIX "lib")
+    add_library(main SHARED "${OPENTONY_ROOT}/android/android_main.cpp" "${KITS}/standalone_spike.cpp" "${OPENTONY_ROOT}/src/hooks/oracle_script.cpp")
+    set_source_files_properties("${KITS}/standalone_spike.cpp" PROPERTIES COMPILE_DEFINITIONS main=ot_spike_main)
+    target_include_directories(main PRIVATE "${KITS}" "${OPENTONY_ROOT}/src/hooks")
+    target_link_libraries(main PRIVATE opentony_platform SDL3::SDL3 Threads::Threads log)
+    add_dependencies(main opentony_standalone opentony_spike_video)
+    return()
+endif()
+
 # ---- opentony_spike: the program that holds the guest arena and runs the standalone ----
 add_executable(opentony_spike "${KITS}/standalone_spike.cpp" "${OPENTONY_ROOT}/src/hooks/oracle_script.cpp")
 target_include_directories(opentony_spike PRIVATE "${KITS}" "${OPENTONY_ROOT}/src/hooks")
