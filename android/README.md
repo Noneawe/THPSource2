@@ -18,8 +18,9 @@ Copy a data folder made from your own copy of the game ([how to make it](../r36s
 On the first start press "Pick data folder" and choose it; it is copied into the app. Android does not let the picker take the Download folder itself: use a folder inside it.
 
 - The picture fills the screen's shape: 3D levels show more to the sides, menus and movies stay 4:3.
-- The pad drawn on the screen is laid out as an Xbox pad. It hides while a real pad is connected.
+- The pad drawn on the screen is laid out as an Xbox pad, with two analog sticks: the left one is movement (the game reads no D-pad besides it), the right one turns the camera (an empty `OT_FREELOOK=` in `env.txt` turns that off). It hides while a real pad is connected.
 - Levels run at 60 fps with the fog off. `env.txt` can undo it: `OT_FRAME_RATE=30`, `OT_FOG_DISTANCE=100`.
+- The stick also reaches the game's analog code, which the PC version leaves idle (`OT_PAD_ANALOG=1`, set by the app; empty in `env.txt` turns it off). Pushed between about a third and a half it turns gently, further it turns as the PC version does. Balance and braking see the stick too.
 - Start pauses, Back (Select) moves the camera.
 - Every pad plays player 1: there is no two-pad split screen on Android.
 

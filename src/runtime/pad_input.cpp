@@ -1,5 +1,6 @@
 #include "auto_views.hpp"
 #include "pad_input.hpp"
+#include "host_options.hpp"
 #include "seam_addresses_generated.hpp"
 
 #include <stdexcept>
@@ -73,6 +74,9 @@ void PadInput::clear(std::uint32_t block) {
         set_word_at(m_, record + 4, 0);
         set_word_at(m_, record + 8, 0);
         set_word_at(m_, record + 12, 0);
+    }
+    if (block != kStates && host_options().analog_stick) {
+        return;
     }
     for (std::uint32_t k = 0; k < 4; ++k) {
         set_byte_at(m_, kAnalog + k, 0);

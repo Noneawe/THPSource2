@@ -21,6 +21,9 @@ struct HostOptions {
     //   2 retry: pause, then take the pause menu's Retry choice on its first frame (the retry hotkey), so the pause set-up and tear-down are retail's own
     //   3 retry, menu up (set by the update itself)
     int request = 0;
+    // The movement stick reaches the game's analog code (OT_PAD_ANALOG, standalone_platform.cpp). Clearing the second player's records every frame also clears the first
+    // player's analog bytes in retail (PadInput::clear, harmless there: the PC game never fills them); with this they are kept.
+    bool analog_stick = false;
     // The launcher's quick start (OT_QUICK_START): the player is kept out of anything that writes the save file or leads back to the shell. The end-of-run menu's Level
     // Select, Update save file, Save Career and Spend Some Cash lines and the replay menus' Save Replay are greyed (CMenu's own "cannot be chosen", the cursor passes over them), the
     // career's "Save Career?" questions after an unlock message are answered No without being asked, and the pause menu has a Quit line: Quit there or on the end-of-run

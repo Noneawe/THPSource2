@@ -17,6 +17,7 @@
 //     <poll> pad down|up <button>          pad 0's button, numbered as the play log's `pad button` lines (SDL's: 0 south .. 14 d-pad right; OtHalGamepadButton bit N)
 //     <poll> pad axis <n> <value>          pad 0's axis n (OtHalGamepadAxis: 0..3 sticks, 4 and 5 triggers), -32768..32767; any pad line makes the pad connected
 // (scripts/input_log_to_script.py turns a play log, input.txt, into this.) A scripted key counts as held whatever the window's focus is. OT_INPUT_TRACE=1 prints each poll that changed the key set, and each that changed the pad (buttons, the six axes, and the joystick x y words the game reads).
+// OT_PAD_ANALOG=1 also hands the movement stick to the game's own analog path (the PlayStation pad's), which the PC input layer leaves idle; off, nothing there is touched.
 // Values hold until changed, like keys; names are the SDL numbers above (axes 0 lx, 1 ly, 2 rx, 3 ry, 4 lt, 5 rt; buttons: 0 south, 1 east, 2 west, 3 north, 4 back, 6 start, 7 l3, 8 r3, 9 l1, 10 r1, 11..14 d-pad up down left right).
 //
 // The clock (OT_PACING=lockstep|realtime, set by the program): lockstep, the default, moves 1/60 s a Game_FrameTick, so a run is the same on every machine; realtime
@@ -373,6 +374,47 @@ std::int32_t joystick_axis(std::int16_t value, std::uint32_t buttons, std::uint3
 // DIJOYSTATE as the hooked build's input adapter writes it (src/hooks/hal/hal_input.cpp): the stick (or the d-pad) in -1000..1000 and the buttons numbered as the game's
 // default JOYPAD bindings (JUMP=1 KICK=0 GRAB=2 GRIND=4 SPINLEFT=3 SPINRIGHT=5 NOLLIE=6 SWITCH=7) expect: the layout of the console game on an Xbox pad, A ollie, X flip,
 // B grab, Y grind, LB / RB spin, LT / RT nollie and switch. (SDL's own order, A B X Y, made B the ollie and Start a switch.) Back and Start follow as 8 and 9.
+// ---- OT_PAD_ANALOG ---------------------------------------------------------------------------------------------------------------
+// The game scales a stick sample (Pad_Analog, runtime/pad_input.cpp) to -127..127 with a dead zone of 32 and gives it to its analog code when the pad's type is 's'.
+// Past 40 of 127 it also takes the stick as a pressed direction, and from 26 on the ground it turns in proportion: so the curve puts 40 at half the stick, where
+// the PC layer's own d-pad (past 500 of 1000) starts, and directions act as they did; the gentle turn is from about a third to a half.
+constexpr std::uint32_t kPadTypeSource = 0x0054ace4;   // a byte per pad
+constexpr std::uint32_t kStickSample = 0x0056afbc;     // pad 0's four: the other stick's x, y (left at rest), then the movement stick's
+constexpr std::uint32_t kStickCalibration[4][3] = {{0x0056b2d8, 0x00535f2c, 0x00535f3c}, {0x0056b2dc, 0x00535f30, 0x00535f40},
+                                                   {0x0056b2d0, 0x00535f24, 0x00535f34}, {0x0056b2d4, 0x00535f28, 0x00535f38}};   // each sample's {low, high, middle}
+
+std::uint8_t stick_sample(std::int16_t value) {
+    if (std::abs(static_cast<std::int32_t>(value)) < 8000) {   // a worn stick at rest (free_look.hpp's dead zone): the brake and balance act on any small value
+        return 128;
+    }
+    const std::int32_t pushed = std::min(std::abs(static_cast<std::int32_t>(value)), 32767) * 1000 / 32767;   // 0..1000
+    const std::int32_t out = pushed <= 500 ? pushed * 81 / 1000 : 40 + (pushed - 500) * 87 / 500;          // what Pad_Analog is to give, 0..127
+    const std::int32_t offset = out == 0 ? 0 : 32 + (out * 95 + 126) / 127;                                 // Pad_Analog's inverse
+    return static_cast<std::uint8_t>(value < 0 ? 128 - offset : 128 + offset);
+}
+
+void write_analog_stick(bool connected, std::int16_t x, std::int16_t y) {
+    static const bool on = [] {
+        const char* wanted = std::getenv("OT_PAD_ANALOG");
+        return wanted != nullptr && std::strcmp(wanted, "1") == 0;
+    }();
+    if (!on) {
+        return;
+    }
+    opentony::runtime::host_options().analog_stick = true;
+    static const std::uint8_t pc_type = retail<std::uint8_t>(kPadTypeSource);   // the first poll is before any write here
+    retail<std::uint8_t>(kPadTypeSource) = connected ? 's' : pc_type;
+    for (const auto& axis : kStickCalibration) {
+        retail<std::int32_t>(axis[0]) = 1;
+        retail<std::int32_t>(axis[1]) = 255;
+        retail<std::int32_t>(axis[2]) = 128;
+    }
+    const std::uint8_t samples[4] = {128, 128, stick_sample(connected ? x : 0), stick_sample(connected ? y : 0)};
+    for (std::uint32_t k = 0; k < 4; ++k) {
+        retail<std::uint8_t>(kStickSample + k) = samples[k];
+    }
+}
+
 void write_joystick(const OtHalGamepadState& pad) {
     const std::uint32_t buttons = pad.buttons;
     const bool pressed[] = {
@@ -392,6 +434,7 @@ void write_joystick(const OtHalGamepadState& pad) {
     const std::int32_t y = joystick_axis(stick_y, buttons, OT_GAMEPAD_DPAD_UP, OT_GAMEPAD_DPAD_DOWN);
     retail<std::int32_t>(kJoystick + 0x04) = x;
     retail<std::int32_t>(kJoystick + 0x08) = y;
+    write_analog_stick(true, stick_x, stick_y);
     for (std::uint32_t index = 0; index < 32; ++index) {
         const bool down = index < sizeof pressed / sizeof pressed[0] && pressed[index];
         retail<std::uint8_t>(kJoystick + 0x34 + index) = down ? 0x80 : 0x00;
@@ -402,6 +445,7 @@ void write_joystick(const OtHalGamepadState& pad) {
 }
 
 void clear_joystick() {
+    write_analog_stick(false, 0, 0);
     retail<std::int32_t>(kJoystick + 0x04) = 0;
     retail<std::int32_t>(kJoystick + 0x08) = 0;
     for (std::uint32_t index = 0; index < 32; ++index) {
@@ -552,9 +596,11 @@ void poll_devices() {
         if (pad_trace && (pad.buttons != traced_buttons || std::memcmp(pad.axes, traced_axes, sizeof traced_axes) != 0)) {
             traced_buttons = pad.buttons;
             std::memcpy(traced_axes, pad.axes, sizeof traced_axes);
-            std::fprintf(stderr, "input: poll %u: pad buttons %05x axes %d %d %d %d %d %d joystick %d %d\n", static_cast<unsigned>(g_polls), static_cast<unsigned>(pad.buttons),
+            std::fprintf(stderr, "input: poll %u: pad buttons %05x axes %d %d %d %d %d %d joystick %d %d analog %d %d type %02x\n", static_cast<unsigned>(g_polls), static_cast<unsigned>(pad.buttons),
                          pad.axes[0], pad.axes[1], pad.axes[2], pad.axes[3], pad.axes[4], pad.axes[5],
-                         static_cast<int>(retail<std::int32_t>(kJoystick + 0x04)), static_cast<int>(retail<std::int32_t>(kJoystick + 0x08)));
+                         static_cast<int>(retail<std::int32_t>(kJoystick + 0x04)), static_cast<int>(retail<std::int32_t>(kJoystick + 0x08)),
+                         // the game's analog bytes, as its last input frame left them (Pad_Analog)
+                         static_cast<int>(retail<std::int8_t>(0x0056b141)), static_cast<int>(retail<std::int8_t>(0x0056b140)), retail<std::uint8_t>(kPadTypeSource));
         }
     } else if (retail<std::uint8_t>(kJoystickAcquired) != 0) {
         clear_joystick();

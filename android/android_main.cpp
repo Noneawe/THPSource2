@@ -48,6 +48,8 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     set("OT_FOG_DISTANCE", "off");   // a phone draws the whole level
     set("OT_DETAIL_DISTANCE", "max");  // goes with it in the desktop launcher's enhanced preset
     set("OT_INTERNAL_RESOLUTION", "720");
+    set("OT_PAD_ANALOG", "1");        // the stick also reaches the game's analog path: a gentle turn under half travel
+    set("OT_FREELOOK", "spring");     // the right stick turns the camera, which springs back (the desktop launcher's default)
     // test knobs and overrides without a rebuild: KEY=VALUE lines
     std::ifstream extra(root + "env.txt");
     for (std::string line; std::getline(extra, line);) {
@@ -70,7 +72,7 @@ SDL_Joystick* g_joystick = nullptr;
 }  // namespace
 
 // buttons: bits numbered as SDL_GamepadButton; the triggers are pressed or not
-extern "C" JNIEXPORT void JNICALL Java_org_opentony_app_PadOverlay_nativePad(JNIEnv*, jclass, jint buttons, jboolean left, jboolean right) {
+extern "C" JNIEXPORT void JNICALL Java_org_opentony_app_PadOverlay_nativePad(JNIEnv*, jclass, jint buttons, jboolean left, jboolean right, jint lx, jint ly, jint rx, jint ry) {
     if ((SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD) == 0) return;
     if (g_joystick == nullptr) {
         SDL_VirtualJoystickDesc description;
@@ -86,6 +88,8 @@ extern "C" JNIEXPORT void JNICALL Java_org_opentony_app_PadOverlay_nativePad(JNI
         if (g_joystick == nullptr) return;
     }
     for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) SDL_SetJoystickVirtualButton(g_joystick, button, (buttons >> button) & 1);
+    const jint sticks[] = {lx, ly, rx, ry};   // SDL_GAMEPAD_AXIS_LEFTX.. RIGHTY, the first four
+    for (int axis = 0; axis < 4; ++axis) SDL_SetJoystickVirtualAxis(g_joystick, axis, static_cast<Sint16>(sticks[axis]));
     // a trigger's rest is the axis' minimum
     SDL_SetJoystickVirtualAxis(g_joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, left ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
     SDL_SetJoystickVirtualAxis(g_joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, right ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);

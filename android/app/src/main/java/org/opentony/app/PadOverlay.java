@@ -10,11 +10,11 @@ import android.view.View;
 
 /** A gamepad drawn over the game, laid out as an Xbox pad. Hidden while a real pad is connected. */
 public class PadOverlay extends View implements InputManager.InputDeviceListener {
-    private static native void nativePad(int buttons, boolean leftTrigger, boolean rightTrigger);
+    private static native void nativePad(int buttons, boolean leftTrigger, boolean rightTrigger, int lx, int ly, int rx, int ry);
 
     // bits as SDL_GamepadButton; the two triggers are above them
     private static final int A = 0, B = 1, X = 2, Y = 3, BACK = 4, START = 6, LB = 9, RB = 10,
-            UP = 11, DOWN = 12, LEFT = 13, RIGHT = 14, LT = 30, RT = 31;
+            LT = 30, RT = 31;
 
     private static final class Key {
         final int bit; final String label; final int color;
@@ -27,9 +27,27 @@ public class PadOverlay extends View implements InputManager.InputDeviceListener
         new Key(LB, "LB", 0xffffffff), new Key(LT, "LT", 0xffffffff), new Key(RB, "RB", 0xffffffff), new Key(RT, "RT", 0xffffffff),
         new Key(BACK, "SELECT", 0xffffffff), new Key(START, "START", 0xffffffff),
     };
+    // an analog stick: the finger that starts on it holds it, wherever it slides, until it lifts
+    private static final class Stick {
+        float x, y, r;
+        int finger = -1, vx, vy;   // vx, vy: as SDL's axes, -32767..32767, down is positive
+
+        boolean grab(float tx, float ty) { return Math.hypot(tx - x, ty - y) < r * 1.2f; }
+
+        void move(float tx, float ty) {
+            float dx = (tx - x) / (r * .7f), dy = (ty - y) / (r * .7f);   // full before the rim; each axis alone, so a diagonal is both
+            boolean rest = Math.hypot(dx, dy) < .2f;
+            vx = rest ? 0 : Math.round(Math.max(-1, Math.min(1, dx)) * 32767);
+            vy = rest ? 0 : Math.round(Math.max(-1, Math.min(1, dy)) * 32767);
+        }
+
+        void release() { finger = -1; vx = vy = 0; }
+    }
+
+    private final Stick left = new Stick(), right = new Stick();
+    private final Stick[] sticks = { left, right };
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final InputManager input;
-    private float padX, padY, padR;
     private int state;
 
     public PadOverlay(Context context) {
@@ -46,7 +64,8 @@ public class PadOverlay extends View implements InputManager.InputDeviceListener
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         float u = h / 10f;   // everything scales with the screen's height
-        padX = 2.3f * u; padY = h - 2.7f * u; padR = 1.9f * u;
+        left.x = 2.3f * u; left.y = h - 2.7f * u; left.r = 1.9f * u;
+        right.x = w - 6f * u; right.y = h - 1.9f * u; right.r = 1.15f * u;
         float fx = w - 2.5f * u, fy = h - 2.8f * u, d = 1.35f * u;
         place(0, fx, fy + d, .75f * u); place(1, fx + d, fy, .75f * u); place(2, fx - d, fy, .75f * u); place(3, fx, fy - d, .75f * u);
         place(4, 1.3f * u, 3.6f * u, .7f * u); place(5, 1.3f * u, 1.9f * u, .7f * u);
@@ -60,11 +79,11 @@ public class PadOverlay extends View implements InputManager.InputDeviceListener
 
     @Override
     protected void onDraw(Canvas canvas) {
-        circle(canvas, padX, padY, padR, 0xffffffff, false);
-        int[] bits = { UP, DOWN, LEFT, RIGHT };
-        float[][] at = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
-        for (int i = 0; i < 4; i++)
-            circle(canvas, padX + at[i][0] * padR * .62f, padY + at[i][1] * padR * .62f, padR * .27f, 0xffffffff, held(bits[i]));
+        for (Stick s : sticks) {
+            circle(canvas, s.x, s.y, s.r, 0xffffffff, false);
+            float dx = s.vx / 32767f, dy = s.vy / 32767f, over = Math.max(1, (float) Math.hypot(dx, dy));
+            circle(canvas, s.x + dx / over * s.r * .6f, s.y + dy / over * s.r * .6f, s.r * .45f, 0xffffffff, s.finger >= 0);
+        }
         for (Key k : keys) {
             circle(canvas, k.x, k.y, k.r, k.color, held(k.bit));
             paint.setStyle(Paint.Style.FILL);
@@ -92,42 +111,47 @@ public class PadOverlay extends View implements InputManager.InputDeviceListener
         canvas.drawCircle(x, y, r, paint);
     }
 
-    // the state is what the fingers now down are on, so sliding from a button to another works
+    // the buttons are what the fingers now down are on, so sliding from a button to another works; a stick keeps its finger
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        int now = 0, action = e.getActionMasked();
-        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
-            for (int i = 0; i < e.getPointerCount(); i++) {
-                if (action == MotionEvent.ACTION_POINTER_UP && i == e.getActionIndex()) continue;
-                now |= under(e.getX(i), e.getY(i));
-            }
+        int action = e.getActionMasked(), index = e.getActionIndex();
+        boolean over = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        if (action == MotionEvent.ACTION_DOWN) {   // a new gesture: a finger whose lift never arrived must not keep a stick
+            left.release();
+            right.release();
         }
-        if (now != state) {
-            state = now;
-            send();
-            invalidate();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            for (Stick s : sticks)
+                if (s.finger < 0 && s.grab(e.getX(index), e.getY(index))) {
+                    s.finger = e.getPointerId(index);
+                    break;
+                }
         }
+        for (Stick s : sticks) {
+            int at = s.finger < 0 ? -1 : e.findPointerIndex(s.finger);
+            if (over || at < 0 || (action == MotionEvent.ACTION_POINTER_UP && at == index)) s.release();
+            else s.move(e.getX(at), e.getY(at));
+        }
+        int now = 0;
+        for (int i = 0; !over && i < e.getPointerCount(); i++) {
+            int id = e.getPointerId(i);
+            if (id == left.finger || id == right.finger || (action == MotionEvent.ACTION_POINTER_UP && i == index)) continue;
+            now |= under(e.getX(i), e.getY(i));
+        }
+        state = now;
+        send();
+        invalidate();
         return true;
     }
 
     private int under(float x, float y) {
-        float dx = x - padX, dy = y - padY, far = (float) Math.hypot(dx, dy);
-        if (far < padR * 1.35f) {   // eight ways: a direction counts within 67.5 degrees of it
-            if (far < padR * .15f) return 0;
-            int bits = 0;
-            if (dy < -.38f * far) bits |= 1 << UP;
-            if (dy > .38f * far) bits |= 1 << DOWN;
-            if (dx < -.38f * far) bits |= 1 << LEFT;
-            if (dx > .38f * far) bits |= 1 << RIGHT;
-            return bits;
-        }
         for (Key k : keys)
             if (Math.hypot(x - k.x, y - k.y) < k.r * 1.2f) return 1 << k.bit;
         return 0;
     }
 
     private void send() {
-        nativePad(state & 0x7fff, held(LT), held(RT));
+        nativePad(state & 0x7fff, held(LT), held(RT), left.vx, left.vy, right.vx, right.vy);
     }
 
     private static boolean realPad() {
@@ -141,8 +165,10 @@ public class PadOverlay extends View implements InputManager.InputDeviceListener
 
     private void update() {
         boolean real = realPad();
-        if (real && state != 0) {   // hidden with a finger on it: let go
+        if (real && (state != 0 || left.finger >= 0 || right.finger >= 0)) {   // hidden with a finger on it: let go
             state = 0;
+            left.release();
+            right.release();
             send();
         }
         setVisibility(real ? GONE : VISIBLE);
