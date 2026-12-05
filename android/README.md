@@ -7,7 +7,7 @@ A build of the Linux port for Android 9+ (OpenGL ES 3.1), `arm64-v8a` and `x86_6
    `ef39a2e3f9a8a78296c40da701967dd1b0d0d6e267e483863ce70f8a03b4050c`).
 2. `android/build-ffmpeg.sh <ffmpeg-8.0 source>` (the Bink demuxer and decoders only, LGPL).
 3. Write `android/local.properties`: `sdk.dir=/path/to/Android/Sdk` (NDK 27.2, CMake 3.22.1).
-4. Optional: `android/make-icon.py <THawk2.exe>` (7-Zip, Pillow) makes the launcher icon from your own copy. An APK with it
+4. Optional: the app has its own icon (a skateboard). `android/make-icon.py <THawk2.exe>` (7-Zip, Pillow) makes one from your own copy instead. An APK with it
    holds art from the game: keep it to yourself.
 5. `android/build.sh` (JDK 17, Gradle 8.13 from the wrapper cache; set `JAVA_HOME` / `GRADLE` otherwise).
 
